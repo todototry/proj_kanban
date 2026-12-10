@@ -1,0 +1,1659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project board</title>
+  <style>
+    :root {
+      --text: #37352f;
+      --muted: #787774;
+      --line: #e9e9e7;
+      --soft: #f7f7f5;
+      --hover: #efefee;
+      --white: #fff;
+      --challenge: #1d6b4a;
+      --challenge-bg: #edf3ec;
+      --hindrance: #c23b3b;
+      --hindrance-bg: #fdecec;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html { color-scheme: light; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--white);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { background: none; border: 0; padding: 0; cursor: pointer; }
+    input, select, textarea { border: 0; background: transparent; }
+    :focus-visible { outline: 2px solid #8aaed6; outline-offset: 2px; }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    .main { flex: 1; min-width: 0; min-height: 0; padding: 18px 16px 16px; }
+
+    .sheet-bar {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      padding: 0 8px;
+      background: #f3f3f1;
+      border-top: 1px solid var(--line);
+      overflow-x: auto;
+    }
+
+    .sheet-tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; }
+
+    .sheet-tab {
+      max-width: 180px;
+      margin-bottom: -1px;
+      padding: 7px 14px 8px;
+      border: 1px solid transparent;
+      border-bottom: 0;
+      border-radius: 6px 6px 0 0;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .sheet-tab:hover { background: #e8e8e4; color: var(--text); }
+    .sheet-tab[aria-current="true"] {
+      background: var(--white);
+      color: var(--text);
+      border-color: #d3d1cb;
+      font-weight: 600;
+    }
+
+    .sheet-add { flex: none; }
+    .sheet-add input {
+      width: 36px;
+      padding: 7px 0 8px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    .sheet-add input:focus {
+      width: 160px;
+      padding-left: 8px;
+      text-align: left;
+      background: var(--white);
+      box-shadow: 0 0 0 1px var(--line);
+    }
+
+    .composer input {
+      width: 100%;
+      border-radius: 4px;
+      padding: 6px 8px;
+    }
+
+    .composer input:focus {
+      background: var(--white);
+      box-shadow: 0 0 0 1px var(--line);
+    }
+
+    .top {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-height: 36px;
+      margin-bottom: 16px;
+    }
+
+    .force {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 13px;
+      white-space: nowrap;
+    }
+
+    .gear, .text-button {
+      border-radius: 4px;
+      padding: 4px 8px;
+      color: var(--muted);
+      background: transparent;
+    }
+
+    .project-name {
+      flex: 1;
+      min-width: 0;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      padding: 0;
+    }
+
+    .message { min-height: 1.2em; margin: 0 0 8px; color: var(--hindrance); font-size: 13px; }
+
+    .board-scroll { min-width: 0; }
+
+    .board {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      gap: 10px;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .column {
+      flex: 1 1 0;
+      width: 0;
+      min-width: 0;
+      min-height: 280px;
+      padding: 8px;
+      border-radius: 8px;
+    }
+
+    .column[data-status="backlog"] { background: #f7f7f5; }
+    .column[data-status="todo"] { background: #eef1f4; }
+    .column[data-status="doing"] { background: #e7f0fb; }
+    .column[data-status="blocked"] { background: #ffd0c2; }
+    .column[data-status="blocked"] h2 { color: #9a3412; }
+    .column[data-status="done"] { background: #e5f6ee; }
+    .column[data-status="archived"] { background: #f3f3f1; }
+
+    .rail {
+      flex: 0 0 32px;
+      width: 32px;
+      align-self: stretch;
+      min-height: 280px;
+      padding: 12px 0;
+      border-radius: 8px;
+      background: #f7f7f5;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      writing-mode: vertical-rl;
+      text-orientation: mixed;
+    }
+
+    .rail:hover, .hide-edge:hover { background: var(--hover); color: var(--text); }
+    .rail.is-over { background: #efefee; color: var(--text); }
+
+    .hide-edge {
+      color: var(--muted);
+      font-size: 12px;
+      padding: 0 4px;
+    }
+
+    .column.is-over { background: #efefee; }
+
+    .column-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 2px 6px 8px;
+    }
+
+    .column-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .count { color: #b0ada8; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+    .cards { display: flex; flex-direction: column; gap: 16px; min-height: 36px; }
+
+    .children { display: flex; flex-direction: column; gap: 16px; margin: 16px 0 0 18px; }
+
+    .card.is-nest { border-color: #24548a; outline: 2px solid #8aaed6; outline-offset: 0; }
+
+    .card {
+      position: relative;
+      background: var(--white);
+      border: 1px solid #d3d1cb;
+      border-radius: 4px;
+      box-shadow: inset 3px 0 0 #c4922a, 0 1px 2px rgba(15, 15, 15, 0.04);
+      padding: 10px 12px 10px 14px;
+      cursor: grab;
+    }
+
+    .card.p1 { background: #fff7f6; box-shadow: inset 3px 0 0 #c4554d, 0 1px 2px rgba(15, 15, 15, 0.04); }
+    .card.p3 { background: #f6f8fb; box-shadow: inset 3px 0 0 #4f74a0, 0 1px 2px rgba(15, 15, 15, 0.04); }
+
+    .card.is-open { cursor: default; border-color: rgba(15, 15, 15, 0.12); }
+    .card.is-dragging { opacity: 0.55; }
+
+    .title-line { display: flex; align-items: flex-start; gap: 8px; }
+
+    .card-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+
+    .mark {
+      flex: none;
+      margin-top: 1px;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.45;
+      padding: 0 5px;
+      border-radius: 3px;
+    }
+
+    .mark.p1, .seg button.is-on.p1 { background: #fdecec; color: #9a3412; }
+    .mark.p2, .seg button.is-on.p2 { background: #fff4d6; color: #8a5a12; }
+    .mark.p3, .seg button.is-on.p3 { background: #e7eef8; color: #24548a; }
+
+    .reason {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .meta { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+
+    .pill {
+      font-size: 12px;
+      line-height: 1.4;
+      padding: 0 6px;
+      border-radius: 3px;
+    }
+
+    .pill.normal { background: #f1f1ef; color: var(--muted); }
+    .pill.challenge { background: var(--challenge-bg); color: var(--challenge); }
+    .pill.align { background: #e7eef8; color: #24548a; }
+    .pill.wait { background: #fff1d6; color: #8a5a12; }
+    .extra { color: var(--muted); font-size: 12px; }
+
+    .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+    .tag {
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.45;
+      padding: 0 6px;
+      border-radius: 3px;
+    }
+    .tag[data-hint],
+    .checks label[data-hint] { position: relative; }
+    .tag[data-hint]:hover::after,
+    .checks label[data-hint]:hover::after {
+      content: attr(data-hint);
+      position: absolute;
+      left: 0;
+      bottom: calc(100% + 6px);
+      z-index: 5;
+      width: max-content;
+      max-width: 220px;
+      padding: 6px 8px;
+      border-radius: 4px;
+      background: #2c2c2a;
+      color: white;
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 1.35;
+      white-space: normal;
+      pointer-events: none;
+    }
+    .tag.what { background: #f4f4f1; color: #44403c; }
+    .tag.pain { background: #efe7f8; color: #5b3a8a; }
+    .tag.keep { background: #e7f6ee; color: #166534; }
+    .tag.importance { background: #fdecec; color: #9a3412; }
+    .tag.capacity { background: #fff4d6; color: #8a5a12; }
+    .tag.resources { background: #e7eef8; color: #24548a; }
+    .tag.output { background: #e5f6ee; color: #166534; }
+    .tag.goal { background: #e0f2fe; color: #075985; }
+    .tag.risk { background: #ffedd5; color: #9a3412; }
+    .tag.reason { background: #ffd0c2; color: #9a3412; }
+    .tag.dependency { background: #f3e8ff; color: #6b21a8; }
+    .tag.resolve_by { background: #f1f1ef; color: #44403c; }
+    .tag.acceptance { background: #dcfce7; color: #166534; }
+    .tag.value { background: #fef3c7; color: #92400e; }
+    .tag.feedback { background: #e0e7ff; color: #3730a3; }
+
+    .card .editor { display: none; }
+    .card.is-open .summary { display: none; }
+    .card.is-open .editor { display: flex; flex-direction: column; gap: 8px; }
+
+    .editor input,
+    .editor select,
+    .editor textarea {
+      width: 100%;
+      background: var(--soft);
+      border-radius: 4px;
+      padding: 6px 8px;
+    }
+
+    .editor textarea { min-height: 52px; resize: vertical; }
+
+    .editor input[name="title"] {
+      background: transparent;
+      padding: 0 0 4px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .seg { display: flex; flex-wrap: wrap; gap: 4px; }
+    .seg button {
+      border-radius: 4px;
+      padding: 2px 6px;
+      background: var(--soft);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .seg button.is-on.normal { background: #f1f1ef; color: var(--text); }
+    .seg button.is-on.challenge { background: var(--challenge-bg); color: var(--challenge); }
+    .seg button.is-on.align { background: #e7eef8; color: #24548a; }
+    .seg button.is-on.wait { background: #fff1d6; color: #8a5a12; }
+
+    .control {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .control input[type="range"] { flex: 1; width: auto; accent-color: var(--text); padding: 0; background: transparent; }
+    .control output { min-width: 1.2em; color: var(--text); font-variant-numeric: tabular-nums; }
+
+    .dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .checks { display: flex; flex-direction: column; gap: 6px; }
+    .checks label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 12px; }
+
+    .dates label { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--muted); font-size: 12px; }
+    .dates input { min-width: 0; color: var(--text); }
+    .dates input[type="date"]::-webkit-inner-spin-button,
+    .dates input[type="date"]::-webkit-clear-button { display: none; -webkit-appearance: none; }
+
+    .stamp { margin: 2px 0 0; color: #b0ada8; font-size: 12px; }
+
+    .delete-link { align-self: flex-start; color: #b0ada8; font-size: 12px; padding-top: 2px; }
+    .delete-link:hover { color: var(--hindrance); }
+
+    .composer { margin-top: 8px; }
+
+    dialog {
+      border: 0;
+      border-radius: 8px;
+      padding: 18px 18px 14px;
+      width: min(360px, calc(100vw - 32px));
+      box-shadow: 0 16px 48px rgba(15, 15, 15, 0.16);
+      color: var(--text);
+    }
+
+    .lanes { display: flex; flex-direction: column; gap: 22px; }
+    .plate-bar { display: flex; align-items: center; gap: 12px; }
+    .plate-bar h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .today { color: #24548a; font-size: 12px; }
+    .shift { position: absolute; top: 4px; right: 8px; color: #9a3412; font-size: 12px; }
+    .log { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+    .log div { margin-top: 4px; }
+    .checks select { width: 100%; border: 0; background: transparent; color: var(--text); }
+
+    dialog::backdrop { background: rgba(15, 15, 15, 0.28); }
+    dialog p { margin: 0 0 16px; }
+    .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .confirm-actions button { border-radius: 4px; padding: 6px 12px; background: var(--soft); }
+    .confirm-actions .danger { background: var(--hindrance); color: white; }
+
+    @media (max-width: 720px) {
+      .project-name { font-size: 22px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <main class="main">
+      <div class="top">
+        <input id="project-name" class="project-name" maxlength="80" aria-label="Project name" autocomplete="off">
+        <label class="force"><input id="plate-force" type="checkbox"> Force add</label>
+        <button id="open-settings" class="gear" type="button" aria-label="Settings">Settings</button>
+      </div>
+      <p id="message" class="message" role="status"></p>
+      <div id="lanes" class="lanes">
+        <div class="board-scroll">
+          <div id="board" class="board" aria-label="Board"></div>
+        </div>
+        <div class="plate-bar">
+          <h2>Today Plate</h2>
+          <button id="close-plate" class="text-button" type="button">Close</button>
+          <button id="open-plate" class="text-button" type="button" hidden>Open</button>
+        </div>
+        <div class="board-scroll">
+          <div id="plate" class="board" aria-label="Today Plate"></div>
+        </div>
+      </div>
+    </main>
+    <div class="sheet-bar">
+      <div id="project-tabs" class="sheet-tabs"></div>
+      <form id="new-project" class="sheet-add">
+        <input name="name" maxlength="80" placeholder="+" aria-label="New project" autocomplete="off">
+      </form>
+    </div>
+  </div>
+  <dialog id="plate-gate" aria-label="Plate check">
+    <form method="dialog">
+      <p>Add this task to the plate.</p>
+      <label>Fit <select name="fit"><option value="yes">Yes</option><option value="no">No</option></select></label>
+      <label>Conflict <select name="conflict"><option value="no">No</option><option value="yes">Yes</option></select></label>
+      <label>Start <input name="start" maxlength="200" autocomplete="off"></label>
+      <div class="confirm-actions">
+        <button type="submit" value="cancel">Cancel</button>
+        <button type="submit" value="ok">Add</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="scope-shift" aria-label="Scope changed">
+    <form method="dialog">
+      <p>Scope changed.</p>
+      <label>Change <input name="change" maxlength="200" autocomplete="off"></label>
+      <label>Trade <select name="trade"><option value="delay">delay</option><option value="cut scope">cut scope</option><option value="add resource">add resource</option></select></label>
+      <label>Confirm <input name="confirm" maxlength="200" autocomplete="off"></label>
+      <div class="confirm-actions">
+        <button type="submit" value="cancel">Cancel</button>
+        <button type="submit" value="ok">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="plate-close" aria-label="Close the plate">
+    <form method="dialog">
+      <p>Close today plate.</p>
+      <label>Agree <input name="agree" maxlength="200" autocomplete="off"></label>
+      <label>Open <input name="open" maxlength="200" autocomplete="off"></label>
+      <label>Watch <input name="watch" maxlength="200" autocomplete="off"></label>
+      <div class="confirm-actions">
+        <button type="submit" value="cancel">Cancel</button>
+        <button type="submit" value="ok">Close</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="settings" aria-label="Settings">
+    <form method="dialog">
+      <p>Settings</p>
+      <label class="force"><input name="plate_check" type="checkbox"> Plate check</label>
+      <label class="force"><input name="plate_force" type="checkbox"> Allow force add</label>
+      <label class="force"><input name="scope_auto" type="checkbox"> Ask when Scope changes</label>
+      <label>Gate
+        <select name="gate_mode">
+          <option value="required">Required</option>
+          <option value="hover">Hover</option>
+        </select>
+      </label>
+      <div class="confirm-actions">
+        <button type="submit" value="cancel">Cancel</button>
+        <button type="submit" value="ok">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="confirm" aria-labelledby="confirm-text">
+    <form method="dialog">
+      <p id="confirm-text"></p>
+      <div class="confirm-actions">
+        <button type="submit" value="cancel">Cancel</button>
+        <button type="submit" value="ok" class="danger">Delete</button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    "use strict";
+
+    const COLUMNS = [
+      { id: "backlog", name: "Backlog" },
+      { id: "todo", name: "Input" },
+      { id: "doing", name: "In progress" },
+      { id: "blocked", name: "Blocked" },
+      { id: "done", name: "Deliver" },
+      { id: "archived", name: "Archived" },
+    ];
+    const KINDS = [
+      { id: "normal", label: "Normal" },
+      { id: "challenge", label: "Challenge" },
+      { id: "align", label: "Align" },
+      { id: "wait", label: "Wait" },
+    ];
+    const PRIORITIES = [
+      { id: 1, key: "p1", label: "High" },
+      { id: 2, key: "p2", label: "Mid" },
+      { id: 3, key: "p3", label: "Low" },
+    ];
+    const CHECKS = {
+      backlog: [
+        { id: "pain", label: "Pain", hint: "What goes wrong if nobody does it?" },
+        { id: "keep", label: "Keep", hint: "Why is this worth keeping?" },
+      ],
+      todo: [
+        { id: "class", label: "Class", hint: "Is this an idea, a suggestion, or decided work?", kind: "choice", options: ["idea", "suggestion", "decided"] },
+        { id: "scope", label: "Scope", hint: "What is inside this scope, and what is not?" },
+        { id: "finish", label: "Done", hint: "What counts as done for this task?" },
+        { id: "time", label: "Time", hint: "How much time can this get this week?" },
+        { id: "who", label: "Who", hint: "Who does it, and who else is needed?" },
+      ],
+      doing: [
+        { id: "ship", label: "Ship", hint: "What can you hand over when this step is done?" },
+        { id: "find", label: "Find", hint: "What finding have we learned so far?" },
+        { id: "risk", label: "Risk", hint: "Where is this most likely to stall?" },
+      ],
+      blocked: [
+        { id: "stuck", label: "Stuck", hint: "What is it stuck on?" },
+        { id: "wait", label: "Wait", hint: "Who or what is it waiting for?" },
+        { id: "when", label: "When", hint: "Which day will you look at it again?", kind: "date" },
+      ],
+      done: [
+        { id: "check", label: "Check", hint: "Are all deliverables ready?", kind: "choice", options: ["yes", "no"] },
+        { id: "sent", label: "Sent", hint: "Did it go out, and did they take it?" },
+        { id: "fit", label: "Fit", hint: "Did this solve the original problem?" },
+        { id: "next", label: "Next", hint: "What is the one follow-up?" },
+      ],
+    };
+    const FLOW = ["backlog", "todo", "doing", "blocked", "done", "archived"];
+    const STORE_KEY = "proj_kanban_project";
+    const BACKLOG_KEY = "proj_kanban_backlog";
+    const ARCHIVE_KEY = "proj_kanban_archive";
+    let showBacklog = localStorage.getItem(BACKLOG_KEY) === "open";
+    let showArchived = localStorage.getItem(ARCHIVE_KEY) === "open";
+
+    function kindOf(value) {
+      if (value === "challenge" || value === "挑战性") return "challenge";
+      if (value === "align") return "align";
+      if (value === "wait" || value === "hindrance" || value === "阻碍性") return "wait";
+      return "normal";
+    }
+
+    function priorityOf(task) {
+      const value = Number(task && task.priority);
+      return PRIORITIES.some((item) => item.id === value) ? value : 2;
+    }
+
+    function priorityMeta(task) {
+      return PRIORITIES.find((item) => item.id === priorityOf(task));
+    }
+
+    function stressScore(task) {
+      if (task.stress_score != null && task.stress_score !== "") return Number(task.stress_score);
+      if (task.control_score != null && task.control_score !== "") return 10 - Number(task.control_score);
+      return 5;
+    }
+
+    let state = { projects: [] };
+    let currentProjectId = null;
+    let openTaskId = null;
+    let pendingAsk = null;
+    let dragged = false;
+    let draggedId = null;
+    const saveTimers = new Map();
+
+    function el(tag, attrs, children) {
+      const node = document.createElement(tag);
+      for (const [key, value] of Object.entries(attrs || {})) {
+        if (value == null || value === false) continue;
+        if (key === "class") node.className = value;
+        else node.setAttribute(key, value === true ? "" : String(value));
+      }
+      for (const child of children || []) {
+        if (child == null || child === false) continue;
+        node.append(child.nodeType ? child : document.createTextNode(String(child)));
+      }
+      return node;
+    }
+
+    function errorMessage(detail) {
+      if (!detail) return "Could not save";
+      if (typeof detail === "string") return detail;
+      if (Array.isArray(detail)) return detail.map((item) => item.msg || String(item)).join("; ");
+      return "Could not save";
+    }
+
+    async function api(path, options = {}) {
+      const headers = new Headers(options.headers || {});
+      let body = options.body;
+      if (body && typeof body !== "string") {
+        headers.set("Content-Type", "application/json");
+        body = JSON.stringify(body);
+      }
+      let response;
+      try {
+        response = await fetch(path, { ...options, headers, body });
+      } catch {
+        throw new Error("Board is not running. Start it with ./start.sh and open http://127.0.0.1:12345");
+      }
+      const text = await response.text();
+      let payload = null;
+      if (text) {
+        try { payload = JSON.parse(text); } catch { payload = null; }
+      }
+      if (!response.ok) throw new Error(errorMessage(payload && payload.detail));
+      return payload;
+    }
+
+    function setMessage(text) {
+      document.getElementById("message").textContent = text || "";
+    }
+
+    function currentProject() {
+      return state.projects.find((project) => project.id === currentProjectId) || null;
+    }
+
+    function findTask(id) {
+      for (const project of state.projects) {
+        const task = (project.tasks || []).find((item) => item.id === id);
+        if (task) return task;
+      }
+      return null;
+    }
+
+    function shortDay(stamp) {
+      const day = String(stamp || "").slice(0, 10);
+      const parts = day.split("-");
+      if (parts.length < 3) return "";
+      return `${Number(parts[1])}/${Number(parts[2])}`;
+    }
+
+    function formatDay(stamp) {
+      return shortDay(stamp);
+    }
+
+    function sortTasks(tasks, status) {
+      const copy = [...tasks];
+      const legacy = (task) => {
+        if (status === "done" || status === "archived") return String(task.updated_at || "");
+        return [task.priority || 2, -stressScore(task), String(task.created_at || "")];
+      };
+      copy.sort((a, b) => {
+        const ao = Number.isInteger(a.sort_order);
+        const bo = Number.isInteger(b.sort_order);
+        if (ao || bo) {
+          if (!ao) return 1;
+          if (!bo) return -1;
+          return a.sort_order - b.sort_order;
+        }
+        if (status === "done" || status === "archived") return legacy(b).localeCompare(legacy(a));
+        const al = legacy(a);
+        const bl = legacy(b);
+        for (let i = 0; i < al.length; i += 1) {
+          if (al[i] < bl[i]) return -1;
+          if (al[i] > bl[i]) return 1;
+        }
+        return 0;
+      });
+      return copy;
+    }
+
+    function askConfirm(text) {
+      const dialog = document.getElementById("confirm");
+      document.getElementById("confirm-text").textContent = text;
+      if (dialog.open) dialog.close();
+      dialog.showModal();
+      return new Promise((resolve) => {
+        dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
+      });
+    }
+
+    function renderProjects() {
+      const list = document.getElementById("project-tabs");
+      list.replaceChildren();
+      for (const project of state.projects) {
+        const button = el("button", {
+          type: "button",
+          class: "sheet-tab",
+          "data-project-id": project.id,
+          title: project.name,
+        }, [project.name]);
+        if (project.id === currentProjectId) button.setAttribute("aria-current", "true");
+        list.append(button);
+      }
+    }
+
+    function stageQuestions(status) {
+      return CHECKS[status] || [];
+    }
+
+    function questionStage(task) {
+      if (pendingAsk && pendingAsk.taskId === task.id) return pendingAsk.status;
+      return task.status;
+    }
+
+    function firstGap(task, status) {
+      const checks = task.checks || {};
+      return stageQuestions(status).find((item) => !String(checks[item.id] || "").trim()) || null;
+    }
+
+    function checkControl(item, value) {
+      if (item.kind === "choice") {
+        return el("select", { name: `check-${item.id}`, "data-check": item.id, "aria-label": item.label }, [
+          el("option", { value: "" }, [""]),
+          ...item.options.map((option) => el("option", { value: option, selected: option === value }, [option])),
+        ]);
+      }
+      return el("input", {
+        name: `check-${item.id}`,
+        "data-check": item.id,
+        type: item.kind === "date" ? "date" : "text",
+        maxlength: "200",
+        value: value || "",
+        "aria-label": item.label,
+      });
+    }
+
+    function checkFields(task) {
+      const items = stageQuestions(questionStage(task));
+      if (!items.length) return null;
+      const checks = task.checks || {};
+      return el("div", { class: "checks" }, items.map((item) => el("label", { "data-hint": item.hint }, [
+        item.label,
+        checkControl(item, checks[item.id] || ""),
+      ])));
+    }
+
+    function summaryBits(task) {
+      return task.deadline ? `Due ${shortDay(task.deadline)}` : "";
+    }
+
+    function summaryView(task) {
+      const kind = kindOf(task.stress_type);
+      const extra = summaryBits(task);
+      const kindMeta = KINDS.find((item) => item.id === kind);
+      const priority = priorityMeta(task);
+      return el("div", { class: "summary" }, [
+        el("div", { class: "title-line" }, [
+          el("span", { class: `mark ${priority.key}` }, [priority.label]),
+          el("h3", { class: "card-title" }, [task.title]),
+        ]),
+        el("p", { class: "reason", hidden: task.block_reason ? null : true }, [task.block_reason || ""]),
+        el("div", { class: "meta" }, [
+          kind === "normal" ? null : el("span", { class: `pill ${kind}` }, [kindMeta.label]),
+          extra ? el("span", { class: "extra" }, [extra]) : null,
+        ]),
+        tagRow(task),
+        taskOnPlate(task) ? el("p", { class: "today" }, ["Today"]) : null,
+      ]);
+    }
+
+    function tagRow(task) {
+      const checks = task.checks || {};
+      const filled = stageQuestions(task.status).filter((item) => String(checks[item.id] || "").trim());
+      if (!filled.length) return null;
+      return el("div", { class: "tags" }, filled.map((item) => el("span", {
+        class: `tag ${item.id}`,
+        "data-hint": String(checks[item.id]),
+      }, [item.label])));
+    }
+
+    function taskOnPlate(task) {
+      const plate = currentProject() && currentProject().plate;
+      return Boolean(plate && (plate.entries || []).some((entry) => entry.active && entry.task_id === task.id));
+    }
+
+    function gateRequired() {
+      return !state.settings || state.settings.gate_mode !== "hover";
+    }
+
+    function cardNode(taskId) {
+      const cards = [...document.querySelectorAll(`.card[data-task-id="${CSS.escape(taskId)}"]`)];
+      return cards.find((card) => card.contains(document.activeElement))
+        || cards.find((card) => card.classList.contains("is-open"))
+        || cards[0];
+    }
+
+    function editorView(task) {
+      const kind = kindOf(task.stress_type);
+      const priority = priorityOf(task);
+      const score = stressScore(task);
+      const description = el("textarea", { name: "description", rows: "2", maxlength: "4000", placeholder: "Notes", "aria-label": "Notes" }, [task.description || ""]);
+      const form = el("form", { class: "editor" }, [
+        el("input", { name: "title", value: task.title || "", maxlength: "200", "aria-label": "Title" }),
+        el("div", { class: "seg", "aria-label": "Priority" }, PRIORITIES.map((item) => el("button", {
+          type: "button",
+          "data-priority": String(item.id),
+          class: item.id === priority ? `is-on ${item.key}` : "",
+        }, [item.label]))),
+        el("input", { type: "hidden", name: "priority", value: String(priority) }),
+        el("div", { class: "seg" }, KINDS.map((item) => el("button", {
+          type: "button",
+          "data-stress": item.id,
+          class: item.id === kind ? `is-on ${item.id}` : "",
+        }, [item.label]))),
+        el("input", { type: "hidden", name: "stress_type", value: kind }),
+        el("label", { class: "control" }, [
+          "Stress",
+          el("input", { type: "range", name: "stress_score", min: "0", max: "10", step: "1", value: String(score) }),
+          el("output", {}, [String(score)]),
+        ]),
+        el("div", { class: "dates" }, [
+          el("label", {}, [
+            "Start",
+            el("input", { name: "started_at", type: "date", value: String(task.started_at || "").slice(0, 10) }),
+          ]),
+          el("label", {}, [
+            "Due",
+            el("input", { name: "deadline", type: "date", value: String(task.deadline || "").slice(0, 10) }),
+          ]),
+        ]),
+        checkFields(task),
+        description,
+        task.updated_at ? el("p", { class: "stamp" }, [`Updated ${formatDay(task.updated_at)}`]) : null,
+        actionLog(task),
+        el("button", { type: "button", class: "scope-link" }, ["Scope changed"]),
+        el("button", { type: "button", class: "delete-link" }, ["Delete"]),
+      ]);
+      form.addEventListener("submit", (event) => event.preventDefault());
+      return form;
+    }
+
+    function edgeOpen(status) {
+      return status === "backlog" ? showBacklog : showArchived;
+    }
+
+    function edgeRail(status, label) {
+      const project = currentProject();
+      const count = project ? (project.tasks || []).filter((task) => task.status === status).length : 0;
+      return el("button", {
+        type: "button",
+        class: "rail",
+        "data-edge": status,
+        "data-status": status,
+        "aria-label": `Show ${label}`,
+      }, [count ? `${label} ${count}` : label]);
+    }
+
+    function setEdge(status, open) {
+      const key = status === "backlog" ? BACKLOG_KEY : ARCHIVE_KEY;
+      if (status === "backlog") showBacklog = open;
+      else showArchived = open;
+      if (open) localStorage.setItem(key, "open");
+      else localStorage.removeItem(key);
+      if (!open && openTaskId) {
+        const task = findTask(openTaskId);
+        if (task && task.status === status) openTaskId = null;
+      }
+      render();
+    }
+
+    function actionLog(task) {
+      const rows = (task.action_log || []).slice(0, 20);
+      if (!rows.length) return null;
+      return el("details", { class: "log" }, [
+        el("summary", {}, ["Log"]),
+        ...rows.map((row) => el("div", {}, [`${row.timestamp} ${row.field_name}: ${row.origin_state || "—"} → ${row.new_state}`])),
+      ]);
+    }
+
+    function renderColumns(board, tasks, plate) {
+      board.replaceChildren();
+      if (!plate && !showBacklog) board.append(edgeRail("backlog", "Backlog"));
+      for (const column of COLUMNS) {
+        if (column.id === "archived" && plate) continue;
+        if (!plate && (column.id === "backlog" || column.id === "archived") && !edgeOpen(column.id)) continue;
+        const columnTasks = sortTasks(tasks.filter((task) => {
+          if (task.status !== column.id || task.parent_id) return false;
+          return !plate || taskOnPlate(task);
+        }), column.id);
+        const cards = el("div", { class: "cards" });
+        const housed = new Set();
+        const makeCard = (task) => {
+          const card = el("article", {
+            class: `card ${priorityMeta(task).key}`,
+            draggable: "true",
+            "data-task-id": task.id,
+            "data-parent-id": task.parent_id || false,
+          }, [
+            (task.scope_shifts || []).length ? el("span", {
+              class: "shift",
+              "data-hint": (task.scope_shifts[0].change || ""),
+            }, ["▲"]) : null,
+            summaryView(task),
+            editorView(task),
+          ]);
+          if (task.id === openTaskId) card.classList.add("is-open");
+          return card;
+        };
+        for (const task of columnTasks) {
+          housed.add(task.id);
+          const group = el("div", { class: "group" });
+          group.append(makeCard(task));
+          const kids = sortTasks(tasks.filter((item) => item.parent_id === task.id), column.id);
+          const nest = el("div", { class: "children", "data-parent-id": task.id });
+          for (const child of kids) {
+            housed.add(child.id);
+            nest.append(makeCard(child));
+          }
+          if (!plate && column.id === "todo") {
+            const form = el("form", { class: "composer child-composer", "data-parent-id": task.id });
+            form.append(el("input", {
+              name: "title",
+              maxlength: "200",
+              placeholder: "Subtask",
+              "aria-label": "Subtask",
+              autocomplete: "off",
+            }));
+            form.addEventListener("submit", onNewChild);
+            nest.append(form);
+          }
+          if (kids.length || (!plate && column.id === "todo")) group.append(nest);
+          cards.append(group);
+        }
+        for (const task of tasks) {
+          if (task.status !== column.id || housed.has(task.id)) continue;
+          if (plate && !taskOnPlate(task) && !taskOnPlate(tasks.find((item) => item.id === task.parent_id) || {})) continue;
+          cards.append(makeCard(task));
+        }
+        const head = [
+          el("h2", {}, [column.name]),
+          el("span", { class: "count" }, [String(tasks.filter((task) => task.status === column.id).length)]),
+        ];
+        if (!plate && (column.id === "backlog" || column.id === "archived")) {
+          head.push(el("button", {
+            type: "button",
+            class: "hide-edge",
+            "data-edge": column.id,
+            "aria-label": `Hide ${column.name}`,
+          }, ["Hide"]));
+        }
+        const section = el("section", { class: "column", "data-status": column.id }, [
+          el("div", { class: "column-head" }, head),
+          cards,
+        ]);
+        if (!plate && column.id === "backlog") {
+          const form = el("form", { class: "composer" });
+          form.append(el("input", { name: "title", maxlength: "200", placeholder: "New task", "aria-label": "New task", autocomplete: "off" }));
+          form.addEventListener("submit", onNewTask);
+          section.append(form);
+        }
+        board.append(section);
+      }
+      if (!plate && !showArchived) board.append(edgeRail("archived", "Archived"));
+    }
+
+    function renderBoard() {
+      const project = currentProject();
+      const tasks = project ? project.tasks || [] : [];
+      renderColumns(document.getElementById("board"), tasks, false);
+      const plate = document.getElementById("plate");
+      const closed = Boolean(project && project.plate && project.plate.closed);
+      document.getElementById("close-plate").hidden = closed || !project;
+      document.getElementById("open-plate").hidden = !closed;
+      if (closed) {
+        plate.replaceChildren(el("p", { class: "today" }, ["Closed"]));
+        return;
+      }
+      renderColumns(plate, tasks, true);
+    }
+
+    function render() {
+      const project = currentProject();
+      const force = document.getElementById("plate-force");
+      if (document.activeElement !== force) force.checked = Boolean(state.settings && state.settings.plate_force);
+      const nameInput = document.getElementById("project-name");
+      if (document.activeElement !== nameInput) nameInput.value = project ? project.name : "";
+      nameInput.disabled = !project;
+      renderProjects();
+      renderBoard();
+    }
+
+    function payloadFrom(form) {
+      const checks = {};
+      form.querySelectorAll("[data-check]").forEach((input) => {
+        checks[input.dataset.check] = input.value.trim();
+      });
+      return {
+        title: form.elements.title.value.trim(),
+        description: form.elements.description.value.trim(),
+        stress_type: form.elements.stress_type.value,
+        stress_score: Number(form.elements.stress_score.value),
+        priority: Number(form.elements.priority.value),
+        started_at: form.elements.started_at.value || null,
+        deadline: form.elements.deadline.value || null,
+        checks,
+      };
+    }
+
+    function syncSummary(card) {
+      const form = card.querySelector(".editor");
+      const payload = payloadFrom(form);
+      const existing = findTask(card.dataset.taskId);
+      const task = {
+        title: payload.title || "Untitled",
+        stress_type: payload.stress_type,
+        stress_score: payload.stress_score,
+        priority: payload.priority,
+        block_reason: existing ? existing.block_reason : "",
+        deadline: payload.deadline,
+        status: existing ? existing.status : "",
+        checks: { ...(existing && existing.checks ? existing.checks : {}), ...payload.checks },
+      };
+      card.classList.remove("p1", "p2", "p3");
+      card.classList.add(priorityMeta(task).key);
+      const summary = card.querySelector(".summary");
+      summary.replaceWith(summaryView(task));
+    }
+
+    function debounceSave(taskId) {
+      clearTimeout(saveTimers.get(taskId));
+      saveTimers.set(taskId, setTimeout(() => saveEditor(taskId), 350));
+    }
+
+    async function saveEditor(taskId) {
+      const card = cardNode(taskId);
+      if (!card) return;
+      const before = findTask(taskId);
+      const oldScope = before && before.checks ? before.checks.scope || "" : "";
+      const payload = payloadFrom(card.querySelector(".editor"));
+      if (!payload.title) {
+        setMessage("Add a title");
+        return false;
+      }
+      try {
+        state = await api(`/api/tasks/${encodeURIComponent(taskId)}`, { method: "PATCH", body: payload });
+        setMessage("");
+        const fresh = findTask(taskId);
+        document.querySelectorAll(`.card[data-task-id="${CSS.escape(taskId)}"] .stamp`).forEach((stamp) => {
+          if (fresh) stamp.textContent = `Updated ${formatDay(fresh.updated_at)}`;
+        });
+        const nextScope = payload.checks.scope || "";
+        if (state.settings && state.settings.scope_auto && nextScope && nextScope !== oldScope) {
+          await askScope(taskId);
+        }
+        return true;
+      } catch (error) {
+        setMessage(error.message);
+        return false;
+      }
+    }
+
+    function collapseCard(card) {
+      if (!card || !card.classList.contains("is-open")) return;
+      syncSummary(card);
+      if (openTaskId === card.dataset.taskId) openTaskId = null;
+      card.classList.remove("is-open");
+      if (card.contains(document.activeElement)) document.activeElement.blur();
+      clearTimeout(saveTimers.get(card.dataset.taskId));
+      saveEditor(card.dataset.taskId);
+    }
+
+    async function onNewChild(event) {
+      event.preventDefault();
+      const input = event.target.elements.title;
+      const title = input.value.trim();
+      const parentId = event.target.dataset.parentId;
+      if (!title || !currentProjectId || !parentId || event.isComposing) return;
+      try {
+        state = await api("/api/tasks", {
+          method: "POST",
+          body: { project_id: currentProjectId, title, status: "todo", parent_id: parentId },
+        });
+        setMessage("");
+        render();
+        document.querySelector(`.child-composer[data-parent-id="${parentId}"] input`)?.focus();
+      } catch (error) {
+        setMessage(error.message);
+      }
+    }
+
+    async function onNewTask(event) {
+      event.preventDefault();
+      const input = event.target.elements.title;
+      const title = input.value.trim();
+      if (!title || !currentProjectId) return;
+      try {
+        state = await api("/api/tasks", {
+          method: "POST",
+          body: { project_id: currentProjectId, title, status: "backlog" },
+        });
+        setMessage("");
+        render();
+        document.querySelector(".composer input")?.focus();
+      } catch (error) {
+        setMessage(error.message);
+      }
+    }
+
+    function listedTasks() {
+      const project = currentProject();
+      return project ? project.tasks || [] : [];
+    }
+
+    function rootsExcept(status) {
+      return sortTasks(listedTasks().filter((task) => task.status === status && !task.parent_id && task.id !== draggedId), status);
+    }
+
+    function kidsExcept(parentId) {
+      return sortTasks(listedTasks().filter((task) => task.parent_id === parentId && task.id !== draggedId), "todo");
+    }
+
+    function cardAt(zone, x, y) {
+      return [...zone.querySelectorAll(".card")].find((card) => {
+        if (card.dataset.taskId === draggedId) return false;
+        const rect = card.getBoundingClientRect();
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+      });
+    }
+
+    function rootIndexAt(zone, status, y) {
+      const cards = [...zone.querySelectorAll(".card")].filter((card) => !card.dataset.parentId && card.dataset.taskId !== draggedId);
+      for (let i = 0; i < cards.length; i += 1) {
+        const rect = cards[i].getBoundingClientRect();
+        if (y < rect.top + rect.height / 2) return i;
+      }
+      return cards.length;
+    }
+
+    function dropPlan(event) {
+      const zone = event.target.closest(".column, .rail");
+      if (!zone) return null;
+      const status = zone.dataset.status;
+      const onPlate = Boolean(zone.closest("#plate"));
+      if (!zone.classList.contains("column")) {
+        return { status, parentId: null, index: rootsExcept(status).length, onPlate, zone, nest: false };
+      }
+      const hit = cardAt(zone, event.clientX, event.clientY);
+      if (hit) {
+        return { status, parentId: hit.dataset.taskId, index: kidsExcept(hit.dataset.taskId).length, nest: true, onPlate, zone };
+      }
+      const task = findTask(draggedId);
+      const index = task && task.status === status ? siblingIndex(task) : rootsExcept(status).length;
+      return { status, parentId: null, index, onPlate, zone, nest: false };
+    }
+
+    function clearDropHints() {
+      document.querySelectorAll(".is-over, .is-nest, .is-before").forEach((node) => {
+        node.classList.remove("is-over", "is-nest", "is-before");
+      });
+    }
+
+    function paintDrop(plan) {
+      clearDropHints();
+      if (!plan) return;
+      if (plan.nest && plan.parentId) {
+        plan.zone.querySelector(`.card[data-task-id="${CSS.escape(plan.parentId)}"]`)?.classList.add("is-nest");
+        return;
+      }
+      plan.zone.classList.add("is-over");
+    }
+
+    function acceptsDrop(status, taskId) {
+      if (status !== "archived") return true;
+      const task = findTask(taskId);
+      return Boolean(task && task.status === "done");
+    }
+
+    function siblingIndex(task) {
+      const project = currentProject();
+      const tasks = project ? project.tasks || [] : [];
+      const siblings = task.parent_id
+        ? tasks.filter((item) => item.parent_id === task.parent_id)
+        : tasks.filter((item) => item.status === task.status && !item.parent_id);
+      return sortTasks(siblings, task.status).findIndex((item) => item.id === task.id);
+    }
+
+    function focusGap(id, stage, missing) {
+      const task = findTask(id);
+      openTaskId = id;
+      pendingAsk = task && task.status === stage ? null : { taskId: id, status: stage };
+      setMessage(missing.label);
+      render();
+      cardNode(id)?.querySelector(`[data-check="${missing.id}"]`)?.focus();
+    }
+
+    function passageAllowed(task, status) {
+      const step = FLOW.indexOf(status) - FLOW.indexOf(task.status);
+      if (step !== 1 && step !== -1) {
+        setMessage("Move to the next column");
+        return false;
+      }
+      if (!gateRequired() || step !== 1) return true;
+      if (task.status === "backlog") {
+        const own = firstGap(task, "backlog");
+        if (own) {
+          focusGap(task.id, "backlog", own);
+          return false;
+        }
+      }
+      const missing = firstGap(task, status);
+      if (missing) {
+        focusGap(task.id, status, missing);
+        return false;
+      }
+      return true;
+    }
+
+    function askForm(id, reset = true) {
+      const dialog = document.getElementById(id);
+      const form = dialog.querySelector("form");
+      if (reset) form.reset();
+      dialog.returnValue = "cancel";
+      dialog.showModal();
+      return new Promise((resolve) => {
+        dialog.addEventListener("close", () => {
+          resolve(dialog.returnValue === "ok" ? form : null);
+        }, { once: true });
+      });
+    }
+
+    async function askScope(taskId) {
+      const form = await askForm("scope-shift");
+      if (!form) return;
+      state = await api(`/api/tasks/${encodeURIComponent(taskId)}/scope`, {
+        method: "POST",
+        body: {
+          change: form.elements.change.value.trim(),
+          trade: form.elements.trade.value,
+          confirm: form.elements.confirm.value.trim(),
+        },
+      });
+      render();
+    }
+
+    async function applyDrop(id, plan) {
+      const task = findTask(id);
+      if (!task || !plan) return;
+      if (plan.nest) {
+        await moveTask(id, plan.status, plan.parentId, plan.index);
+        return;
+      }
+      const plated = taskOnPlate(task);
+      if (plan.onPlate && !plated) {
+        if (task.parent_id) {
+          setMessage("Only a top-level task can enter the plate");
+          return;
+        }
+        if (task.status === "archived" || plan.status === "archived") {
+          setMessage("Archived tasks stay off the plate");
+          return;
+        }
+        if (currentProject().plate && currentProject().plate.closed) {
+          setMessage("Open the plate first");
+          return;
+        }
+        if (plan.status !== task.status && !passageAllowed(task, plan.status)) return;
+        const body = {
+          new_status: plan.status === task.status ? null : plan.status,
+          force: document.getElementById("plate-force").checked,
+        };
+        if (!state.settings || state.settings.plate_check) {
+          const form = await askForm("plate-gate");
+          if (!form) return;
+          body.fit = form.elements.fit.value;
+          body.conflict = form.elements.conflict.value;
+          body.start = form.elements.start.value.trim();
+        }
+        state = await api(`/api/tasks/${encodeURIComponent(id)}/plate`, { method: "POST", body });
+        pendingAsk = null;
+        setMessage("");
+        render();
+        return;
+      }
+      if (!plan.onPlate && plated) {
+        if (plan.status !== task.status && !passageAllowed(task, plan.status)) return;
+        state = await api(`/api/tasks/${encodeURIComponent(id)}/unplate`, {
+          method: "POST",
+          body: { new_status: plan.status === task.status ? null : plan.status },
+        });
+        pendingAsk = null;
+        setMessage("");
+        render();
+        return;
+      }
+      await moveTask(id, plan.status, null, plan.index);
+    }
+
+    async function moveTask(id, status, parentId, index) {
+      const task = findTask(id);
+      if (!task) return;
+      const nextParent = parentId || null;
+      if (nextParent === id) return;
+      if (!acceptsDrop(status, id)) {
+        setMessage("Only a Deliver task can be archived");
+        return;
+      }
+      if (nextParent) {
+        const kids = (currentProject().tasks || []).filter((item) => item.parent_id === id);
+        if (kids.length) {
+          setMessage("Move its subtasks off before nesting this task");
+          return;
+        }
+      }
+      const sameParent = (task.parent_id || null) === nextParent;
+      if (task.status === status && sameParent && siblingIndex(task) === index) return;
+      let moving = task;
+      if (task.status !== status) {
+        if (cardNode(id)?.classList.contains("is-open")) {
+          const saved = await saveEditor(id);
+          if (!saved) return;
+          moving = findTask(id) || task;
+        }
+        if (!passageAllowed(moving, status)) return;
+      }
+      pendingAsk = null;
+      const params = new URLSearchParams({
+        new_status: status,
+        parent_id: nextParent || "",
+        index: String(index || 0),
+      });
+      state = await api(`/api/tasks/${encodeURIComponent(id)}/move?${params}`, { method: "POST" });
+      setMessage("");
+      render();
+    }
+
+    async function onDeleteTask(id) {
+      const task = findTask(id);
+      if (!task) return;
+      const kids = (currentProject().tasks || []).filter((item) => item.parent_id === id);
+      const extra = kids.length ? ` and its ${kids.length} subtask${kids.length === 1 ? "" : "s"}` : "";
+      const ok = await askConfirm(`Delete “${task.title}”${extra}?`);
+      if (!ok) return;
+      try {
+        state = await api(`/api/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (openTaskId === id) openTaskId = null;
+        setMessage("");
+        render();
+      } catch (error) {
+        setMessage(error.message);
+      }
+    }
+
+    async function deleteProject(project) {
+      if (!project) return;
+      const ok = await askConfirm(`Delete project “${project.name}”? Its tasks will be deleted too.`);
+      if (!ok) return;
+      try {
+        state = await api(`/api/projects/${encodeURIComponent(project.id)}`, { method: "DELETE" });
+        if (!state.projects.some((item) => item.id === currentProjectId)) {
+          currentProjectId = state.projects[0] ? state.projects[0].id : null;
+          localStorage.setItem(STORE_KEY, currentProjectId || "");
+        }
+        openTaskId = null;
+        setMessage("");
+        render();
+      } catch (error) {
+        setMessage(error.message);
+      }
+    }
+
+    function bind() {
+      const tabs = document.getElementById("project-tabs");
+      tabs.addEventListener("click", (event) => {
+        const button = event.target.closest(".sheet-tab");
+        if (!button) return;
+        currentProjectId = button.dataset.projectId;
+        openTaskId = null;
+        localStorage.setItem(STORE_KEY, currentProjectId);
+        render();
+      });
+      tabs.addEventListener("contextmenu", (event) => {
+        const button = event.target.closest(".sheet-tab");
+        if (!button) return;
+        event.preventDefault();
+        const project = state.projects.find((item) => item.id === button.dataset.projectId);
+        deleteProject(project);
+      });
+
+      document.getElementById("new-project").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const input = event.target.elements.name;
+        const name = input.value.trim();
+        if (!name) return;
+        if (event.isComposing) return;
+        try {
+          state = await api("/api/projects", { method: "POST", body: { name } });
+          const created = state.projects[state.projects.length - 1];
+          currentProjectId = created ? created.id : null;
+          localStorage.setItem(STORE_KEY, currentProjectId || "");
+          input.value = "";
+          setMessage("");
+          render();
+          input.focus();
+        } catch (error) {
+          setMessage(error.message);
+        }
+      });
+
+      const nameInput = document.getElementById("project-name");
+      nameInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.isComposing) {
+          event.preventDefault();
+          nameInput.blur();
+        }
+      });
+      nameInput.addEventListener("blur", async () => {
+        const project = currentProject();
+        if (!project) return;
+        const name = nameInput.value.trim();
+        if (!name || name === project.name) {
+          nameInput.value = project.name;
+          return;
+        }
+        try {
+          state = await api(`/api/projects/${encodeURIComponent(project.id)}`, { method: "PATCH", body: { name } });
+          setMessage("");
+          renderProjects();
+        } catch (error) {
+          nameInput.value = project.name;
+          setMessage(error.message);
+        }
+      });
+
+      const board = document.getElementById("lanes");
+
+      document.getElementById("plate-force").addEventListener("change", (event) => {
+        api("/api/settings", { method: "PATCH", body: { plate_force: event.target.checked } })
+          .then((next) => { state = next; })
+          .catch((error) => setMessage(error.message));
+      });
+
+      document.getElementById("open-settings").addEventListener("click", async () => {
+        const form = document.querySelector("#settings form");
+        const opts = state.settings || {};
+        form.elements.plate_check.checked = opts.plate_check !== false;
+        form.elements.plate_force.checked = Boolean(opts.plate_force);
+        form.elements.scope_auto.checked = opts.scope_auto !== false;
+        form.elements.gate_mode.value = opts.gate_mode || "required";
+        const saved = await askForm("settings", false);
+        if (!saved) return;
+        state = await api("/api/settings", {
+          method: "PATCH",
+          body: {
+            plate_check: saved.elements.plate_check.checked,
+            plate_force: saved.elements.plate_force.checked,
+            scope_auto: saved.elements.scope_auto.checked,
+            gate_mode: saved.elements.gate_mode.value,
+          },
+        });
+        render();
+      });
+
+      document.getElementById("close-plate").addEventListener("click", async () => {
+        const project = currentProject();
+        if (!project) return;
+        const form = await askForm("plate-close");
+        if (!form) return;
+        state = await api(`/api/projects/${encodeURIComponent(project.id)}/plate/close`, {
+          method: "POST",
+          body: {
+            agree: form.elements.agree.value.trim(),
+            open: form.elements.open.value.trim(),
+            watch: form.elements.watch.value.trim(),
+          },
+        });
+        render();
+      });
+
+      document.getElementById("open-plate").addEventListener("click", async () => {
+        const project = currentProject();
+        if (!project) return;
+        state = await api(`/api/projects/${encodeURIComponent(project.id)}/plate/open`, { method: "POST" });
+        render();
+      });
+
+      board.addEventListener("click", (event) => {
+        const edge = event.target.closest("[data-edge]");
+        if (edge) {
+          const status = edge.dataset.edge;
+          setEdge(status, !edgeOpen(status));
+          return;
+        }
+        if (dragged) {
+          dragged = false;
+          return;
+        }
+        const scope = event.target.closest(".scope-link");
+        if (scope) {
+          const card = scope.closest(".card");
+          if (card) askScope(card.dataset.taskId).catch((error) => setMessage(error.message));
+          return;
+        }
+        const remove = event.target.closest(".delete-link");
+        if (remove) {
+          const card = remove.closest(".card");
+          if (card) onDeleteTask(card.dataset.taskId);
+          return;
+        }
+        const priorityButton = event.target.closest("[data-priority]");
+        if (priorityButton) {
+          const form = priorityButton.closest(".editor");
+          const picked = PRIORITIES.find((item) => String(item.id) === priorityButton.dataset.priority);
+          form.querySelectorAll("[data-priority]").forEach((button) => {
+            const on = button === priorityButton;
+            const meta = PRIORITIES.find((item) => String(item.id) === button.dataset.priority);
+            button.className = on ? `is-on ${meta.key}` : "";
+          });
+          form.elements.priority.value = String(picked.id);
+          const card = priorityButton.closest(".card");
+          syncSummary(card);
+          debounceSave(card.dataset.taskId);
+          return;
+        }
+        const stress = event.target.closest("[data-stress]");
+        if (stress) {
+          const form = stress.closest(".editor");
+          form.querySelectorAll("[data-stress]").forEach((button) => {
+            const on = button === stress;
+            button.className = on ? `is-on ${button.dataset.stress}` : "";
+          });
+          form.elements.stress_type.value = stress.dataset.stress;
+          const card = stress.closest(".card");
+          syncSummary(card);
+          debounceSave(card.dataset.taskId);
+          return;
+        }
+        if (event.target.closest(".editor") || event.target.closest(".composer")) return;
+        const card = event.target.closest(".card");
+        if (!card) return;
+        const willOpen = !card.classList.contains("is-open");
+        document.querySelectorAll(".card.is-open").forEach((node) => {
+          if (node !== card) collapseCard(node);
+        });
+        if (willOpen) {
+          openTaskId = card.dataset.taskId;
+          card.classList.add("is-open");
+          card.querySelector('input[name="title"]')?.focus();
+        } else {
+          collapseCard(card);
+        }
+      });
+
+      document.addEventListener("pointerdown", (event) => {
+        const card = document.querySelector(".card.is-open");
+        if (!card || card.contains(event.target) || event.target.closest("dialog")) return;
+        collapseCard(card);
+      });
+
+      board.addEventListener("input", (event) => {
+        const card = event.target.closest(".card");
+        if (!card) return;
+        if (event.target.type === "date" && !event.target.value) return;
+        if (event.target.name === "stress_score") {
+          const output = event.target.parentElement.querySelector("output");
+          if (output) output.textContent = event.target.value;
+        }
+        debounceSave(card.dataset.taskId);
+      });
+
+      board.addEventListener("change", (event) => {
+        const card = event.target.closest(".card");
+        if (!card) return;
+        clearTimeout(saveTimers.get(card.dataset.taskId));
+        saveEditor(card.dataset.taskId);
+      });
+
+      board.addEventListener("focusout", (event) => {
+        const card = event.target.closest(".card");
+        if (!card || !card.classList.contains("is-open")) return;
+        if (card.contains(event.relatedTarget)) return;
+        collapseCard(card);
+      });
+
+      board.addEventListener("dragstart", (event) => {
+        const card = event.target.closest(".card");
+        if (!card || event.target.closest(".editor, input, textarea, select, button")) {
+          event.preventDefault();
+          return;
+        }
+        dragged = true;
+        draggedId = card.dataset.taskId;
+        event.dataTransfer.setData("text/plain", card.dataset.taskId);
+        event.dataTransfer.effectAllowed = "move";
+        card.classList.add("is-dragging");
+      });
+
+      board.addEventListener("dragover", (event) => {
+        const plan = dropPlan(event);
+        if (!plan || !acceptsDrop(plan.status, draggedId)) {
+          clearDropHints();
+          return;
+        }
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        paintDrop(plan);
+      });
+
+      board.addEventListener("drop", (event) => {
+        const plan = dropPlan(event);
+        if (!plan) return;
+        event.preventDefault();
+        clearDropHints();
+        const id = event.dataTransfer.getData("text/plain") || draggedId;
+        if (!id) return;
+        if (!acceptsDrop(plan.status, id)) {
+          setMessage("Only a Deliver task can be archived");
+          return;
+        }
+        applyDrop(id, plan).catch((error) => setMessage(error.message));
+      });
+
+      document.addEventListener("dragend", () => {
+        draggedId = null;
+        clearDropHints();
+        document.querySelectorAll(".is-dragging").forEach((node) => node.classList.remove("is-dragging"));
+      });
+    }
+
+    async function boot() {
+      try {
+        state = await api("/api/state");
+        const saved = localStorage.getItem(STORE_KEY);
+        if (saved && state.projects.some((project) => project.id === saved)) currentProjectId = saved;
+        else currentProjectId = state.projects[0] ? state.projects[0].id : null;
+        render();
+      } catch (error) {
+        setMessage(error.message);
+      }
+    }
+
+    bind();
+    boot();
+  </script>
+</body>
+</html>

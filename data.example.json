@@ -1,0 +1,102 @@
+{
+  "projects": [
+    {
+      "id": "p1",
+      "name": "当前公司适应",
+      "created_at": "2026-12-08T09:00:00+08:00",
+      "tasks": [
+        {
+          "id": "t1",
+          "title": "等审批",
+          "description": "",
+          "status": "blocked",
+          "stress_type": "align",
+          "block_reason": "依赖其他部门",
+          "priority": 3,
+          "created_at": "2026-12-10T09:10:00+08:00",
+          "updated_at": "2026-12-10T09:10:00+08:00",
+          "stress_score": 8
+        },
+        {
+          "id": "t2",
+          "title": "仓库权限还没下来",
+          "description": "",
+          "status": "blocked",
+          "stress_type": "wait",
+          "block_reason": "等 IT 开通仓库",
+          "priority": 1,
+          "created_at": "2026-12-10T09:20:00+08:00",
+          "updated_at": "2026-12-10T09:20:00+08:00",
+          "stress_score": 9
+        },
+        {
+          "id": "t3",
+          "title": "把结算的三种凭证走一遍",
+          "description": "先走付款，再走冲销，最后对一下报表。",
+          "status": "doing",
+          "stress_type": "challenge",
+          "block_reason": "",
+          "priority": 2,
+          "created_at": "2026-12-10T09:30:00+08:00",
+          "updated_at": "2026-12-10T09:30:00+08:00",
+          "stress_score": 3
+        },
+        {
+          "id": "t4",
+          "title": "写下这周真正卡住的地方",
+          "description": "",
+          "status": "todo",
+          "stress_type": "challenge",
+          "block_reason": "",
+          "priority": 2,
+          "created_at": "2026-12-10T09:40:00+08:00",
+          "updated_at": "2026-12-10T09:40:00+08:00",
+          "stress_score": 2
+        },
+        {
+          "id": "t5",
+          "title": "搭好这块心理看板",
+          "description": "",
+          "status": "done",
+          "stress_type": "challenge",
+          "block_reason": "",
+          "priority": 3,
+          "created_at": "2026-12-10T08:30:00+08:00",
+          "updated_at": "2026-12-10T11:00:00+08:00",
+          "stress_score": 1
+        },
+        {
+          "id": "t6",
+          "title": "交齐入职材料",
+          "description": "上周的事，用来对照「本周」不会把它算进去。",
+          "status": "done",
+          "stress_type": "challenge",
+          "block_reason": "",
+          "priority": 2,
+          "created_at": "2026-12-03T15:00:00+08:00",
+          "updated_at": "2026-12-03T18:00:00+08:00",
+          "stress_score": 2
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "name": "自己的节奏",
+      "created_at": "2026-12-10T12:00:00+08:00",
+      "tasks": [
+        {
+          "id": "t7",
+          "title": "晚饭后出门走二十分钟",
+          "description": "",
+          "status": "todo",
+          "stress_type": "challenge",
+          "block_reason": "",
+          "priority": 3,
+          "created_at": "2026-12-10T12:05:00+08:00",
+          "updated_at": "2026-12-10T12:05:00+08:00",
+          "stress_score": 2
+        }
+      ]
+    }
+  ]
+}
