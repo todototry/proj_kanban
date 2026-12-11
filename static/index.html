@@ -20,11 +20,12 @@
 
     *, *::before, *::after { box-sizing: border-box; }
 
-    html { color-scheme: light; }
+    html { color-scheme: light; height: 100%; }
 
     body {
       margin: 0;
-      min-height: 100vh;
+      height: 100%;
+      overflow: hidden;
       background: var(--white);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
@@ -40,19 +41,45 @@
     .app {
       display: flex;
       flex-direction: column;
-      min-height: 100vh;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
     }
 
-    .main { flex: 1; min-width: 0; min-height: 0; padding: 18px 16px 16px; }
+    .main {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      padding: 8px 16px 0;
+    }
 
     .sheet-bar {
       display: flex;
       align-items: flex-end;
-      gap: 4px;
-      padding: 0 8px;
+      gap: 12px;
+      padding: 6px 12px 0 8px;
       background: #f3f3f1;
-      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .sheet-scroll {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      flex: 1;
+      min-width: 0;
       overflow-x: auto;
+    }
+
+    .sheet-tools {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: none;
+      padding-bottom: 6px;
     }
 
     .sheet-tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; }
@@ -94,6 +121,14 @@
       box-shadow: 0 0 0 1px var(--line);
     }
 
+    .sheet-rename {
+      width: 8em;
+      max-width: 140px;
+      padding: 0;
+      background: transparent;
+      font-weight: 600;
+    }
+
     .composer input {
       width: 100%;
       border-radius: 4px;
@@ -103,14 +138,6 @@
     .composer input:focus {
       background: var(--white);
       box-shadow: 0 0 0 1px var(--line);
-    }
-
-    .top {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      min-height: 36px;
-      margin-bottom: 16px;
     }
 
     .force {
@@ -129,16 +156,8 @@
       background: transparent;
     }
 
-    .project-name {
-      flex: 1;
-      min-width: 0;
-      font-size: 26px;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      padding: 0;
-    }
-
-    .message { min-height: 1.2em; margin: 0 0 8px; color: var(--hindrance); font-size: 13px; }
+    .message { min-height: 0; margin: 0; color: var(--hindrance); font-size: 13px; }
+    .message:not(:empty) { margin: 0 0 8px; }
 
     .board-scroll { min-width: 0; }
 
@@ -277,12 +296,22 @@
 
     .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
     .tag {
+      border: 0;
+      cursor: pointer;
+      font: inherit;
       font-size: 11px;
       font-weight: 600;
       line-height: 1.45;
       padding: 0 6px;
       border-radius: 3px;
+      background: #f1f1ef;
+      color: var(--text);
     }
+    .tag.is-empty { color: var(--muted); }
+    .tag.is-revised { box-shadow: inset 0 -1.5px 0 currentColor; }
+    .history { display: flex; flex-direction: column; gap: 8px; }
+    .history-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .history-name { flex: none; min-width: 76px; color: var(--muted); font-size: 12px; font-weight: 600; }
     .tag[data-hint],
     .checks label[data-hint] { position: relative; }
     .tag[data-hint]:hover::after,
@@ -321,7 +350,6 @@
     .tag.feedback { background: #e0e7ff; color: #3730a3; }
 
     .card .editor { display: none; }
-    .card.is-open .summary { display: none; }
     .card.is-open .editor { display: flex; flex-direction: column; gap: 8px; }
 
     .editor input,
@@ -350,6 +378,17 @@
       color: var(--muted);
       font-size: 12px;
     }
+    .editor label.field {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .editor label.field > span { min-width: 64px; }
+    .seg button.is-on { background: var(--text); color: white; }
     .seg button.is-on.normal { background: #f1f1ef; color: var(--text); }
     .seg button.is-on.challenge { background: var(--challenge-bg); color: var(--challenge); }
     .seg button.is-on.align { background: #e7eef8; color: #24548a; }
@@ -377,23 +416,107 @@
 
     .stamp { margin: 2px 0 0; color: #b0ada8; font-size: 12px; }
 
-    .delete-link { align-self: flex-start; color: #b0ada8; font-size: 12px; padding-top: 2px; }
+    .delete-link, .show-log { align-self: flex-start; color: #b0ada8; font-size: 12px; padding-top: 2px; }
     .delete-link:hover { color: var(--hindrance); }
+    .show-log:hover { color: var(--text); }
+
+    #task-log { width: min(760px, calc(100vw - 32px)); }
+    #field-panel { width: min(640px, calc(100vw - 32px)); }
+    #task-log .log-sheet { display: flex; flex-direction: column; gap: 14px; padding: 20px 20px 16px; }
+    #task-log h2 { margin: 0; font-size: 17px; font-weight: 600; }
+    #task-log .log-table-wrap,
+    #field-panel .log-table-wrap { max-height: min(40vh, 280px); overflow: auto; }
+    #task-log .log-table-wrap { max-height: min(60vh, 480px); }
+    #task-log table,
+    #field-panel table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+    #task-log th, #task-log td,
+    #field-panel th, #field-panel td {
+      text-align: left;
+      vertical-align: top;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line);
+      font-weight: 400;
+      overflow-wrap: anywhere;
+    }
+    #task-log th:nth-child(1), #task-log td:nth-child(1) { width: 24%; }
+    #task-log th:nth-child(2), #task-log td:nth-child(2) { width: 18%; }
+    #field-panel th:nth-child(1), #field-panel td:nth-child(1) { width: 28%; }
+    #task-log th,
+    #field-panel th { position: sticky; top: 0; background: var(--white); color: var(--muted); font-size: 12px; font-weight: 600; }
+
+    #detail { width: min(840px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+    #detail .detail-sheet { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 48px); padding: 8px 8px 16px; }
+    #detail form { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 12px 16px 0; max-height: calc(100vh - 140px); overflow: auto; }
+    #detail textarea { min-height: 88px; resize: vertical; white-space: pre-wrap; }
+    .ticket-link { color: #24548a; font-size: 12px; }
 
     .composer { margin-top: 8px; }
 
     dialog {
-      border: 0;
-      border-radius: 8px;
-      padding: 18px 18px 14px;
-      width: min(360px, calc(100vw - 32px));
-      box-shadow: 0 16px 48px rgba(15, 15, 15, 0.16);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 0;
+      width: min(440px, calc(100vw - 32px));
+      box-shadow: 0 24px 60px rgba(15, 15, 15, 0.14);
       color: var(--text);
     }
 
-    .lanes { display: flex; flex-direction: column; gap: 22px; }
-    .plate-bar { display: flex; align-items: center; gap: 12px; }
+    .lanes {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    #lanes > .board-scroll {
+      flex: 1 1 auto;
+      overflow: auto;
+      padding-bottom: 12px;
+    }
+    .plate-dock {
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      max-height: min(42vh, 360px);
+      margin: 0 -16px;
+      padding: 8px 16px 12px;
+      background: #f6f5f3;
+      border-top: 1px solid var(--line);
+      box-shadow: 0 -10px 28px rgba(55, 53, 47, 0.08);
+    }
+    .plate-dock.is-collapsed {
+      max-height: none;
+      padding: 0 16px;
+      box-shadow: none;
+    }
+    .plate-dock .board-scroll { overflow: auto; min-height: 0; }
+    .plate-dock .column,
+    .plate-dock .rail { min-height: 120px; }
+    .plate-body { display: contents; }
+    .plate-body[hidden] { display: none; }
+    .plate-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
     .plate-bar h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .plate-bar .end { margin-left: auto; }
+    .plate-peek {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 40px;
+      padding: 0;
+      background: transparent;
+      color: var(--text);
+      font-size: 15px;
+      font-weight: 600;
+      text-align: left;
+    }
+    .plate-peek[hidden] { display: none; }
+    .plate-peek::after {
+      content: "Show";
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 400;
+    }
     .today { color: #24548a; font-size: 12px; }
     .shift { position: absolute; top: 4px; right: 8px; color: #9a3412; font-size: 12px; }
     .log { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
@@ -401,13 +524,44 @@
     .checks select { width: 100%; border: 0; background: transparent; color: var(--text); }
 
     dialog::backdrop { background: rgba(15, 15, 15, 0.28); }
-    dialog p { margin: 0 0 16px; }
-    .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
-    .confirm-actions button { border-radius: 4px; padding: 6px 12px; background: var(--soft); }
+    dialog form { display: flex; flex-direction: column; gap: 14px; padding: 20px 20px 16px; }
+    dialog h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
+    dialog .prompt-note { margin: -6px 0 0; color: var(--muted); font-size: 13px; }
+    dialog label {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    dialog label.force {
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 400;
+    }
+    dialog input, dialog select, dialog textarea {
+      width: 100%;
+      border: 1px solid #e3e2de;
+      border-radius: 8px;
+      background: var(--soft);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 400;
+      padding: 8px 10px;
+    }
+    dialog label.force input { width: auto; padding: 0; border: 0; background: transparent; }
+    .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+    .confirm-actions button { border-radius: 8px; padding: 7px 14px; background: var(--soft); }
+    .confirm-actions .primary { background: var(--text); color: white; }
     .confirm-actions .danger { background: var(--hindrance); color: white; }
 
     @media (max-width: 720px) {
-      .project-name { font-size: 22px; }
+      .sheet-tools { gap: 4px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -417,87 +571,123 @@
 </head>
 <body>
   <div class="app">
-    <main class="main">
-      <div class="top">
-        <input id="project-name" class="project-name" maxlength="80" aria-label="Project name" autocomplete="off">
+    <div class="sheet-bar">
+      <div class="sheet-scroll">
+        <div id="project-tabs" class="sheet-tabs"></div>
+        <form id="new-project" class="sheet-add">
+          <input name="name" maxlength="80" placeholder="+" aria-label="New project" autocomplete="off">
+        </form>
+      </div>
+      <div class="sheet-tools">
         <label class="force"><input id="plate-force" type="checkbox"> Force add</label>
         <button id="open-settings" class="gear" type="button" aria-label="Settings">Settings</button>
       </div>
+    </div>
+    <main class="main">
       <p id="message" class="message" role="status"></p>
       <div id="lanes" class="lanes">
         <div class="board-scroll">
           <div id="board" class="board" aria-label="Board"></div>
         </div>
-        <div class="plate-bar">
-          <h2>Today Plate</h2>
-          <button id="close-plate" class="text-button" type="button">Close</button>
-          <button id="open-plate" class="text-button" type="button" hidden>Open</button>
-        </div>
-        <div class="board-scroll">
-          <div id="plate" class="board" aria-label="Today Plate"></div>
+        <div class="plate-dock">
+          <button id="plate-peek" class="plate-peek" type="button" hidden>Today Plate</button>
+          <div class="plate-body">
+            <div class="plate-bar">
+              <h2>Today Plate</h2>
+              <button id="fold-plate" class="text-button" type="button">Hide</button>
+              <button id="open-plate" class="text-button" type="button" hidden>Open</button>
+              <button id="close-plate" class="text-button end" type="button">Clean</button>
+            </div>
+            <div class="board-scroll">
+              <div id="plate" class="board" aria-label="Today Plate"></div>
+            </div>
+          </div>
         </div>
       </div>
     </main>
-    <div class="sheet-bar">
-      <div id="project-tabs" class="sheet-tabs"></div>
-      <form id="new-project" class="sheet-add">
-        <input name="name" maxlength="80" placeholder="+" aria-label="New project" autocomplete="off">
-      </form>
-    </div>
   </div>
   <dialog id="plate-gate" aria-label="Plate check">
     <form method="dialog">
-      <p>Add this task to the plate.</p>
-      <label>Fit <select name="fit"><option value="yes">Yes</option><option value="no">No</option></select></label>
-      <label>Conflict <select name="conflict"><option value="no">No</option><option value="yes">Yes</option></select></label>
-      <label>Start <input name="start" maxlength="200" autocomplete="off"></label>
+      <h2>Add to today</h2>
+      <p class="prompt-note">Answer once, for this entry.</p>
+      <label>Fit
+        <select name="fit" aria-label="Fit"><option value="yes">Yes</option><option value="no">No</option></select>
+      </label>
+      <label>Conflict
+        <select name="conflict" aria-label="Conflict"><option value="no">No</option><option value="yes">Yes</option></select>
+      </label>
+      <label>Start
+        <input name="start" maxlength="200" autocomplete="off" placeholder="What is the main risk if we start this now?">
+      </label>
       <div class="confirm-actions">
         <button type="submit" value="cancel">Cancel</button>
-        <button type="submit" value="ok">Add</button>
+        <button type="submit" value="ok" class="primary">Add</button>
       </div>
     </form>
   </dialog>
-  <dialog id="scope-shift" aria-label="Scope changed">
+  <dialog id="field-panel" aria-label="Field">
     <form method="dialog">
-      <p>Scope changed.</p>
-      <label>Change <input name="change" maxlength="200" autocomplete="off"></label>
-      <label>Trade <select name="trade"><option value="delay">delay</option><option value="cut scope">cut scope</option><option value="add resource">add resource</option></select></label>
-      <label>Confirm <input name="confirm" maxlength="200" autocomplete="off"></label>
+      <h2>Field</h2>
+      <div class="field-control"></div>
+      <div class="log-table-wrap"></div>
       <div class="confirm-actions">
-        <button type="submit" value="cancel">Cancel</button>
-        <button type="submit" value="ok">Save</button>
+        <button type="button" id="field-cancel">Cancel</button>
+        <button type="button" id="field-save" class="primary">Save</button>
       </div>
     </form>
   </dialog>
-  <dialog id="plate-close" aria-label="Close the plate">
+  <dialog id="plate-close" aria-label="Clean the plate">
     <form method="dialog">
-      <p>Close today plate.</p>
-      <label>Agree <input name="agree" maxlength="200" autocomplete="off"></label>
-      <label>Open <input name="open" maxlength="200" autocomplete="off"></label>
-      <label>Watch <input name="watch" maxlength="200" autocomplete="off"></label>
+      <h2>Clean today</h2>
+      <p class="prompt-note">One note for the whole plate. The plate then clears.</p>
+      <label>Agree
+        <input name="agree" maxlength="200" autocomplete="off" placeholder="What did we agree today?">
+      </label>
+      <label>Open
+        <input name="open" maxlength="200" autocomplete="off" placeholder="What remains unconfirmed?">
+      </label>
+      <label>Watch
+        <input name="watch" maxlength="200" autocomplete="off" placeholder="What will we review next?">
+      </label>
       <div class="confirm-actions">
         <button type="submit" value="cancel">Cancel</button>
-        <button type="submit" value="ok">Close</button>
+        <button type="submit" value="ok" class="primary">Clean</button>
       </div>
     </form>
   </dialog>
   <dialog id="settings" aria-label="Settings">
     <form method="dialog">
-      <p>Settings</p>
+      <h2>Settings</h2>
       <label class="force"><input name="plate_check" type="checkbox"> Plate check</label>
       <label class="force"><input name="plate_force" type="checkbox"> Allow force add</label>
-      <label class="force"><input name="scope_auto" type="checkbox"> Ask when Scope changes</label>
-      <label>Gate
+      <label>Stage check
         <select name="gate_mode">
-          <option value="required">Required</option>
-          <option value="hover">Hover</option>
+          <option value="required">Ask before moving</option>
+          <option value="hover">Only show on hover</option>
         </select>
       </label>
       <div class="confirm-actions">
         <button type="submit" value="cancel">Cancel</button>
-        <button type="submit" value="ok">Save</button>
+        <button type="submit" value="ok" class="primary">Save</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="detail" aria-label="Task">
+    <div class="detail-sheet">
+      <div class="detail-host"></div>
+      <div class="confirm-actions">
+        <button type="button" id="detail-close">Close</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="task-log" aria-labelledby="task-log-title">
+    <div class="log-sheet">
+      <h2 id="task-log-title">Log</h2>
+      <div class="log-table-wrap"></div>
+      <div class="confirm-actions">
+        <button type="button" id="task-log-close">Close</button>
+      </div>
+    </div>
   </dialog>
   <dialog id="confirm" aria-labelledby="confirm-text">
     <form method="dialog">
@@ -536,7 +726,7 @@
         { id: "keep", label: "Keep", hint: "Why is this worth keeping?" },
       ],
       todo: [
-        { id: "class", label: "Class", hint: "Is this an idea, a suggestion, or decided work?", kind: "choice", options: ["idea", "suggestion", "decided"] },
+        { id: "class", label: "Decide", hint: "Is this still an idea, a suggestion, or work we decided to do?", kind: "buttons", options: ["idea", "suggestion", "decided"] },
         { id: "scope", label: "Scope", hint: "What is inside this scope, and what is not?" },
         { id: "finish", label: "Done", hint: "What counts as done for this task?" },
         { id: "time", label: "Time", hint: "How much time can this get this week?" },
@@ -563,8 +753,10 @@
     const STORE_KEY = "proj_kanban_project";
     const BACKLOG_KEY = "proj_kanban_backlog";
     const ARCHIVE_KEY = "proj_kanban_archive";
+    const PLATE_FOLD_KEY = "proj_kanban_plate";
     let showBacklog = localStorage.getItem(BACKLOG_KEY) === "open";
     let showArchived = localStorage.getItem(ARCHIVE_KEY) === "open";
+    let plateFolded = localStorage.getItem(PLATE_FOLD_KEY) === "closed";
 
     function kindOf(value) {
       if (value === "challenge" || value === "挑战性") return "challenge";
@@ -592,8 +784,16 @@
     let currentProjectId = null;
     let openTaskId = null;
     let pendingAsk = null;
+    let pendingMove = null;
+    let saveSerial = 0;
+    let resumeDepth = 0;
     let dragged = false;
     let draggedId = null;
+    let sessionOrigin = null;
+    let lastSavedKey = "";
+    let skipFocusSave = false;
+    let saveChain = Promise.resolve();
+    const SAVE_IDLE_MS = 3000;
     const saveTimers = new Map();
 
     function el(tag, attrs, children) {
@@ -731,21 +931,63 @@
       return stageQuestions(status).find((item) => !String(checks[item.id] || "").trim()) || null;
     }
 
+    function choiceText(option) {
+      const text = String(option || "");
+      return text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
+    }
+
+    function choiceButtons(item, value) {
+      const hidden = el("input", {
+        type: "hidden",
+        name: `check-${item.id}`,
+        "data-check": item.id,
+        value: value || "",
+      });
+      const seg = el("div", { class: "seg", "aria-label": item.label }, item.options.map((option) => el("button", {
+        type: "button",
+        "data-choice": item.id,
+        "data-value": option,
+        class: option === value ? "is-on" : "",
+      }, [choiceText(option)])));
+      seg.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-choice]");
+        if (!button || button.dataset.choice !== item.id) return;
+        hidden.value = button.dataset.value;
+        seg.querySelectorAll("[data-choice]").forEach((candidate) => {
+          candidate.classList.toggle("is-on", candidate === button);
+        });
+        const form = seg.closest("#detail .editor");
+        if (!form) return;
+        syncOpenSummary(form.dataset.taskId);
+        saveNow(form.dataset.taskId);
+      });
+      return el("div", {}, [hidden, seg]);
+    }
+
     function checkControl(item, value) {
+      if (item.kind === "buttons") return choiceButtons(item, value);
       if (item.kind === "choice") {
         return el("select", { name: `check-${item.id}`, "data-check": item.id, "aria-label": item.label }, [
           el("option", { value: "" }, [""]),
           ...item.options.map((option) => el("option", { value: option, selected: option === value }, [option])),
         ]);
       }
-      return el("input", {
+      if (item.kind === "date") {
+        return el("input", {
+          name: `check-${item.id}`,
+          "data-check": item.id,
+          type: "date",
+          value: value || "",
+          "aria-label": item.label,
+        });
+      }
+      return el("textarea", {
         name: `check-${item.id}`,
         "data-check": item.id,
-        type: item.kind === "date" ? "date" : "text",
-        maxlength: "200",
-        value: value || "",
+        rows: "4",
+        maxlength: "4000",
         "aria-label": item.label,
-      });
+      }, [value || ""]);
     }
 
     function checkFields(task) {
@@ -776,20 +1018,78 @@
         el("div", { class: "meta" }, [
           kind === "normal" ? null : el("span", { class: `pill ${kind}` }, [kindMeta.label]),
           extra ? el("span", { class: "extra" }, [extra]) : null,
+          task.ticket_url ? el("a", {
+            class: "ticket-link",
+            href: task.ticket_url,
+            target: "_blank",
+            rel: "noopener",
+          }, ["Ticket"]) : null,
         ]),
         tagRow(task),
         taskOnPlate(task) ? el("p", { class: "today" }, ["Today"]) : null,
       ]);
     }
 
+    function stageLabel(status) {
+      const column = COLUMNS.find((item) => item.id === status);
+      return column ? column.name : status;
+    }
+
+    function findCheck(id) {
+      for (const items of Object.values(CHECKS)) {
+        const found = items.find((item) => item.id === id);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    function tagClass(task, item, value) {
+      const revisions = (task.action_log || []).filter((row) => row.field_name === item.id).length;
+      const classes = ["tag"];
+      if (!value) classes.push("is-empty");
+      if (revisions >= 2) classes.push("is-revised");
+      return classes.join(" ");
+    }
+
+    function tagButton(task, item) {
+      const value = String((task.checks || {})[item.id] || "").trim();
+      return el("button", {
+        type: "button",
+        class: tagClass(task, item, value),
+        "data-field": item.id,
+        "data-value": value,
+        "data-hint": value ? (item.options ? choiceText(value) : value) : item.hint,
+      }, [item.label]);
+    }
+
     function tagRow(task) {
       const checks = task.checks || {};
-      const filled = stageQuestions(task.status).filter((item) => String(checks[item.id] || "").trim());
-      if (!filled.length) return null;
-      return el("div", { class: "tags" }, filled.map((item) => el("span", {
-        class: `tag ${item.id}`,
-        "data-hint": String(checks[item.id]),
-      }, [item.label])));
+      const chips = [];
+      for (const status of FLOW) {
+        for (const item of stageQuestions(status)) {
+          const value = String(checks[item.id] || "").trim();
+          if (!value && status !== task.status) continue;
+          chips.push(tagButton(task, item));
+        }
+      }
+      if (!chips.length) return null;
+      return el("div", { class: "tags" }, chips);
+    }
+
+    function historyBlock(task) {
+      const limit = FLOW.indexOf(questionStage(task));
+      const rows = [];
+      for (const status of FLOW) {
+        if (FLOW.indexOf(status) >= limit) break;
+        const items = stageQuestions(status);
+        if (!items.length) continue;
+        rows.push(el("div", { class: "history-row" }, [
+          el("span", { class: "history-name" }, [stageLabel(status)]),
+          ...items.map((item) => tagButton(task, item)),
+        ]));
+      }
+      if (!rows.length) return null;
+      return el("div", { class: "history" }, rows);
     }
 
     function taskOnPlate(task) {
@@ -812,20 +1112,27 @@
       const kind = kindOf(task.stress_type);
       const priority = priorityOf(task);
       const score = stressScore(task);
-      const description = el("textarea", { name: "description", rows: "2", maxlength: "4000", placeholder: "Notes", "aria-label": "Notes" }, [task.description || ""]);
-      const form = el("form", { class: "editor" }, [
+      const description = el("textarea", { name: "description", rows: "5", maxlength: "4000", placeholder: "Notes", "aria-label": "Notes" }, [task.description || ""]);
+      const form = el("form", { class: "editor", "data-task-id": task.id }, [
         el("input", { name: "title", value: task.title || "", maxlength: "200", "aria-label": "Title" }),
-        el("div", { class: "seg", "aria-label": "Priority" }, PRIORITIES.map((item) => el("button", {
-          type: "button",
-          "data-priority": String(item.id),
-          class: item.id === priority ? `is-on ${item.key}` : "",
-        }, [item.label]))),
+        el("label", { class: "field" }, [
+          el("span", {}, ["Priority"]),
+          el("div", { class: "seg", "aria-label": "Priority" }, PRIORITIES.map((item) => el("button", {
+            type: "button",
+            "data-priority": String(item.id),
+            class: item.id === priority ? `is-on ${item.key}` : "",
+          }, [item.label]))),
+        ]),
         el("input", { type: "hidden", name: "priority", value: String(priority) }),
-        el("div", { class: "seg" }, KINDS.map((item) => el("button", {
-          type: "button",
-          "data-stress": item.id,
-          class: item.id === kind ? `is-on ${item.id}` : "",
-        }, [item.label]))),
+        el("label", { class: "field" }, [
+          el("span", {}, ["Hold"]),
+          el("div", { class: "seg", "aria-label": "Hold" }, KINDS.map((item) => el("button", {
+            type: "button",
+            "data-stress": item.id,
+            class: item.id === kind ? `is-on ${item.id}` : "",
+            title: kindHint(item.id),
+          }, [item.label]))),
+        ]),
         el("input", { type: "hidden", name: "stress_type", value: kind }),
         el("label", { class: "control" }, [
           "Stress",
@@ -842,11 +1149,22 @@
             el("input", { name: "deadline", type: "date", value: String(task.deadline || "").slice(0, 10) }),
           ]),
         ]),
+        historyBlock(task),
         checkFields(task),
+        el("label", {}, [
+          "Ticket",
+          el("input", {
+            name: "ticket_url",
+            type: "url",
+            maxlength: "500",
+            value: task.ticket_url || "",
+            placeholder: "https://",
+            "aria-label": "Ticket",
+            autocomplete: "off",
+          }),
+        ]),
         description,
         task.updated_at ? el("p", { class: "stamp" }, [`Updated ${formatDay(task.updated_at)}`]) : null,
-        actionLog(task),
-        el("button", { type: "button", class: "scope-link" }, ["Scope changed"]),
         el("button", { type: "button", class: "delete-link" }, ["Delete"]),
       ]);
       form.addEventListener("submit", (event) => event.preventDefault());
@@ -857,7 +1175,7 @@
       return status === "backlog" ? showBacklog : showArchived;
     }
 
-    function edgeRail(status, label) {
+    function edgeRail(status, label, outside) {
       const project = currentProject();
       const count = project ? (project.tasks || []).filter((task) => task.status === status).length : 0;
       return el("button", {
@@ -865,6 +1183,7 @@
         class: "rail",
         "data-edge": status,
         "data-status": status,
+        "data-outside": outside ? "true" : false,
         "aria-label": `Show ${label}`,
       }, [count ? `${label} ${count}` : label]);
     }
@@ -882,21 +1201,61 @@
       render();
     }
 
-    function actionLog(task) {
-      const rows = (task.action_log || []).slice(0, 20);
-      if (!rows.length) return null;
-      return el("details", { class: "log" }, [
-        el("summary", {}, ["Log"]),
-        ...rows.map((row) => el("div", {}, [`${row.timestamp} ${row.field_name}: ${row.origin_state || "—"} → ${row.new_state}`])),
-      ]);
+    function kindHint(id) {
+      if (id === "challenge") return "Hard, and you can push it yourself";
+      if (id === "align") return "It needs other people";
+      if (id === "wait") return "Waiting on approval, permission, or a system";
+      return "Nothing special in the way";
+    }
+
+    function fieldLabel(name) {
+      const item = findCheck(name);
+      if (item) return item.label;
+      const names = {
+        title: "Title",
+        description: "Notes",
+        priority: "Priority",
+        stress_type: "Hold",
+        stress_score: "Stress",
+        started_at: "Start",
+        deadline: "Due",
+        ticket_url: "Ticket",
+        status: "Status",
+        parent_id: "Parent",
+      };
+      return names[name] || name || "";
+    }
+
+    function showLog(taskId) {
+      const task = findTask(taskId);
+      if (!task) return;
+      const dialog = document.getElementById("task-log");
+      dialog.querySelector("h2").textContent = task.title || "Log";
+      const rows = [...(task.action_log || [])].sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
+      const wrap = dialog.querySelector(".log-table-wrap");
+      const body = rows.map((row) => el("tr", {}, [
+        el("td", {}, [row.timestamp || ""]),
+        el("td", {}, [fieldLabel(row.field_name)]),
+        el("td", {}, [row.origin_state || ""]),
+        el("td", {}, [row.new_state || ""]),
+      ]));
+      wrap.replaceChildren(el("table", {}, [
+        el("thead", {}, [el("tr", {}, [
+          el("th", {}, ["Time"]),
+          el("th", {}, ["Field"]),
+          el("th", {}, ["Original"]),
+          el("th", {}, ["New"]),
+        ])]),
+        el("tbody", {}, body.length ? body : [el("tr", {}, [el("td", { colspan: "4" }, ["No changes yet."])])]),
+      ]));
+      if (!dialog.open) dialog.showModal();
     }
 
     function renderColumns(board, tasks, plate) {
       board.replaceChildren();
-      if (!plate && !showBacklog) board.append(edgeRail("backlog", "Backlog"));
+      if (!showBacklog) board.append(edgeRail("backlog", "Backlog", false));
       for (const column of COLUMNS) {
-        if (column.id === "archived" && plate) continue;
-        if (!plate && (column.id === "backlog" || column.id === "archived") && !edgeOpen(column.id)) continue;
+        if ((column.id === "backlog" || column.id === "archived") && !edgeOpen(column.id)) continue;
         const columnTasks = sortTasks(tasks.filter((task) => {
           if (task.status !== column.id || task.parent_id) return false;
           return !plate || taskOnPlate(task);
@@ -915,9 +1274,8 @@
               "data-hint": (task.scope_shifts[0].change || ""),
             }, ["▲"]) : null,
             summaryView(task),
-            editorView(task),
+            el("button", { type: "button", class: "show-log" }, ["Show Log"]),
           ]);
-          if (task.id === openTaskId) card.classList.add("is-open");
           return card;
         };
         for (const task of columnTasks) {
@@ -950,11 +1308,17 @@
           if (plate && !taskOnPlate(task) && !taskOnPlate(tasks.find((item) => item.id === task.parent_id) || {})) continue;
           cards.append(makeCard(task));
         }
+        const columnCount = tasks.filter((task) => {
+          if (task.status !== column.id) return false;
+          if (!plate) return true;
+          const parent = task.parent_id ? tasks.find((item) => item.id === task.parent_id) : null;
+          return taskOnPlate(task) || (parent && taskOnPlate(parent));
+        }).length;
         const head = [
           el("h2", {}, [column.name]),
-          el("span", { class: "count" }, [String(tasks.filter((task) => task.status === column.id).length)]),
+          el("span", { class: "count" }, [String(columnCount)]),
         ];
-        if (!plate && (column.id === "backlog" || column.id === "archived")) {
+        if (column.id === "backlog" || column.id === "archived") {
           head.push(el("button", {
             type: "button",
             class: "hide-edge",
@@ -962,7 +1326,12 @@
             "aria-label": `Hide ${column.name}`,
           }, ["Hide"]));
         }
-        const section = el("section", { class: "column", "data-status": column.id }, [
+        const outside = plate && column.id === "archived";
+        const section = el("section", {
+          class: "column",
+          "data-status": column.id,
+          "data-outside": outside ? "true" : false,
+        }, [
           el("div", { class: "column-head" }, head),
           cards,
         ]);
@@ -974,7 +1343,32 @@
         }
         board.append(section);
       }
-      if (!plate && !showArchived) board.append(edgeRail("archived", "Archived"));
+      if (!showArchived) board.append(edgeRail("archived", "Archived", plate));
+    }
+
+    function activePlateCount() {
+      const project = currentProject();
+      const entries = project && project.plate ? project.plate.entries || [] : [];
+      return entries.filter((entry) => entry.active).length;
+    }
+
+    function applyPlateFold() {
+      const dock = document.querySelector(".plate-dock");
+      const peek = document.getElementById("plate-peek");
+      const body = document.querySelector(".plate-body");
+      dock.classList.toggle("is-collapsed", plateFolded);
+      peek.hidden = !plateFolded;
+      body.hidden = plateFolded;
+      const count = activePlateCount();
+      peek.textContent = count ? `Today Plate  ${count}` : "Today Plate";
+      peek.setAttribute("aria-expanded", plateFolded ? "false" : "true");
+    }
+
+    function setPlateFold(folded) {
+      plateFolded = folded;
+      if (folded) localStorage.setItem(PLATE_FOLD_KEY, "closed");
+      else localStorage.removeItem(PLATE_FOLD_KEY);
+      applyPlateFold();
     }
 
     function renderBoard() {
@@ -985,21 +1379,18 @@
       const closed = Boolean(project && project.plate && project.plate.closed);
       document.getElementById("close-plate").hidden = closed || !project;
       document.getElementById("open-plate").hidden = !closed;
+      applyPlateFold();
       if (closed) {
-        plate.replaceChildren(el("p", { class: "today" }, ["Closed"]));
+        plate.replaceChildren(el("p", { class: "today" }, ["Cleaned"]));
         return;
       }
       renderColumns(plate, tasks, true);
     }
 
     function render() {
-      const project = currentProject();
       const force = document.getElementById("plate-force");
       if (document.activeElement !== force) force.checked = Boolean(state.settings && state.settings.plate_force);
-      const nameInput = document.getElementById("project-name");
-      if (document.activeElement !== nameInput) nameInput.value = project ? project.name : "";
-      nameInput.disabled = !project;
-      renderProjects();
+      if (!document.querySelector(".sheet-rename")) renderProjects();
       renderBoard();
     }
 
@@ -1016,6 +1407,7 @@
         priority: Number(form.elements.priority.value),
         started_at: form.elements.started_at.value || null,
         deadline: form.elements.deadline.value || null,
+        ticket_url: form.elements.ticket_url ? form.elements.ticket_url.value.trim() : "",
         checks,
       };
     }
@@ -1040,47 +1432,151 @@
       summary.replaceWith(summaryView(task));
     }
 
-    function debounceSave(taskId) {
-      clearTimeout(saveTimers.get(taskId));
-      saveTimers.set(taskId, setTimeout(() => saveEditor(taskId), 350));
+    function payloadKey(payload) {
+      return JSON.stringify(payload);
     }
 
-    async function saveEditor(taskId) {
-      const card = cardNode(taskId);
-      if (!card) return;
-      const before = findTask(taskId);
-      const oldScope = before && before.checks ? before.checks.scope || "" : "";
-      const payload = payloadFrom(card.querySelector(".editor"));
+    function rememberSession(payload) {
+      sessionOrigin = JSON.parse(JSON.stringify(payload));
+      lastSavedKey = payloadKey(payload);
+    }
+
+    function enqueueSave(taskId, options) {
+      const job = saveChain.then(() => saveEditor(taskId, options));
+      saveChain = job.then(() => undefined, () => undefined);
+      return job;
+    }
+
+    function saveNow(taskId, options) {
+      clearTimeout(saveTimers.get(taskId));
+      saveTimers.delete(taskId);
+      return enqueueSave(taskId, options || { recordLog: false });
+    }
+
+    function saveLater(taskId) {
+      clearTimeout(saveTimers.get(taskId));
+      saveTimers.set(taskId, setTimeout(() => {
+        saveTimers.delete(taskId);
+        enqueueSave(taskId, { recordLog: false });
+      }, SAVE_IDLE_MS));
+    }
+
+    function noteEdit(taskId) {
+      const form = editorForm();
+      if (!form || form.dataset.taskId !== taskId) return;
+      if (payloadKey(payloadFrom(form)) === lastSavedKey) {
+        clearTimeout(saveTimers.get(taskId));
+        saveTimers.delete(taskId);
+        return;
+      }
+      saveLater(taskId);
+    }
+
+    function editorForm() {
+      return document.querySelector("#detail .editor");
+    }
+
+    function syncOpenSummary(taskId) {
+      const form = editorForm();
+      if (!form || form.dataset.taskId !== taskId) return;
+      const payload = payloadFrom(form);
+      const existing = findTask(taskId) || {};
+      const task = {
+        id: taskId,
+        title: payload.title || existing.title || "",
+        stress_type: payload.stress_type,
+        stress_score: payload.stress_score,
+        priority: payload.priority,
+        block_reason: existing.block_reason || "",
+        deadline: payload.deadline,
+        ticket_url: payload.ticket_url,
+        status: existing.status || "",
+        checks: { ...(existing.checks || {}), ...payload.checks },
+        scope_shifts: existing.scope_shifts || [],
+      };
+      document.querySelectorAll(`.card[data-task-id="${CSS.escape(taskId)}"]`).forEach((card) => {
+        card.classList.remove("p1", "p2", "p3");
+        card.classList.add(priorityMeta(task).key);
+        const summary = card.querySelector(".summary");
+        if (summary) summary.replaceWith(summaryView(task));
+      });
+    }
+
+    function openDetail(taskId) {
+      const task = findTask(taskId);
+      if (!task) return;
+      openTaskId = taskId;
+      const dialog = document.getElementById("detail");
+      dialog.querySelector(".detail-host").replaceChildren(editorView(task));
+      rememberSession(payloadFrom(editorForm()));
+      if (!dialog.open) dialog.showModal();
+      dialog.querySelector('[name="title"]')?.focus();
+    }
+
+    let detailSaving = false;
+
+    async function commitDetail() {
+      const form = editorForm();
+      if (!form || detailSaving) return;
+      detailSaving = true;
+      const taskId = form.dataset.taskId;
+      clearTimeout(saveTimers.get(taskId));
+      saveTimers.delete(taskId);
+      syncOpenSummary(taskId);
+      try {
+        await saveNow(taskId, { recordLog: true });
+      } finally {
+        detailSaving = false;
+        skipFocusSave = false;
+      }
+      if (openTaskId === taskId) openTaskId = null;
+    }
+
+    async function saveEditor(taskId, options = {}) {
+      const recordLog = Boolean(options.recordLog);
+      const form = editorForm();
+      if (!form || form.dataset.taskId !== taskId) return false;
+      const payload = payloadFrom(form);
       if (!payload.title) {
         setMessage("Add a title");
         return false;
       }
+      const key = payloadKey(payload);
+      const netChange = !sessionOrigin || payloadKey(sessionOrigin) !== key;
+      if (!recordLog && key === lastSavedKey) return true;
+      if (recordLog && key === lastSavedKey && !netChange) return true;
+      const serial = ++saveSerial;
+      const body = { ...payload, record_log: recordLog };
+      if (recordLog && sessionOrigin) body.log_origin = sessionOrigin;
       try {
-        state = await api(`/api/tasks/${encodeURIComponent(taskId)}`, { method: "PATCH", body: payload });
+        const next = await api(`/api/tasks/${encodeURIComponent(taskId)}`, { method: "PATCH", body });
+        if (serial !== saveSerial) return false;
+        state = next;
+        if (editorForm()?.dataset.taskId === taskId) {
+          lastSavedKey = key;
+          if (recordLog) sessionOrigin = JSON.parse(JSON.stringify(payload));
+        }
         setMessage("");
         const fresh = findTask(taskId);
         document.querySelectorAll(`.card[data-task-id="${CSS.escape(taskId)}"] .stamp`).forEach((stamp) => {
           if (fresh) stamp.textContent = `Updated ${formatDay(fresh.updated_at)}`;
         });
-        const nextScope = payload.checks.scope || "";
-        if (state.settings && state.settings.scope_auto && nextScope && nextScope !== oldScope) {
-          await askScope(taskId);
-        }
+        if (serial === saveSerial) await resumePending(taskId);
         return true;
       } catch (error) {
-        setMessage(error.message);
+        if (serial === saveSerial) setMessage(error.message);
         return false;
       }
     }
 
     function collapseCard(card) {
+      const dialog = document.getElementById("detail");
+      if (dialog.open) {
+        dialog.close();
+        return;
+      }
       if (!card || !card.classList.contains("is-open")) return;
-      syncSummary(card);
-      if (openTaskId === card.dataset.taskId) openTaskId = null;
       card.classList.remove("is-open");
-      if (card.contains(document.activeElement)) document.activeElement.blur();
-      clearTimeout(saveTimers.get(card.dataset.taskId));
-      saveEditor(card.dataset.taskId);
     }
 
     async function onNewChild(event) {
@@ -1154,15 +1650,15 @@
       const zone = event.target.closest(".column, .rail");
       if (!zone) return null;
       const status = zone.dataset.status;
-      const onPlate = Boolean(zone.closest("#plate"));
-      if (!zone.classList.contains("column")) {
+      const onPlate = Boolean(zone.closest("#plate")) && zone.dataset.outside !== "true";
+      const task = findTask(draggedId);
+      if (!zone.classList.contains("column") || (task && task.status !== status)) {
         return { status, parentId: null, index: rootsExcept(status).length, onPlate, zone, nest: false };
       }
       const hit = cardAt(zone, event.clientX, event.clientY);
       if (hit) {
         return { status, parentId: hit.dataset.taskId, index: kidsExcept(hit.dataset.taskId).length, nest: true, onPlate, zone };
       }
-      const task = findTask(draggedId);
       const index = task && task.status === status ? siblingIndex(task) : rootsExcept(status).length;
       return { status, parentId: null, index, onPlate, zone, nest: false };
     }
@@ -1203,8 +1699,16 @@
       openTaskId = id;
       pendingAsk = task && task.status === stage ? null : { taskId: id, status: stage };
       setMessage(missing.label);
-      render();
-      cardNode(id)?.querySelector(`[data-check="${missing.id}"]`)?.focus();
+      openDetail(id);
+      document.querySelector(`#detail [data-check="${missing.id}"]`)?.focus();
+    }
+
+    function gatesClear(task, status) {
+      const step = FLOW.indexOf(status) - FLOW.indexOf(task.status);
+      if (step !== 1 && step !== -1) return false;
+      if (!gateRequired() || step !== 1) return true;
+      if (task.status === "backlog" && firstGap(task, "backlog")) return false;
+      return !firstGap(task, status);
     }
 
     function passageAllowed(task, status) {
@@ -1213,20 +1717,31 @@
         setMessage("Move to the next column");
         return false;
       }
-      if (!gateRequired() || step !== 1) return true;
-      if (task.status === "backlog") {
-        const own = firstGap(task, "backlog");
-        if (own) {
-          focusGap(task.id, "backlog", own);
-          return false;
-        }
+      if (gatesClear(task, status)) return true;
+      const own = task.status === "backlog" ? firstGap(task, "backlog") : null;
+      const missing = own || firstGap(task, status);
+      if (missing) focusGap(task.id, own ? "backlog" : status, missing);
+      return false;
+    }
+
+    function holdMove(id, plan) {
+      if (pendingAsk && pendingAsk.taskId !== id) pendingAsk = null;
+      pendingMove = { id, plan };
+    }
+
+    async function resumePending(taskId) {
+      const held = pendingMove;
+      if (!held || held.id !== taskId || resumeDepth) return;
+      const task = findTask(taskId);
+      if (!task || !gatesClear(task, held.plan.status)) return;
+      pendingAsk = null;
+      pendingMove = null;
+      resumeDepth += 1;
+      try {
+        await applyDrop(taskId, held.plan);
+      } finally {
+        resumeDepth -= 1;
       }
-      const missing = firstGap(task, status);
-      if (missing) {
-        focusGap(task.id, status, missing);
-        return false;
-      }
-      return true;
     }
 
     function askForm(id, reset = true) {
@@ -1242,18 +1757,85 @@
       });
     }
 
-    async function askScope(taskId) {
-      const form = await askForm("scope-shift");
-      if (!form) return;
-      state = await api(`/api/tasks/${encodeURIComponent(taskId)}/scope`, {
-        method: "POST",
-        body: {
-          change: form.elements.change.value.trim(),
-          trade: form.elements.trade.value,
-          confirm: form.elements.confirm.value.trim(),
-        },
+    function fieldRows(task, fieldId) {
+      return [...(task.action_log || [])]
+        .filter((row) => row.field_name === fieldId)
+        .sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
+    }
+
+    function paintFieldLog(task, fieldId) {
+      const wrap = document.querySelector("#field-panel .log-table-wrap");
+      const rows = fieldRows(task, fieldId);
+      const body = rows.map((row) => el("tr", {}, [
+        el("td", {}, [row.timestamp || ""]),
+        el("td", {}, [row.origin_state || ""]),
+        el("td", {}, [row.new_state || ""]),
+      ]));
+      wrap.replaceChildren(el("table", {}, [
+        el("thead", {}, [el("tr", {}, [
+          el("th", {}, ["Time"]),
+          el("th", {}, ["Original"]),
+          el("th", {}, ["New"]),
+        ])]),
+        el("tbody", {}, body.length ? body : [el("tr", {}, [el("td", { colspan: "3" }, ["No changes yet."])])]),
+      ]));
+    }
+
+    function syncFieldChip(taskId, fieldId, value) {
+      const item = findCheck(fieldId);
+      const task = findTask(taskId);
+      if (!item || !task) return;
+      const form = editorForm();
+      if (!form || form.dataset.taskId !== taskId) return;
+      const live = form.querySelector(`[data-check="${CSS.escape(fieldId)}"]`);
+      if (live) live.value = value;
+      const chip = form.querySelector(`[data-field="${CSS.escape(fieldId)}"]`);
+      if (!chip) return;
+      chip.dataset.value = value;
+      chip.dataset.hint = value || item.hint;
+      chip.className = tagClass(task, item, value);
+    }
+
+    async function saveField(taskId, fieldId, value) {
+      const task = findTask(taskId);
+      if (!task) return false;
+      const nextValue = value.trim();
+      const current = String((task.checks || {})[fieldId] || "").trim();
+      if (nextValue === current) return true;
+      state = await api(`/api/tasks/${encodeURIComponent(taskId)}`, {
+        method: "PATCH",
+        body: { checks: { [fieldId]: nextValue }, record_log: true },
       });
-      render();
+      syncFieldChip(taskId, fieldId, nextValue);
+      const form = editorForm();
+      if (sessionOrigin && form && form.dataset.taskId === taskId) {
+        if (form.querySelector(`[data-check="${CSS.escape(fieldId)}"]`)) {
+          sessionOrigin = {
+            ...sessionOrigin,
+            checks: { ...(sessionOrigin.checks || {}), [fieldId]: nextValue },
+          };
+        }
+        lastSavedKey = payloadKey(payloadFrom(form));
+      }
+      return true;
+    }
+
+    function openFieldPanel(taskId, fieldId) {
+      const task = findTask(taskId);
+      const item = findCheck(fieldId);
+      const dialog = document.getElementById("field-panel");
+      if (!task || !item || dialog.open) return Promise.resolve();
+      dialog.dataset.taskId = taskId;
+      dialog.dataset.fieldId = fieldId;
+      dialog.querySelector("h2").textContent = item.label;
+      const value = String((task.checks || {})[fieldId] || "");
+      dialog.querySelector(".field-control").replaceChildren(checkControl(item, value));
+      paintFieldLog(task, fieldId);
+      dialog.showModal();
+      dialog.querySelector("textarea, input, select")?.focus();
+      return new Promise((resolve) => {
+        dialog.addEventListener("close", () => resolve(), { once: true });
+      });
     }
 
     async function applyDrop(id, plan) {
@@ -1277,7 +1859,10 @@
           setMessage("Open the plate first");
           return;
         }
-        if (plan.status !== task.status && !passageAllowed(task, plan.status)) return;
+        if (plan.status !== task.status && !passageAllowed(task, plan.status)) {
+          holdMove(id, plan);
+          return;
+        }
         const body = {
           new_status: plan.status === task.status ? null : plan.status,
           force: document.getElementById("plate-force").checked,
@@ -1290,23 +1875,28 @@
           body.start = form.elements.start.value.trim();
         }
         state = await api(`/api/tasks/${encodeURIComponent(id)}/plate`, { method: "POST", body });
+        pendingMove = null;
         pendingAsk = null;
         setMessage("");
         render();
         return;
       }
       if (!plan.onPlate && plated) {
-        if (plan.status !== task.status && !passageAllowed(task, plan.status)) return;
+        if (plan.status !== task.status && !passageAllowed(task, plan.status)) {
+          holdMove(id, plan);
+          return;
+        }
         state = await api(`/api/tasks/${encodeURIComponent(id)}/unplate`, {
           method: "POST",
           body: { new_status: plan.status === task.status ? null : plan.status },
         });
+        pendingMove = null;
         pendingAsk = null;
         setMessage("");
         render();
         return;
       }
-      await moveTask(id, plan.status, null, plan.index);
+      await moveTask(id, plan.status, plan.parentId || null, plan.index);
     }
 
     async function moveTask(id, status, parentId, index) {
@@ -1329,13 +1919,25 @@
       if (task.status === status && sameParent && siblingIndex(task) === index) return;
       let moving = task;
       if (task.status !== status) {
-        if (cardNode(id)?.classList.contains("is-open")) {
-          const saved = await saveEditor(id);
+        if (!resumeDepth && document.getElementById("detail").open && editorForm()?.dataset.taskId === id) {
+          const saved = await saveNow(id);
           if (!saved) return;
           moving = findTask(id) || task;
         }
-        if (!passageAllowed(moving, status)) return;
+        if (!passageAllowed(moving, status)) {
+          if (!pendingMove || pendingMove.id !== id) {
+            holdMove(id, {
+              status,
+              parentId: nextParent,
+              index,
+              nest: Boolean(nextParent),
+              onPlate: taskOnPlate(moving),
+            });
+          }
+          return;
+        }
       }
+      pendingMove = null;
       pendingAsk = null;
       const params = new URLSearchParams({
         new_status: status,
@@ -1386,11 +1988,55 @@
       const tabs = document.getElementById("project-tabs");
       tabs.addEventListener("click", (event) => {
         const button = event.target.closest(".sheet-tab");
-        if (!button) return;
+        if (!button || button.querySelector(".sheet-rename")) return;
+        if (button.dataset.projectId === currentProjectId) return;
         currentProjectId = button.dataset.projectId;
         openTaskId = null;
         localStorage.setItem(STORE_KEY, currentProjectId);
         render();
+      });
+      tabs.addEventListener("dblclick", (event) => {
+        const button = event.target.closest(".sheet-tab");
+        if (!button || button.dataset.projectId !== currentProjectId || button.querySelector(".sheet-rename")) return;
+        const project = currentProject();
+        if (!project) return;
+        const input = el("input", {
+          class: "sheet-rename",
+          value: project.name,
+          maxlength: "80",
+          "aria-label": "Project name",
+          autocomplete: "off",
+        });
+        button.replaceChildren(input);
+        input.focus();
+        input.select();
+        const finish = async () => {
+          const name = input.value.trim();
+          if (!name || name === project.name) {
+            renderProjects();
+            return;
+          }
+          try {
+            state = await api(`/api/projects/${encodeURIComponent(project.id)}`, { method: "PATCH", body: { name } });
+            setMessage("");
+            renderProjects();
+          } catch (error) {
+            setMessage(error.message);
+            renderProjects();
+          }
+        };
+        input.addEventListener("keydown", (keyEvent) => {
+          if (keyEvent.key === "Escape") {
+            input.value = project.name;
+            input.blur();
+            return;
+          }
+          if (keyEvent.key === "Enter" && !keyEvent.isComposing) {
+            keyEvent.preventDefault();
+            input.blur();
+          }
+        });
+        input.addEventListener("blur", () => { finish(); });
       });
       tabs.addEventListener("contextmenu", (event) => {
         const button = event.target.closest(".sheet-tab");
@@ -1420,31 +2066,6 @@
         }
       });
 
-      const nameInput = document.getElementById("project-name");
-      nameInput.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" && !event.isComposing) {
-          event.preventDefault();
-          nameInput.blur();
-        }
-      });
-      nameInput.addEventListener("blur", async () => {
-        const project = currentProject();
-        if (!project) return;
-        const name = nameInput.value.trim();
-        if (!name || name === project.name) {
-          nameInput.value = project.name;
-          return;
-        }
-        try {
-          state = await api(`/api/projects/${encodeURIComponent(project.id)}`, { method: "PATCH", body: { name } });
-          setMessage("");
-          renderProjects();
-        } catch (error) {
-          nameInput.value = project.name;
-          setMessage(error.message);
-        }
-      });
-
       const board = document.getElementById("lanes");
 
       document.getElementById("plate-force").addEventListener("change", (event) => {
@@ -1458,7 +2079,6 @@
         const opts = state.settings || {};
         form.elements.plate_check.checked = opts.plate_check !== false;
         form.elements.plate_force.checked = Boolean(opts.plate_force);
-        form.elements.scope_auto.checked = opts.scope_auto !== false;
         form.elements.gate_mode.value = opts.gate_mode || "required";
         const saved = await askForm("settings", false);
         if (!saved) return;
@@ -1467,11 +2087,18 @@
           body: {
             plate_check: saved.elements.plate_check.checked,
             plate_force: saved.elements.plate_force.checked,
-            scope_auto: saved.elements.scope_auto.checked,
             gate_mode: saved.elements.gate_mode.value,
           },
         });
         render();
+      });
+
+      document.getElementById("fold-plate").addEventListener("click", () => setPlateFold(true));
+      document.getElementById("plate-peek").addEventListener("click", () => setPlateFold(false));
+      document.querySelector(".plate-dock").addEventListener("dragover", (event) => {
+        if (!plateFolded || !draggedId) return;
+        event.preventDefault();
+        setPlateFold(false);
       });
 
       document.getElementById("close-plate").addEventListener("click", async () => {
@@ -1488,6 +2115,10 @@
           },
         });
         render();
+      });
+
+      document.getElementById("task-log-close").addEventListener("click", () => {
+        document.getElementById("task-log").close();
       });
 
       document.getElementById("open-plate").addEventListener("click", async () => {
@@ -1508,10 +2139,16 @@
           dragged = false;
           return;
         }
-        const scope = event.target.closest(".scope-link");
-        if (scope) {
-          const card = scope.closest(".card");
-          if (card) askScope(card.dataset.taskId).catch((error) => setMessage(error.message));
+        const logButton = event.target.closest(".show-log");
+        if (logButton) {
+          const card = logButton.closest(".card");
+          if (card) showLog(card.dataset.taskId);
+          return;
+        }
+        const field = event.target.closest("[data-field]");
+        if (field) {
+          const card = field.closest(".card");
+          if (card) openFieldPanel(card.dataset.taskId, field.dataset.field).catch((error) => setMessage(error.message));
           return;
         }
         const remove = event.target.closest(".delete-link");
@@ -1520,9 +2157,45 @@
           if (card) onDeleteTask(card.dataset.taskId);
           return;
         }
+        if (event.target.closest(".ticket-link") || event.target.closest(".composer")) return;
+        const card = event.target.closest(".card");
+        if (!card) return;
+        openDetail(card.dataset.taskId);
+      });
+
+      const detail = document.getElementById("detail");
+      detail.addEventListener("close", () => { commitDetail(); });
+      detail.addEventListener("click", (event) => {
+        if (event.target === detail) {
+          detail.close();
+          return;
+        }
+        const form = event.target.closest(".editor");
+        if (!form) return;
+        const field = event.target.closest("[data-field]");
+        if (field) {
+          openFieldPanel(form.dataset.taskId, field.dataset.field).catch((error) => setMessage(error.message));
+          return;
+        }
+        const logButton = event.target.closest(".show-log");
+        if (logButton) {
+          showLog(form.dataset.taskId);
+          return;
+        }
+        const remove = event.target.closest(".delete-link");
+        if (remove) {
+          const taskId = form.dataset.taskId;
+          onDeleteTask(taskId).then(() => {
+            if (!findTask(taskId)) {
+              detail.querySelector(".detail-host").replaceChildren();
+              openTaskId = null;
+              if (detail.open) detail.close();
+            }
+          });
+          return;
+        }
         const priorityButton = event.target.closest("[data-priority]");
         if (priorityButton) {
-          const form = priorityButton.closest(".editor");
           const picked = PRIORITIES.find((item) => String(item.id) === priorityButton.dataset.priority);
           form.querySelectorAll("[data-priority]").forEach((button) => {
             const on = button === priorityButton;
@@ -1530,37 +2203,70 @@
             button.className = on ? `is-on ${meta.key}` : "";
           });
           form.elements.priority.value = String(picked.id);
-          const card = priorityButton.closest(".card");
-          syncSummary(card);
-          debounceSave(card.dataset.taskId);
+          syncOpenSummary(form.dataset.taskId);
+          saveNow(form.dataset.taskId);
           return;
         }
         const stress = event.target.closest("[data-stress]");
         if (stress) {
-          const form = stress.closest(".editor");
           form.querySelectorAll("[data-stress]").forEach((button) => {
             const on = button === stress;
             button.className = on ? `is-on ${button.dataset.stress}` : "";
           });
           form.elements.stress_type.value = stress.dataset.stress;
-          const card = stress.closest(".card");
-          syncSummary(card);
-          debounceSave(card.dataset.taskId);
+          syncOpenSummary(form.dataset.taskId);
+          saveNow(form.dataset.taskId);
+        }
+      });
+      detail.addEventListener("input", (event) => {
+        const form = event.target.closest(".editor");
+        if (!form || event.isComposing) return;
+        if (event.target.type === "date" && !event.target.value) return;
+        if (event.target.name === "stress_score") {
+          const output = event.target.parentElement.querySelector("output");
+          if (output) output.textContent = event.target.value;
+        }
+        noteEdit(form.dataset.taskId);
+      });
+      detail.addEventListener("change", (event) => {
+        const form = event.target.closest(".editor");
+        if (!form) return;
+        const type = event.target.type;
+        if (type !== "date" && type !== "range" && event.target.tagName !== "SELECT") return;
+        saveNow(form.dataset.taskId);
+      });
+      detail.addEventListener("focusout", (event) => {
+        if (skipFocusSave) {
+          skipFocusSave = false;
           return;
         }
-        if (event.target.closest(".editor") || event.target.closest(".composer")) return;
-        const card = event.target.closest(".card");
-        if (!card) return;
-        const willOpen = !card.classList.contains("is-open");
-        document.querySelectorAll(".card.is-open").forEach((node) => {
-          if (node !== card) collapseCard(node);
-        });
-        if (willOpen) {
-          openTaskId = card.dataset.taskId;
-          card.classList.add("is-open");
-          card.querySelector('input[name="title"]')?.focus();
-        } else {
-          collapseCard(card);
+        const form = event.target.closest(".editor");
+        if (!form || !event.target.closest("input, textarea, select")) return;
+        saveNow(form.dataset.taskId);
+      });
+      detail.addEventListener("pointerdown", (event) => {
+        if (event.target === detail || event.target.closest("#detail-close")) skipFocusSave = true;
+      });
+      detail.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") skipFocusSave = true;
+      });
+      document.getElementById("detail-close").addEventListener("click", () => detail.close());
+
+      const fieldPanel = document.getElementById("field-panel");
+      fieldPanel.querySelector("form").addEventListener("submit", (event) => event.preventDefault());
+      fieldPanel.addEventListener("click", (event) => {
+        if (event.target === fieldPanel) fieldPanel.close();
+      });
+      document.getElementById("field-cancel").addEventListener("click", () => fieldPanel.close());
+      document.getElementById("field-save").addEventListener("click", async () => {
+        const input = fieldPanel.querySelector("[data-check]");
+        try {
+          const saved = await saveField(fieldPanel.dataset.taskId, fieldPanel.dataset.fieldId, input ? input.value : "");
+          if (!saved) return;
+          fieldPanel.close();
+          render();
+        } catch (error) {
+          setMessage(error.message);
         }
       });
 
@@ -1572,20 +2278,21 @@
 
       board.addEventListener("input", (event) => {
         const card = event.target.closest(".card");
-        if (!card) return;
+        if (!card || event.isComposing) return;
         if (event.target.type === "date" && !event.target.value) return;
         if (event.target.name === "stress_score") {
           const output = event.target.parentElement.querySelector("output");
           if (output) output.textContent = event.target.value;
         }
-        debounceSave(card.dataset.taskId);
+        noteEdit(card.dataset.taskId);
       });
 
       board.addEventListener("change", (event) => {
         const card = event.target.closest(".card");
         if (!card) return;
-        clearTimeout(saveTimers.get(card.dataset.taskId));
-        saveEditor(card.dataset.taskId);
+        const type = event.target.type;
+        if (type !== "date" && type !== "range" && event.target.tagName !== "SELECT") return;
+        saveNow(card.dataset.taskId);
       });
 
       board.addEventListener("focusout", (event) => {

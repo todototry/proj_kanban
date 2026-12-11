@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import threading
+from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -344,14 +345,29 @@ def clean_checks(value):
         if key not in known:
             raise ValueError("Unknown stage check")
         text = "" if item is None else str(item).strip()
-        if len(text) > 200:
-            raise ValueError("A stage answer must be 200 characters or fewer")
+        limit = 200 if key in CHOICES or key == "when" else 4000
+        if len(text) > limit:
+            raise ValueError(f"A stage answer must be {limit} characters or fewer")
         if key in CHOICES and text and text not in CHOICES[key]:
             raise ValueError("Choose one of the listed answers")
         if key == "when" and text:
             check_day(text)
         cleaned[key] = text
     return cleaned
+
+
+def clean_ticket(value):
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return ""
+    parsed = urlsplit(text)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("Ticket must be an http or https link")
+    if len(text) > 500:
+        raise ValueError("Ticket link is too long")
+    return text
 
 
 def ensure_stage(task: dict, new_status: str, enforce: bool = True) -> None:
@@ -506,6 +522,7 @@ class TaskIn(BaseModel):
     estimate_hours: float | None = Field(default=None, ge=0, le=10000)
     started_at: str | None = None
     deadline: str | None = None
+    ticket_url: str = ""
 
     @model_validator(mode="before")
     @classmethod
@@ -516,6 +533,11 @@ class TaskIn(BaseModel):
     @classmethod
     def normalize_kind(cls, value):
         return canon_kind(value)
+
+    @field_validator("ticket_url", mode="before")
+    @classmethod
+    def ticket(cls, value):
+        return clean_ticket(value) or ""
 
     @field_validator("project_id", "title", "description", "block_reason", mode="before")
     @classmethod
@@ -552,11 +574,39 @@ class TaskPatch(BaseModel):
     started_at: str | None = None
     deadline: str | None = None
     checks: dict[str, str] | None = None
+    ticket_url: str | None = None
+    record_log: bool = False
+    log_origin: dict | None = None
 
     @model_validator(mode="before")
     @classmethod
     def legacy_score(cls, value):
         return lift_legacy_score(value)
+
+    @field_validator("log_origin", mode="before")
+    @classmethod
+    def normalize_origin(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise ValueError("log_origin must be an object")
+        origin = {}
+        for key in ("title", "description", "block_reason", "ticket_url"):
+            if key not in value:
+                continue
+            item = value[key]
+            origin[key] = "" if item is None else str(item).strip()
+        if "stress_type" in value:
+            origin["stress_type"] = canon_kind(value["stress_type"])
+        for key in ("stress_score", "priority"):
+            if key in value and value[key] is not None:
+                origin[key] = value[key]
+        for key in ("started_at", "deadline"):
+            if key in value:
+                origin[key] = check_day(blank_to_none(value[key]))
+        if value.get("checks") is not None:
+            origin["checks"] = clean_checks(value["checks"])
+        return origin
 
     @field_validator("stress_type", mode="before")
     @classmethod
@@ -567,6 +617,11 @@ class TaskPatch(BaseModel):
     @classmethod
     def normalize_checks(cls, value):
         return clean_checks(value)
+
+    @field_validator("ticket_url", mode="before")
+    @classmethod
+    def ticket(cls, value):
+        return clean_ticket(value)
 
     @field_validator("title", "description", "block_reason", mode="before")
     @classmethod
@@ -714,12 +769,15 @@ def create_task(body: TaskIn) -> dict:
             "estimate_hours": body.estimate_hours,
             "started_at": started,
             "deadline": body.deadline,
+            "ticket_url": body.ticket_url,
             "created_at": stamp,
             "updated_at": stamp,
             "action_log": [],
         }
         log_change(task, "title", "", task["title"], human_now())
         log_change(task, "status", "", status, human_now())
+        if task["ticket_url"]:
+            log_change(task, "ticket_url", "", task["ticket_url"], human_now())
         project["tasks"].append(task)
         insert_sibling(project["tasks"], task, status, parent_id, 10**9)
 
@@ -729,6 +787,10 @@ def create_task(body: TaskIn) -> dict:
 @app.patch("/api/tasks/{task_id}")
 def patch_task(task_id: str, body: TaskPatch) -> dict:
     changes = body.model_dump(exclude_unset=True)
+    record_log = bool(changes.pop("record_log", False))
+    log_origin = changes.pop("log_origin", None)
+    if not isinstance(log_origin, dict):
+        log_origin = None
 
     def mutate(data: dict) -> None:
         _project, index = require_task(data, task_id)
@@ -740,16 +802,23 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
             if parent_of(task):
                 raise HTTPException(status_code=400, detail="Drag a subtask to change its column")
         when = human_now()
+        if record_log and isinstance(log_origin, dict) and isinstance(log_origin.get("checks"), dict):
+            base_checks = log_origin["checks"]
+        else:
+            base_checks = dict(task.get("checks") or {})
         if "checks" in changes and isinstance(changes["checks"], dict):
             merged = dict(task.get("checks") or {})
-            for key, value in changes["checks"].items():
-                log_change(task, key, merged.get(key, ""), value, when)
+            if record_log:
+                for key, value in changes["checks"].items():
+                    log_change(task, key, base_checks.get(key, ""), value, when)
             merged.update(changes["checks"])
             changes["checks"] = merged
         for key, value in list(changes.items()):
             if key == "checks":
                 continue
-            log_change(task, key, task.get(key), value, when)
+            if record_log:
+                origin = log_origin[key] if isinstance(log_origin, dict) and key in log_origin else task.get(key)
+                log_change(task, key, origin, value, when)
         task.update(changes)
         stamp = now_iso()
         task["updated_at"] = stamp
@@ -757,7 +826,8 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
             task["started_at"] = today_iso()
         if status_changes:
             for child in direct_children(_project["tasks"], task["id"]):
-                log_change(child, "status", child.get("status"), task["status"], when)
+                if record_log:
+                    log_change(child, "status", child.get("status"), task["status"], when)
                 child["status"] = task["status"]
                 mark_updated(child, stamp)
 
