@@ -1,11 +1,15 @@
 import { el, choiceField } from "./ui.mjs";
 
 export const COLUMNS = [
-  { id: "backlog", name: "Backlog" }, { id: "todo", name: "Input" },
+  { id: "backlog", name: "Backlog" }, { id: "todo", name: "Define" },
   { id: "doing", name: "In progress" }, { id: "blocked", name: "Blocked" },
   { id: "done", name: "Deliver" }, { id: "archived", name: "Archived" },
 ];
-export const PRIORITIES = [{ id: 1, label: "High" }, { id: 2, label: "Mid" }, { id: 3, label: "Low" }];
+export const PRIORITIES = [{ id: 0, label: "Very high" }, { id: 1, label: "High" }, { id: 2, label: "Medium" }, { id: 3, label: "Low" }];
+export const STRESS_LEVELS = [
+  { id: "low", label: "Low", max: 3 }, { id: "medium", label: "Medium", max: 5 },
+  { id: "high", label: "High", max: 8 }, { id: "very-high", label: "Very high", max: 10 },
+];
 export const KINDS = [
   { id: "normal", label: "Normal", hint: "No special obstacle" }, { id: "challenge", label: "Challenge", hint: "I can push it myself" },
   { id: "align", label: "Align", hint: "I need other people" }, { id: "wait", label: "Wait", hint: "Waiting for approval or access" },
@@ -13,35 +17,35 @@ export const KINDS = [
 export const QUESTIONS = {
   backlog: [
     { id: "pain", label: "Pain", hint: "What goes wrong if nobody does it?" },
-    { id: "keep", label: "Keep", hint: "Why is this worth keeping?" },
+    { id: "value", label: "Value", hint: "What benefit will doing this create?" },
   ],
   todo: [
     { id: "class", label: "Decide", hint: "Is this an idea, a suggestion, or work we decided to do?", options: [["idea", "Idea"], ["suggestion", "Suggestion"], ["decided", "Decided work"]] },
     { id: "scope", label: "Scope", hint: "What is inside this scope, and what is not?" },
-    { id: "finish", label: "Done", hint: "What counts as done for this task?" },
-    { id: "time", label: "Time", hint: "How much time can this get this week?" },
+    { id: "deliverable", label: "Deliverable", hint: "What concrete result will this task deliver?" },
+    { id: "criteria", label: "Criteria", hint: "How will we verify that the deliverable meets the scope and is complete?" },
     { id: "who", label: "Who", hint: "Who does it, and who else is needed?" },
   ],
   doing: [
-    { id: "ship", label: "Ship", hint: "What can you hand over when this step is done?" },
-    { id: "find", label: "Find", hint: "What have we learned so far?" },
-    { id: "risk", label: "Risk", hint: "Where is this most likely to stall?" },
+    { id: "ship", label: "Ship", hint: "What will this step deliver toward the task's deliverable and criteria?" },
+    { id: "find", label: "Find", hint: "What have we learned, and which assumptions changed? State explicitly if there are no new findings." },
+    { id: "risk", label: "Risk", hint: "What risks remain, and who or what could they affect? State explicitly if there are no known risks." },
   ],
   blocked: [
-    { id: "stuck", label: "Stuck", hint: "What is it stuck on?" },
-    { id: "wait", label: "Wait", hint: "Who or what is it waiting for?" },
-    { id: "when", label: "When", hint: "Which day will you look at it again?", type: "date" },
+    { id: "stuck", label: "Stuck", hint: "At which step is work stuck? Which specific action cannot continue?" },
+    { id: "wait", label: "Dependency", hint: "What condition is missing? Who must provide what so work can continue?" },
+    { id: "when", label: "Follow-up", hint: "On which date will you check again or follow up with the dependency owner?", type: "date" },
   ],
   done: [
-    { id: "check", label: "Check", hint: "Are all deliverables ready?", options: [["yes", "Yes"], ["no", "Not yet"]] },
-    { id: "sent", label: "Sent", hint: "Did it go out, and did they take it?" },
-    { id: "fit", label: "Fit", hint: "Did this solve the original problem?" },
-    { id: "next", label: "Next", hint: "What is the one follow-up?" },
+    { id: "verify", label: "Verify", hint: "Against the latest Scope, Deliverable and Criteria, what is satisfied or outstanding? Explain delivery and receipt." },
+    { id: "fit", label: "Fit", hint: "Did this address the original Pain and achieve the Value? Explain what remains unresolved or unverified." },
+    { id: "next", label: "Next", hint: "What is the next follow-up, and who owns it? If none is needed, explain why." },
   ],
 };
+export const REQUIRED_CHECKS = { backlog: ["pain", "value"], todo: ["scope", "deliverable", "criteria"], doing: ["ship"], blocked: ["stuck", "when"], done: ["verify", "fit", "next"] };
 
 export const stageName = (status) => COLUMNS.find((column) => column.id === status)?.name || status;
-export const priorityOf = (task) => PRIORITIES.find((item) => item.id === Number(task.priority)) || PRIORITIES[1];
+export const priorityOf = (task) => PRIORITIES.find((item) => task.priority != null && item.id === Number(task.priority)) || PRIORITIES[2];
 export function kindOf(value) {
   if (value === "challenge" || value === "挑战性") return "challenge";
   if (value === "align") return "align";
@@ -49,11 +53,65 @@ export function kindOf(value) {
   return "normal";
 }
 export const stressOf = (task) => task.stress_score != null ? Number(task.stress_score) : task.control_score != null ? 10 - Number(task.control_score) : 5;
+export const stressLevel = (score) => STRESS_LEVELS.find((level) => Number(score) <= level.max) || STRESS_LEVELS[3];
+export const progressOf = (task) => Math.max(0, Math.min(100, Number(task.progress ?? (["done", "archived"].includes(task.status) ? 100 : 0)) || 0));
+
+/** Local calendar days, not elapsed hours: DST must not change schedule pace. */
+function calendarDay(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
+  if (!match) return null;
+  const [, y, m, d] = match.map(Number), stamp = Date.UTC(y, m - 1, d);
+  return new Date(stamp).toISOString().slice(0, 10) === value ? stamp / 86400000 : null;
+}
+export function progressState(task, today = localDay()) {
+  const actual = progressOf(task);
+  const start = calendarDay(task.started_at), end = calendarDay(task.deadline), now = calendarDay(today);
+  if (start == null || end == null || now == null || end <= start) return { actual, expected: null, difference: null, state: actual === 100 ? "on-track" : "neutral", hint: `Current progress: ${actual}%\nExpected progress: Not available\nDifference: Not available` };
+  const expected = Math.round(Math.max(0, Math.min(1, (now - start) / (end - start))) * 100);
+  const difference = actual - expected;
+  const behind = actual < 100 && (now > end || actual + 5 < expected);
+  const delta = difference > 0 ? `Ahead by ${difference} percentage points` : difference < 0 ? `Behind by ${-difference} percentage points` : "On schedule · 0 percentage points";
+  return { actual, expected, difference, state: behind ? "behind" : "on-track", hint: `Current progress: ${actual}%\nExpected progress: ${expected}%\n${delta}${now > end && actual < 100 ? " · Overdue" : ""}` };
+}
+
+export function progressSummary({ actual, expected, difference }) {
+  const delta = difference == null ? "—" : `${difference > 0 ? "+" : ""}${difference}pp`;
+  return `Expected ${expected == null ? "—" : `${expected}%`} · Current ${actual}% · Δ ${delta}`;
+}
+
+export function todayStress(project) {
+  const ids = todayTaskIds(project);
+  const tasks = (project?.tasks || []).filter((task) => ids.has(task.id) && !["done", "archived"].includes(task.status));
+  const counts = STRESS_LEVELS.map((level) => tasks.filter((task) => stressLevel(stressOf(task)).id === level.id).length);
+  const total = tasks.length, high = counts[2] + counts[3];
+  return { total, high, counts, percent: total ? Math.round(high / total * 100) : null, average: total ? (tasks.reduce((sum, task) => sum + stressOf(task), 0) / total).toFixed(1) : null };
+}
 export function transitionTargets(status, rules) {
   const normal = rules?.normal_flow || [];
   const next = normal[normal.indexOf(status) + 1];
   const rank = (target) => status === "blocked" ? ["doing", "todo", "done"].indexOf(target) : target === next ? 0 : target === "blocked" ? 1 : 2;
   return COLUMNS.filter((column) => rules?.transitions?.[status]?.includes(column.id)).sort((a, b) => rank(a.id) - rank(b.id));
+}
+
+export function todayBandwidth(projects = [], capacity = 6, excluding = []) {
+  const omitted = new Set(excluding);
+  let used = 0, missing = 0;
+  for (const project of projects) {
+    if (project.plate?.closed) continue;
+    const ids = todayTaskIds(project), seen = new Set();
+    for (const entry of project.plate?.entries || []) {
+      if (!entry.active || !ids.has(entry.task_id) || omitted.has(entry.task_id) || seen.has(entry.task_id)) continue;
+      seen.add(entry.task_id);
+      if (typeof entry.bandwidth === "number" && Number.isFinite(entry.bandwidth) && entry.bandwidth > 0 && entry.bandwidth <= 24) used += entry.bandwidth;
+      else missing++;
+    }
+  }
+  used = Math.round(used * 1e10) / 1e10;
+  return { used, capacity, remaining: Math.round((capacity - used) * 1e10) / 1e10, percent: Math.round(used / capacity * 100), missing, over: used > capacity + 1e-9 };
+}
+
+export function todayEntry(project, id) {
+  return project?.plate?.entries?.find((entry) => entry.active && entry.task_id === id);
 }
 export const transitionAllowed = (current, target, rules) => current === target || Boolean(rules?.transitions?.[current]?.includes(target));
 
@@ -75,7 +133,11 @@ export function moveQuestions(task, target, rules, settings = {}) {
     || normal.includes(task.status) && normal.includes(target) && normal.indexOf(target) < normal.indexOf(task.status);
   if (returning) return [];
   const groups = task.status === "backlog" ? ["backlog", target] : [target];
-  return groups.flatMap((status) => questionsFor(status, rules)).filter((item) => !String(task.checks?.[item.id] || "").trim());
+  const required = rules?.required_checks || REQUIRED_CHECKS;
+  const missing = groups.flatMap((status) => questionsFor(status, rules).filter((item) => required[status]?.includes(item.id))).filter((item) => !String(task.checks?.[item.id] || "").trim());
+  // Review findings and risks at the exit, even if notes were written earlier.
+  const reviews = task.status === "doing" && ["blocked", "done"].includes(target) ? rules?.exit_reviews?.doing || ["find", "risk"] : [];
+  return [...questionsFor(task.status, rules).filter((item) => reviews.includes(item.id)), ...missing];
 }
 
 export function questionField(item, value = "", { required = false, history = null } = {}) {
@@ -134,12 +196,25 @@ export function visibleTaskIds(tasks, { query = "", priority = "" } = {}) {
 }
 
 export function todayTaskIds(project) {
-  const roots = new Set((project?.tasks || []).filter((task) => !task.parent_id && task.status !== "archived").map((task) => task.id));
-  return new Set((project?.plate?.entries || []).filter((entry) => entry.active && roots.has(entry.task_id)).map((entry) => entry.task_id));
+  const tasks = new Map((project?.tasks || []).map((task) => [task.id, task]));
+  const ids = new Set();
+  for (const entry of project?.plate?.entries || []) {
+    const task = tasks.get(entry.task_id);
+    if (!entry.active || !task || task.status === "archived" || ids.has(task.id) || ids.has(task.parent_id) || [...ids].some((id) => tasks.get(id).parent_id === task.id)) continue;
+    ids.add(task.id);
+  }
+  return ids;
+}
+
+export function todayRelated(project, task) {
+  const ids = todayTaskIds(project);
+  return (project?.tasks || []).filter((item) => ids.has(item.id) && (item.id === task.parent_id || item.parent_id === task.id));
 }
 
 export function fieldName(key) {
+  const legacy = { keep: "Value (formerly Keep)", finish: "Criteria (formerly Done)", time: "Time (legacy)", check: "Check (legacy)", sent: "Sent (legacy)", estimate_hours: "Estimated effort" };
+  if (legacy[key]) return legacy[key];
   const question = Object.values(QUESTIONS).flat().find((item) => item.id === key);
-  const names = { title: "Title", description: "Notes", priority: "Priority", stress_type: "Obstacle", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
+  const names = { title: "Title", description: "Notes", priority: "Priority", progress: "Progress", stress_type: "Obstacle", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
   return question?.label || names[key] || key;
 }

@@ -1,8 +1,12 @@
 # 项目看板 — 可复现需求说明
 
+> **Task-checks / Bandwidth update (2026-12-11):** The current UI calls `todo` **Define**, with Scope/Deliverable/Criteria as required entry definitions; Decide/Who remain optional. Backlog uses Pain/Value. In progress requires Ship on entry and reviews Find/Risk when leaving for Blocked/Deliver. Blocked uses Stuck/Dependency/Follow-up, with Stuck/Follow-up required. Deliver requires Verify/Fit/Next and displays the current task definitions. Time is removed as a task tag. Due date/estimated effort remain task properties. Today entries require positive Bandwidth hours, editable after entry; Settings sets shared daily capacity across projects (default 6h). The header shows allocated/capacity hours and percentage alongside stress. Completed entries keep allocations until removed; missing legacy allocations are explicitly shown. Existing answers/history are retained during compatible field migration. Scope-change follow-up design is still pending; no new Scope dialog, approval workflow or save gate is introduced. This update and README supersede older rules below.
+
 这份说明描述 **当前已经跑起来的产品**，依据是 `main.py`、`static/index.html`、`start.sh` 和 `README.md`。目标是：拿着这一份，在另一处用任意技术栈做出同样的本地看板。
 
 界面上的英文词保持原样。列名、自检词、按钮文案都按这里写。
+
+> **最新变更（Priority / Progress / Today）：** 下文旧版相关规则以本段和 `README.md` 为准。Priority 为 Very high / High / Medium / Low（数值 0 / 1 / 2 / 3，旧值不变）；卡片只用左边框表达优先级，正文保留标题、Obstacle、Due date、检查标签，底部显示完成进度及蓝紫色 Today 标记，不显示 Stress。每个 Task / Subtask 都有独立的 0–100% 完成字段；日期有效时用灰绿/砖红表达是否符合线性预期，容许 5 个百分点偏差，缺失或无效日期用灰色。Stress 四档为 0–3 / 4–5 / 6–8 / 9–10，只在详情和 Today 汇总出现。Subtask 可单独加入 Today，不解除挂载、不单独改变父任务列状态；父子条目不能重复占位，替换必须显式确认。折叠父卡显示子任务 Today 数量，Today 子卡直接显示父标题。
 
 有两处「用户看见的」和「直接调接口会接受的」不完全一样，正文里单独标了。复现时以 **界面规则** 为准；接口那一节写的是现在服务端实际接受的范围。
 

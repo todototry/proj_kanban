@@ -1,5 +1,5 @@
 import { el, icon, choiceField } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, questionsFor, checkPreview, questionField, readChecks } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, questionField, readChecks } from "./workflow.mjs";
 import { historyRows, historyTable } from "./history.mjs";
 
 const clone = (value) => structuredClone(value);
@@ -12,7 +12,8 @@ export function taskPayload(task) {
   return {
     title: task.title || "", description: task.description || "", block_reason: task.block_reason || "",
     priority: priorityOf(task).id, stress_type: kindOf(task.stress_type), stress_score: stressOf(task),
-    started_at: task.started_at || null, deadline: task.deadline || null, ticket_url: task.ticket_url || "", checks,
+    progress: progressOf(task),
+    started_at: task.started_at || null, deadline: task.deadline || null, estimate_hours: task.estimate_hours ?? null, ticket_url: task.ticket_url || "", checks,
   };
 }
 
@@ -83,7 +84,8 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     return {
       title: fields.title.value.trim(), description: fields.description.value.trim(), block_reason: fields.block_reason.value.trim(),
       priority: Number(fields.priority.value), stress_type: fields.stress_type.value, stress_score: Number(fields.stress_score.value),
-      started_at: fields.started_at.value || null, deadline: fields.deadline.value || null, ticket_url: fields.ticket_url.value.trim(),
+      progress: Number(fields.progress.value),
+      started_at: fields.started_at.value || null, deadline: fields.deadline.value || null, estimate_hours: fields.estimate_hours.value === "" ? null : Number(fields.estimate_hours.value), ticket_url: fields.ticket_url.value.trim(),
       checks: { ...baseChecks, ...Object.fromEntries(Object.entries(readChecks(form)).filter(([id, value]) => id in baseChecks || value || editedChecks.has(id))) },
     };
   }
@@ -134,7 +136,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     const checkSection = el("section", { class: "detail-checks", "aria-label": "All task checks" });
     form.append(el("div", { class: "detail-layout" }, [properties, checkSection]));
     const tools = el("div", { class: "detail-tools" });
-    if (!task.parent_id && task.status !== "archived") {
+    if (task.status !== "archived") {
       const planned = (store.state.projects.find((project) => project.tasks?.some((item) => item.id === id))?.plate?.entries || []).some((entry) => entry.active && entry.task_id === id);
       const button = el("button", { type: "button", class: "button quiet" }, [icon("sun", 14), planned ? "Remove from today" : "Add to today"]);
       button.addEventListener("click", () => { afterClose((savedId) => onToday(savedId, !planned)); });
@@ -145,21 +147,36 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     tools.append(remove);
     properties.append(tools);
     const scoreInput = el("input", { type: "range", name: "stress_score", min: 0, max: 10, value: initial.stress_score, "aria-label": "Stress score" });
-    const score = el("output", {}, [String(initial.stress_score)]);
-    scoreInput.addEventListener("input", () => { score.value = scoreInput.value; });
-    properties.append(el("div", { class: "detail-grid" }, [choiceField("Priority", "priority", PRIORITIES, initial.priority), choiceField("Obstacle", "stress_type", KINDS, initial.stress_type), textField("Start date", "started_at", initial.started_at, { type: "date" }), textField("Due date", "deadline", initial.deadline, { type: "date" }), el("label", {}, ["Stress · 0–10", el("span", { class: "range-field" }, [scoreInput, score])]), textField("Ticket link", "ticket_url", initial.ticket_url, { type: "url", maxlength: 500, placeholder: "https://…" })]));
+    const score = el("output");
+    const stressField = el("label", { class: "stress-field" }, ["Stress", el("span", { class: "range-field" }, [scoreInput, score])]);
+    const refreshStress = () => { const level = stressLevel(scoreInput.value); stressField.dataset.level = level.id; score.value = `${scoreInput.value}/10 · ${level.label}`; };
+    scoreInput.addEventListener("input", refreshStress);
+    refreshStress();
+    const progressInput = el("input", { type: "number", name: "progress", min: 0, max: 100, step: 1, required: true, value: initial.progress, "aria-label": "Completion percentage" });
+    const progressSlider = el("input", { type: "range", min: 0, max: 100, step: 1, value: initial.progress, "aria-label": "Completion progress" });
+    const progressField = el("label", { class: "completion-field" }, ["Completion progress", el("span", { class: "range-field" }, [progressSlider, progressInput, "%"])]);
+    const refreshProgress = () => {
+      const state = progressState({ ...task, progress: progressInput.value, started_at: form.elements.started_at?.value, deadline: form.elements.deadline?.value });
+      progressField.dataset.pace = state.state;
+    };
+    progressSlider.addEventListener("input", () => { progressInput.value = progressSlider.value; refreshProgress(); });
+    progressInput.addEventListener("input", () => { progressSlider.value = progressInput.value; refreshProgress(); });
+    const grid = el("div", { class: "detail-grid" }, [choiceField("Priority", "priority", PRIORITIES, initial.priority), choiceField("Obstacle", "stress_type", KINDS, initial.stress_type), textField("Start date", "started_at", initial.started_at, { type: "date" }), textField("Due date", "deadline", initial.deadline, { type: "date" }), textField("Estimated effort (hours)", "estimate_hours", initial.estimate_hours, { type: "number", min: 0, max: 10000, step: "any" }), progressField, stressField, textField("Ticket link", "ticket_url", initial.ticket_url, { type: "url", maxlength: 500, placeholder: "https://…" })]);
+    grid.addEventListener("input", refreshProgress);
+    properties.append(grid);
+    refreshProgress();
     properties.append(el("label", {}, ["Obstacle note", el("textarea", { name: "block_reason", rows: 1, maxlength: 500, placeholder: "Only if something is in the way." }, [initial.block_reason])]));
     properties.append(el("label", {}, ["Notes", el("textarea", { name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description])]));
     const current = questionsFor(task.status, store.workflow);
     const previews = new Map();
     let selectedField = null;
     const previewButton = (item, isCurrent = false) => {
-      const button = el("button", { type: "button", class: "check-tag", "data-check-preview": item.id, ...(isCurrent ? { title: `${item.hint} Click for history.` } : { "data-preview-label": item.label, "data-preview-hint": item.hint }), "aria-expanded": "false", "aria-controls": "check-editor" }, [item.label, isCurrent ? icon("history", 12) : el("span", { class: "check-value" })]);
+      const button = el("button", { type: "button", class: "check-tag", "data-check-preview": item.id, "data-preview-label": item.label, "data-preview-hint": item.hint, "aria-expanded": "false", "aria-controls": "check-editor" }, [item.label, isCurrent ? icon("history", 12) : el("span", { class: "check-value" })]);
       button.addEventListener("click", () => selectCheck(item.id));
       previews.set(item.id, { button, item, isCurrent });
       return button;
     };
-    checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), el("div", { class: "check-rows" }, current.map((item) => {
+    checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), task.status === "todo" ? el("p", { class: "field-hint" }, ["Define scope, deliverable and criteria before starting. Due date and estimated effort are task properties; today's hours belong to Today focus."]) : task.status === "doing" ? el("p", { class: "field-hint" }, ["Find and Risk are optional while working; review them before moving to Blocked or Deliver."]) : null, el("div", { class: "check-rows" }, current.map((item) => {
       const button = previewButton(item, true);
       const field = questionField(item, initial.checks[item.id] || "");
       field.querySelector(".question-head, .choice-label").classList.add("sr-only");

@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 import main
 
@@ -19,6 +20,8 @@ def answers(status):
         result["check"] = "yes"
     if "when" in result:
         result["when"] = "2026-12-11"
+    if status in ("blocked", "done"):
+        result.update(find="No new findings", risk="No known risks")
     return result
 
 
@@ -26,6 +29,7 @@ def task(task_id="t1", status="doing", parent_id=None):
     return {
         "id": task_id, "title": task_id, "status": status, "parent_id": parent_id,
         "stress_type": "normal", "stress_score": 5, "priority": 2,
+        "progress": 100 if status in ("done", "archived") else 0,
         "checks": {}, "action_log": [], "sort_order": 0,
         "created_at": "2026-12-11T09:00:00+08:00",
         "updated_at": "2026-12-11T09:00:00+08:00",
@@ -132,12 +136,12 @@ class WorkflowTests(unittest.TestCase):
         self.write()
         self.assertEqual(self.move("archived")["projects"][0]["tasks"][0]["status"], "archived")
 
-    def test_nesting_a_planned_root_ends_today_reference(self):
+    def test_nesting_a_planned_root_keeps_today_reference(self):
         self.document["projects"][0]["tasks"].append(task("parent"))
         self.active_today()
         result = self.move("doing", parent_id="parent")
         self.assertEqual(result["projects"][0]["tasks"][0]["parent_id"], "parent")
-        self.assertFalse(result["projects"][0]["plate"]["entries"][0]["active"])
+        self.assertTrue(result["projects"][0]["plate"]["entries"][0]["active"])
 
     def test_moving_a_child_to_another_column_makes_it_top_level(self):
         self.document["projects"][0]["tasks"] = [task("parent", "todo"), task("t1", "todo", "parent")]
@@ -161,7 +165,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_enter_today_can_atomically_answer_and_move(self):
         result = main.enter_plate("t1", main.PlateIn(
-            fit="yes", conflict="no", start="Watch dependencies", new_status="done", checks=answers("done")))
+            bandwidth=1, new_status="done", checks=answers("done")))
         project = result["projects"][0]
         self.assertEqual(project["tasks"][0]["status"], "done")
         self.assertTrue(project["plate"]["entries"][0]["active"])
@@ -174,7 +178,7 @@ class WorkflowTests(unittest.TestCase):
                 self.document["projects"][0]["tasks"] = [original]
                 self.document["projects"][0]["plate"]["entries"] = []
                 self.write()
-                result = main.enter_plate("t1", main.PlateIn(fit="yes", conflict="no", start="Watch dependencies"))
+                result = main.enter_plate("t1", main.PlateIn(bandwidth=1))
                 self.assertEqual(result["projects"][0]["tasks"], [original])
                 result = main.leave_plate("t1", main.PlateLeave())
                 self.assertEqual(result["projects"][0]["tasks"], [original])
@@ -192,7 +196,7 @@ class WorkflowTests(unittest.TestCase):
     def test_invalid_combined_today_move_writes_neither_status_nor_entry(self):
         before = main.DATA_PATH.read_bytes()
         with self.assertRaises(HTTPException):
-            main.enter_plate("t1", main.PlateIn(fit="yes", conflict="no", start="Risk", new_status="done", checks={"check": "yes"}))
+            main.enter_plate("t1", main.PlateIn(bandwidth=1, new_status="done", checks={"verify": "Delivered"}))
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
 
     def test_leave_today_can_atomically_answer_and_move(self):
@@ -206,14 +210,89 @@ class WorkflowTests(unittest.TestCase):
         before = main.DATA_PATH.read_bytes()
         with self.assertRaises(HTTPException):
             main.enter_plate("t1", main.PlateIn(
-                fit="no", conflict="no", start="Risk", new_status="done", checks=answers("done")))
+                bandwidth=7, new_status="done", checks=answers("done")))
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
 
-    def test_child_cannot_enter_today_independently(self):
+    def test_child_can_enter_and_leave_today_without_detaching(self):
         self.document["projects"][0]["tasks"] = [task("parent"), task("t1", "doing", "parent")]
         self.write()
+        result = main.enter_plate("t1", main.PlateIn(bandwidth=1))
+        self.assertEqual(result["projects"][0]["tasks"][1]["parent_id"], "parent")
+        self.assertTrue(result["projects"][0]["plate"]["entries"][0]["active"])
+        result = main.leave_plate("t1", main.PlateLeave())
+        self.assertEqual(result["projects"][0]["tasks"][1]["parent_id"], "parent")
+        self.assertFalse(result["projects"][0]["plate"]["entries"][0]["active"])
+
+    def test_child_cannot_change_parent_status_through_today(self):
+        self.document["projects"][0]["tasks"] = [task("parent"), task("t1", "doing", "parent")]
+        self.write()
+        before = main.DATA_PATH.read_bytes()
         with self.assertRaises(HTTPException):
-            main.enter_plate("t1", main.PlateIn(fit="yes", conflict="no", start="Risk"))
+            main.enter_plate("t1", main.PlateIn(bandwidth=1, new_status="done", checks=answers("done")))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_related_today_entries_require_explicit_atomic_replacement(self):
+        self.document["projects"][0]["tasks"] = [task("t1"), task("child", "doing", "t1"), task("sibling", "doing", "t1")]
+        self.active_today()
+        before = main.DATA_PATH.read_bytes()
+        with self.assertRaises(HTTPException):
+            main.enter_plate("child", main.PlateIn(bandwidth=1))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        result = main.enter_plate("child", main.PlateIn(bandwidth=1, replace_related=True))
+        self.assertEqual([entry["task_id"] for entry in result["projects"][0]["plate"]["entries"] if entry["active"]], ["child"])
+        main.enter_plate("sibling", main.PlateIn(bandwidth=1))
+        before = main.DATA_PATH.read_bytes()
+        with self.assertRaises(HTTPException):
+            main.enter_plate("t1", main.PlateIn(bandwidth=7, replace_related=True))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        result = main.enter_plate("t1", main.PlateIn(bandwidth=1, replace_related=True))
+        self.assertEqual([entry["task_id"] for entry in result["projects"][0]["plate"]["entries"] if entry["active"]], ["t1"])
+        self.assertEqual([item["parent_id"] for item in result["projects"][0]["tasks"]], [None, "t1", "t1"])
+
+    def test_progress_migration_preserves_priority_and_is_idempotent(self):
+        for status in ("doing", "done", "archived"):
+            item = task(status=status)
+            item.pop("progress")
+            self.assertTrue(main.migrate_task(item))
+            self.assertEqual(item["progress"], 100 if status in ("done", "archived") else 0)
+            self.assertEqual(item["priority"], 2)
+            self.assertFalse(main.migrate_task(item))
+
+    def test_progress_is_saved_logged_and_does_not_skip_checks(self):
+        result = main.patch_task("t1", main.TaskPatch(progress=100, priority=0, record_log=True))
+        item = result["projects"][0]["tasks"][0]
+        self.assertEqual(item["status"], "doing")
+        self.assertEqual(item["progress"], 100)
+        self.assertEqual(item["priority"], 0)
+        self.assertTrue(any(row["field_name"] == "progress" for row in item["action_log"]))
+        result = main.patch_task("t1", main.TaskPatch(progress=40))
+        result = self.move("done", answers("done"))
+        self.assertEqual(result["projects"][0]["tasks"][0]["progress"], 100)
+
+    def test_new_tasks_default_to_medium_and_zero_progress(self):
+        result = main.create_task(main.TaskIn(project_id="p1", title="New"))
+        item = result["projects"][0]["tasks"][-1]
+        self.assertEqual((item["priority"], item["progress"]), (2, 0))
+
+    def test_progress_and_priority_validation(self):
+        for progress in (-1, 101, None, 2.5):
+            with self.subTest(progress=progress), self.assertRaises(ValidationError):
+                main.TaskPatch(progress=progress)
+        for priority in (-1, 4):
+            with self.subTest(priority=priority), self.assertRaises(ValidationError):
+                main.TaskPatch(priority=priority)
+
+    def test_reordering_does_not_overwrite_completion(self):
+        self.document["projects"][0]["tasks"] = [{**task(status="done"), "progress": 80}]
+        self.write()
+        result = self.move("done")
+        self.assertEqual(result["projects"][0]["tasks"][0]["progress"], 80)
+
+    def test_priority_zero_sorts_before_high(self):
+        items = [{**task("high"), "priority": 1}, {**task("urgent"), "priority": 0}]
+        for item in items:
+            item.pop("sort_order")
+        self.assertEqual([item["id"] for item in main.ordered_siblings(items, "doing", None)], ["urgent", "high"])
 
     def test_deleting_a_parent_deletes_children_and_ends_today_history(self):
         self.document["projects"][0]["tasks"].append(task("child", "doing", "t1"))
@@ -248,6 +327,143 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(any(route.path == "/static" for route in main.app.routes))
         self.assertIn(b'/static/js/app.mjs', main.index().body)
         self.assertTrue((main.ROOT / "static" / "board.css").exists())
+
+    def test_bandwidth_is_required_positive_and_finite(self):
+        for fields in ({}, {"bandwidth": None}, {"bandwidth": True}, {"bandwidth": "1.5"}, {"bandwidth": 0}, {"bandwidth": -1}, {"bandwidth": 25}, {"bandwidth": float("nan")}, {"bandwidth": float("inf")}):
+            with self.subTest(fields=fields), self.assertRaises(ValidationError):
+                main.PlateIn(**fields)
+        self.assertEqual(main.PlateIn(bandwidth=0.5).bandwidth, 0.5)
+        for value in (0, -1, 25, float("nan"), float("inf")):
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                main.SettingsIn(daily_bandwidth=value)
+
+    def test_capacity_is_configurable_without_resetting_other_settings(self):
+        main.patch_settings(main.SettingsIn(daily_bandwidth=4.5))
+        result = main.patch_settings(main.SettingsIn(plate_force=True))
+        self.assertEqual(result["settings"]["daily_bandwidth"], 4.5)
+
+    def test_capacity_is_shared_across_projects(self):
+        self.document["projects"].append({"id": "p2", "name": "Other", "tasks": [task("other", "done")], "plate": {"closed": False, "entries": [{"task_id": "other", "active": True, "bandwidth": 5}], "reviews": []}})
+        self.write()
+        before = main.DATA_PATH.read_bytes()
+        with self.assertRaises(HTTPException):
+            main.enter_plate("t1", main.PlateIn(bandwidth=1.5))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        result = main.enter_plate("t1", main.PlateIn(bandwidth=1))
+        self.assertEqual(main.bandwidth_used(result), 6)
+
+    def test_force_needs_permission_and_explicit_consent(self):
+        with self.assertRaises(HTTPException):
+            main.enter_plate("t1", main.PlateIn(bandwidth=7, force=True))
+        main.patch_settings(main.SettingsIn(plate_force=True))
+        with self.assertRaises(HTTPException):
+            main.enter_plate("t1", main.PlateIn(bandwidth=7))
+        result = main.enter_plate("t1", main.PlateIn(bandwidth=7, force=True))
+        self.assertEqual(main.bandwidth_used(result), 7)
+
+    def test_disabled_capacity_still_requires_allocation(self):
+        main.patch_settings(main.SettingsIn(plate_check=False))
+        with self.assertRaises(ValidationError):
+            main.PlateIn(force=True)
+        result = main.enter_plate("t1", main.PlateIn(bandwidth=7))
+        self.assertEqual(main.bandwidth_used(result), 7)
+
+    def test_edit_bandwidth_preserves_entry_and_task(self):
+        result = main.enter_plate("t1", main.PlateIn(bandwidth=1.5))
+        entry_id = result["projects"][0]["plate"]["entries"][0]["id"]
+        original = copy.deepcopy(result["projects"][0]["tasks"][0])
+        result = main.update_bandwidth("t1", main.BandwidthPatch(bandwidth=2.25))
+        entry = result["projects"][0]["plate"]["entries"][0]
+        self.assertEqual(entry["id"], entry_id)
+        self.assertEqual(entry["bandwidth"], 2.25)
+        self.assertEqual(entry["bandwidth_log"][0]["origin"], 1.5)
+        self.assertEqual(result["projects"][0]["tasks"][0], original)
+        before = main.DATA_PATH.read_bytes()
+        with self.assertRaises(HTTPException):
+            main.update_bandwidth("t1", main.BandwidthPatch(bandwidth=7))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_move_preserves_bandwidth_until_removed(self):
+        main.enter_plate("t1", main.PlateIn(bandwidth=2))
+        result = self.move("done", answers("done"))
+        self.assertEqual(main.bandwidth_used(result), 2)
+        result = main.leave_plate("t1", main.PlateLeave())
+        self.assertEqual(main.bandwidth_used(result), 0)
+        with self.assertRaises(HTTPException):
+            main.update_bandwidth("t1", main.BandwidthPatch(bandwidth=1))
+
+    def test_replacement_releases_related_allocation_before_capacity_check(self):
+        self.document["projects"][0]["tasks"].append(task("child", "doing", "t1"))
+        self.write()
+        main.enter_plate("t1", main.PlateIn(bandwidth=6))
+        result = main.enter_plate("child", main.PlateIn(bandwidth=6, replace_related=True))
+        self.assertEqual(main.bandwidth_used(result), 6)
+
+    def test_finishing_or_archiving_releases_allocations(self):
+        main.enter_plate("t1", main.PlateIn(bandwidth=2))
+        result = main.close_plate("p1", main.PlateClose())
+        self.assertEqual(main.bandwidth_used(result), 0)
+        main.open_plate("p1")
+        main.enter_plate("t1", main.PlateIn(bandwidth=3))
+        self.move("done", answers("done"))
+        result = self.move("archived")
+        self.assertEqual(main.bandwidth_used(result), 0)
+
+    def test_migration_preserves_old_answers_and_history(self):
+        item = task()
+        item["checks"] = {"keep": "Worth it", "finish": "Tests pass", "time": "3h this week", "check": "no", "sent": "Not sent"}
+        item["action_log"] = [{"field_name": "keep", "new_state": "Worth it"}]
+        old = copy.deepcopy(item)
+        self.assertTrue(main.migrate_task(item))
+        self.assertEqual(item["checks"]["value"], "Worth it")
+        self.assertEqual(item["checks"]["criteria"], "Tests pass")
+        self.assertEqual(item["checks"]["verify"], "Ready: no\nDelivery / receipt: Not sent")
+        self.assertEqual(item["action_log"], old["action_log"])
+        for key, value in old["checks"].items():
+            self.assertEqual(item["checks"][key], value)
+        self.assertFalse(main.migrate_task(item))
+        self.assertNotIn("time", main.CHECK_FIELDS["todo"])
+
+    def test_define_requires_definitions_not_time_or_classification(self):
+        self.document["projects"][0]["tasks"] = [task(status="backlog")]
+        self.write()
+        result = self.move("todo", {"pain": "A problem", "value": "Benefit", "scope": "Scope", "deliverable": "A result", "criteria": "A test"})
+        self.assertEqual(result["projects"][0]["tasks"][0]["status"], "todo")
+
+    def test_find_and_risk_are_optional_on_entry_but_required_on_exit(self):
+        self.document["projects"][0]["tasks"] = [task(status="todo")]
+        self.write()
+        self.move("doing", {"ship": "First increment"})
+        for destination in ("blocked", "done"):
+            body = {key: value for key, value in answers(destination).items() if key not in ("find", "risk")}
+            before = main.DATA_PATH.read_bytes()
+            with self.assertRaises(HTTPException):
+                self.move(destination, body)
+            self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        result = self.move("done", answers("done"))
+        self.assertEqual(result["projects"][0]["tasks"][0]["status"], "done")
+
+    def test_delivery_needs_all_three_answers_and_accepts_honest_outcome(self):
+        for missing in ("verify", "fit", "next"):
+            body = answers("done")
+            body.pop(missing)
+            with self.assertRaises(HTTPException):
+                self.move("done", body)
+        result = self.move("done", {**answers("done"), "fit": "Not solved yet; validate with owner", "next": "Owner to validate tomorrow"})
+        self.assertEqual(result["projects"][0]["tasks"][0]["status"], "done")
+
+    def test_scope_api_and_autosave_remain_unchanged(self):
+        result = main.patch_task("t1", main.TaskPatch(checks={"scope": "New scope"}))
+        self.assertEqual(result["projects"][0]["tasks"][0]["checks"]["scope"], "New scope")
+        self.assertFalse(result["projects"][0]["tasks"][0].get("scope_shifts"))
+        result = main.add_scope_shift("t1", main.ScopeIn(change="Changed", trade="delay", confirm="Owner"))
+        self.assertEqual(result["projects"][0]["tasks"][0]["scope_shifts"][0]["confirm"], "Owner")
+
+    def test_estimated_effort_logs_against_empty_opening_snapshot(self):
+        main.patch_task("t1", main.TaskPatch(estimate_hours=3.5))
+        result = main.patch_task("t1", main.TaskPatch(estimate_hours=3.5, record_log=True, log_origin={"estimate_hours": None}))
+        rows = result["projects"][0]["tasks"][0]["action_log"]
+        self.assertTrue(any(row["field_name"] == "estimate_hours" and row["origin_state"] == "" and row["new_state"] == "3.5" for row in rows))
 
 
 if __name__ == "__main__":

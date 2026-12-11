@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createStore } from "../static/js/api.mjs";
 import { createSaveSession } from "../static/js/task-detail.mjs";
-import { historyRows } from "../static/js/history.mjs";
+import { historyRows, historyValue } from "../static/js/history.mjs";
 import { dropIntent, todayGroups } from "../static/js/board.mjs";
-import { COLUMNS, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, questionsFor, checkPreview, readChecks } from "../static/js/workflow.mjs";
+import { COLUMNS, PRIORITIES, priorityOf, progressState, progressSummary, progressOf, stressLevel, todayStress, todayRelated, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, questionsFor, checkPreview, readChecks } from "../static/js/workflow.mjs";
 
 const rules = {
   normal_flow: ["backlog", "todo", "doing", "done", "archived"],
@@ -41,13 +41,13 @@ test("check previews contain explanations and complete values, not history", () 
 test("normal delivery does not require a Blocked detour", () => {
   assert.equal(transitionAllowed("doing", "done", rules), true);
   assert.equal(transitionAllowed("todo", "done", rules), false);
-  assert.deepEqual(moveQuestions({ status: "doing", checks: {} }, "done", rules).map((item) => item.id), ["check", "sent", "fit", "next"]);
+  assert.deepEqual(moveQuestions({ status: "doing", checks: {} }, "done", rules).map((item) => item.id), ["find", "risk", "verify", "fit", "next"]);
 });
 
 test("resuming from Blocked does not require new answers", () => {
   assert.deepEqual(moveQuestions({ status: "blocked", checks: {} }, "doing", rules), []);
   assert.deepEqual(moveQuestions({ status: "blocked", checks: {} }, "todo", rules), []);
-  assert.equal(moveQuestions({ status: "blocked", checks: {} }, "done", rules).length, 4);
+  assert.equal(moveQuestions({ status: "blocked", checks: {} }, "done", rules).length, 3);
 });
 
 test("menus put the normal next step and blocked resumption first", () => {
@@ -55,9 +55,9 @@ test("menus put the normal next step and blocked resumption first", () => {
   assert.equal(transitionTargets("blocked", rules)[0].id, "doing");
 });
 
-test("leaving Backlog asks both its own and Input's missing questions", () => {
+test("leaving Backlog asks both its own and Define's missing required questions", () => {
   const missing = moveQuestions({ status: "backlog", checks: { pain: "Existing", scope: "Existing" } }, "todo", rules);
-  assert.deepEqual(missing.map((item) => item.id), ["keep", "class", "finish", "time", "who"]);
+  assert.deepEqual(missing.map((item) => item.id), ["value", "deliverable", "criteria"]);
 });
 
 test("optional stage guidance does not change allowed transitions", () => {
@@ -155,16 +155,93 @@ test("dropping a Today reference on the board removes it, with an optional statu
   }
 });
 
-test("Today still refuses archived tasks, subtasks, closed entries and skipped stages", () => {
+test("Today still refuses archived tasks, closed entries and skipped stages", () => {
   for (const [task, closed, status] of [
     [{ id: "a", status: "archived" }, false, "done"],
-    [{ id: "a", status: "doing", parent_id: "parent" }, false, "doing"],
     [{ id: "a", status: "doing" }, true, "doing"],
     [{ id: "a", status: "todo" }, false, "done"],
   ]) {
     const project = plannedProject([task]); project.plate.closed = closed;
     assert.equal(dropIntent(task, { source: "board", destination: "today", status }, project, rules).valid, false);
   }
+});
+
+test("all four priorities preserve old values, filter and sort including zero", () => {
+  assert.deepEqual(PRIORITIES.map((item) => item.label), ["Very high", "High", "Medium", "Low"]);
+  assert.equal(priorityOf({ priority: 1 }).label, "High");
+  assert.equal(priorityOf({}).label, "Medium");
+  const tasks = [1, 3, 0, 2].map((priority) => ({ id: String(priority), priority }));
+  assert.deepEqual([...visibleTaskIds(tasks, { priority: "0" })], ["0"]);
+  assert.deepEqual(sortTasks(tasks, "todo").map((task) => task.priority), [0, 1, 2, 3]);
+  assert.equal(historyValue("priority", "0"), "Very high");
+  assert.equal(historyValue("priority", "2"), "Medium");
+  assert.equal(historyValue("progress", "40"), "40%");
+});
+
+test("progress pace compares calendar dates, with tolerance and neutral missing dates", () => {
+  const task = { started_at: "2026-12-01", deadline: "2026-12-11", progress: 40 };
+  assert.equal(progressState(task, "2026-12-06").expected, 50);
+  assert.equal(progressState(task, "2026-12-06").state, "behind");
+  assert.equal(progressState({ ...task, progress: 45 }, "2026-12-06").state, "on-track");
+  assert.equal(progressState({ ...task, progress: 70 }, "2026-12-06").state, "on-track");
+  assert.equal(progressState(task, "2026-11-30").expected, 0);
+  assert.equal(progressState({ ...task, progress: 99 }, "2026-12-12").state, "behind");
+  assert.equal(progressState({ ...task, progress: 100 }, "2026-12-12").state, "on-track");
+  for (const dates of [{}, { started_at: "2026-12-11", deadline: "2026-12-11" }, { started_at: "2026-12-12", deadline: "2026-12-11" }, { started_at: "2026-02-30", deadline: "2026-12-11" }]) {
+    assert.equal(progressState({ progress: 40, ...dates }).state, "neutral");
+  }
+  assert.equal(progressOf({ status: "done" }), 100);
+  assert.equal(progressOf({}), 0);
+  assert.equal(progressOf({ progress: 120 }), 100);
+});
+
+test("Today accepts a subtask but never detaches it or changes its parent's status", () => {
+  const task = { id: "kid", parent_id: "parent", status: "doing" }, project = plannedProject([task]);
+  const enter = dropIntent(task, { source: "board", destination: "today" }, project, rules);
+  assert.equal(enter.valid, true);
+  assert.equal(enter.parentId, "parent");
+  const otherColumn = dropIntent(task, { source: "board", destination: "today", status: "done" }, project, rules);
+  assert.equal(otherColumn.valid, true);
+  assert.equal(otherColumn.status, "doing");
+  assert.equal(dropIntent(task, { source: "today", destination: "board" }, project, rules).parentId, "parent");
+});
+
+test("progress hover quantifies ahead, behind and unavailable schedule", () => {
+  const dates = { started_at: "2026-12-01", deadline: "2026-12-11" };
+  const ahead = progressState({ ...dates, progress: 70 }, "2026-12-06");
+  assert.equal(ahead.difference, 20);
+  assert.equal(ahead.hint, "Current progress: 70%\nExpected progress: 50%\nAhead by 20 percentage points");
+  assert.match(progressState({ ...dates, progress: 40 }, "2026-12-06").hint, /Behind by 10 percentage points/);
+  assert.match(progressState({ ...dates, progress: 50 }, "2026-12-06").hint, /On schedule · 0 percentage points/);
+  assert.equal(progressState({ ...dates, progress: 100 }, "2026-12-06").expected, 50);
+  assert.match(progressState({ progress: 70 }).hint, /Expected progress: Not available/);
+});
+
+test("progress summary is one line, with a signed percentage-point difference", () => {
+  assert.equal(progressSummary({ actual: 60, expected: 50, difference: 10 }), "Expected 50% · Current 60% · Δ +10pp");
+  assert.equal(progressSummary({ actual: 40, expected: 50, difference: -10 }), "Expected 50% · Current 40% · Δ -10pp");
+  assert.equal(progressSummary({ actual: 50, expected: 50, difference: 0 }), "Expected 50% · Current 50% · Δ 0pp");
+  assert.equal(progressSummary({ actual: 70, expected: null, difference: null }), "Expected — · Current 70% · Δ —");
+});
+
+test("Today shows standalone collapsed subtasks and prevents parent/child double counting", () => {
+  const tasks = [{ id: "parent", status: "doing" }, { id: "kid", parent_id: "parent", status: "doing" }, { id: "sibling", parent_id: "parent", status: "doing" }];
+  const project = plannedProject(tasks, ["kid", "parent", "sibling", "kid"]);
+  assert.deepEqual([...todayTaskIds(project)], ["kid", "sibling"]);
+  assert.deepEqual(todayGroups(project).find((group) => group.id === "doing").tasks.map((task) => task.id), ["kid", "sibling"]);
+  assert.deepEqual(todayRelated(project, tasks[0]).map((task) => task.id), ["kid", "sibling"]);
+});
+
+test("four stress bands and Today statistics count pending entries only", () => {
+  assert.deepEqual([0, 3, 4, 5, 6, 8, 9, 10].map((score) => stressLevel(score).id), ["low", "low", "medium", "medium", "high", "high", "very-high", "very-high"]);
+  const tasks = [3, 5, 8, 9, 10].map((stress_score, i) => ({ id: String(i), stress_score, status: i === 4 ? "done" : "doing" }));
+  const stats = todayStress(plannedProject(tasks, tasks.map((task) => task.id)));
+  assert.deepEqual(stats.counts, [1, 1, 1, 1]);
+  assert.equal(stats.total, 4);
+  assert.equal(stats.high, 2);
+  assert.equal(stats.percent, 50);
+  assert.equal(stats.average, "6.3");
+  assert.equal(todayStress(plannedProject(tasks)).percent, null);
 });
 
 test("the optional Archived column is outside Today membership", () => {

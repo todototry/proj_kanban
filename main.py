@@ -71,6 +71,7 @@ def log_change(task: dict, field: str, origin, new, when: str | None = None) -> 
 
 
 DEFAULT_SETTINGS = {
+    "daily_bandwidth": 6.0,
     "plate_check": True,
     "plate_force": False,
     "scope_auto": True,
@@ -245,6 +246,20 @@ def task_stress(task: dict) -> int:
 
 def migrate_task(task: dict) -> bool:
     changed = False
+    checks = task.get("checks")
+    if isinstance(checks, dict):
+        for old, new in (("keep", "value"), ("finish", "criteria")):
+            if old in checks and new not in checks:
+                checks[new] = checks[old]
+                changed = True
+        if "verify" not in checks and (checks.get("check") or checks.get("sent")):
+            checks["verify"] = "\n".join(
+                f"{label}: {checks[key]}" for key, label in (("check", "Ready"), ("sent", "Delivery / receipt")) if checks.get(key)
+            )
+            changed = True
+    if "progress" not in task:
+        task["progress"] = 100 if task.get("status") in ("done", "archived") else 0
+        changed = True
     raw = task.get("stress_type")
     if raw in ("hindrance", "阻碍性"):
         reason = str(task.get("block_reason") or "")
@@ -325,7 +340,7 @@ def ordered_siblings(
         legacy.sort(key=lambda task: str(task.get("updated_at") or ""), reverse=True)
     else:
         legacy.sort(key=lambda task: (
-            int(task.get("priority") or 2),
+            int(task.get("priority", 2)),
             -task_stress(task),
             str(task.get("created_at") or ""),
         ))
@@ -350,13 +365,22 @@ def require_level_one(tasks: list[dict], parent_id: str) -> dict:
 
 
 CHECK_FIELDS = {
-    "backlog": ("pain", "keep"),
-    "todo": ("class", "scope", "finish", "time", "who"),
+    "backlog": ("pain", "value"),
+    "todo": ("class", "scope", "deliverable", "criteria", "who"),
     "doing": ("ship", "find", "risk"),
     "blocked": ("stuck", "wait", "when"),
-    "done": ("check", "sent", "fit", "next"),
+    "done": ("verify", "fit", "next"),
 }
+REQUIRED_CHECKS = {
+    "backlog": ("pain", "value"),
+    "todo": ("scope", "deliverable", "criteria"),
+    "doing": ("ship",),
+    "blocked": ("stuck", "when"),
+    "done": ("verify", "fit", "next"),
+}
+EXIT_REVIEWS = {"doing": ("find", "risk")}
 LEGACY_CHECKS = {
+    "keep", "finish", "time", "check", "sent",
     "what", "importance", "capacity", "resources",
     "output", "goal", "reason", "dependency", "resolve_by",
     "acceptance", "value", "feedback",
@@ -428,21 +452,33 @@ def ensure_stage(task: dict, new_status: str, enforce: bool = True) -> None:
     if returning or not enforce:
         return
     checks = task.get("checks") if isinstance(task.get("checks"), dict) else {}
-    if current == "backlog" and any(not str(checks.get(key) or "").strip() for key in CHECK_FIELDS["backlog"]):
+    if current == "backlog" and any(not str(checks.get(key) or "").strip() for key in REQUIRED_CHECKS["backlog"]):
         raise HTTPException(status_code=400, detail="Answer this column before leaving it")
-    needed = CHECK_FIELDS.get(new_status, ())
+    needed = REQUIRED_CHECKS.get(new_status, ())
+    if current == "doing" and new_status in ("blocked", "done"):
+        needed += EXIT_REVIEWS["doing"]
     if any(not str(checks.get(key) or "").strip() for key in needed):
         raise HTTPException(status_code=400, detail="Answer this column before entering it")
 
 
 def reconcile_plate(project: dict) -> None:
-    """Only existing, top-level, non-archived tasks can have active Today references."""
+    """Keep valid references, without duplicates or overlapping parent/child work."""
     tasks = {task["id"]: task for task in project.get("tasks", [])}
+    active = set()
     for entry in plate_of(project)["entries"]:
         task = tasks.get(entry.get("task_id"))
-        if entry.get("active") and (not task or parent_of(task) or task.get("status") == "archived"):
+        if not entry.get("active"):
+            continue
+        invalid = not task or task.get("status") == "archived"
+        if task:
+            invalid = invalid or task["id"] in active or parent_of(task) in active or any(
+                parent_of(tasks[item]) == task["id"] for item in active
+            )
+        if invalid:
             entry["active"] = False
             entry["left_at"] = human_now()
+        else:
+            active.add(task["id"])
 
 
 def apply_stage_answers(task: dict, answers: dict[str, str] | None) -> None:
@@ -466,6 +502,7 @@ def assign_place(
 ) -> None:
     if parent_id == task.get("id"):
         raise HTTPException(status_code=400, detail="A task cannot contain itself")
+    finishing = new_status == "done" and task.get("status") != "done"
     ensure_stage(task, new_status, enforce)
     when = human_now()
     if parent_id:
@@ -479,6 +516,9 @@ def assign_place(
         log_change(task, "status", task.get("status"), new_status, when)
         task["parent_id"] = parent_id
         task["status"] = new_status
+        if finishing:
+            log_change(task, "progress", task.get("progress", 0), 100, when)
+            task["progress"] = 100
         mark_updated(task, stamp)
         insert_sibling(tasks, task, new_status, parent_id, index)
         return
@@ -487,10 +527,17 @@ def assign_place(
     log_change(task, "status", task.get("status"), new_status, when)
     task["parent_id"] = None
     task["status"] = new_status
+    if finishing:
+        log_change(task, "progress", task.get("progress", 0), 100, when)
+        task["progress"] = 100
     mark_updated(task, stamp)
     for child in direct_children(tasks, task["id"]):
+        child_finishing = new_status == "done" and child.get("status") != "done"
         log_change(child, "status", child.get("status"), new_status, when)
         child["status"] = new_status
+        if child_finishing:
+            log_change(child, "progress", child.get("progress", 0), 100, when)
+            child["progress"] = 100
         mark_updated(child, stamp)
     insert_sibling(tasks, task, new_status, None, index)
 
@@ -583,7 +630,9 @@ class TaskIn(BaseModel):
     stress_type: Kind = "normal"
     stress_score: int = Field(default=5, ge=0, le=10)
     block_reason: str = Field(default="", max_length=500)
-    priority: int = Field(default=2, ge=1, le=3)
+    # Preserve existing 1=High, 2=Medium, 3=Low; 0 adds Very high safely.
+    priority: int = Field(default=2, ge=0, le=3)
+    progress: int = Field(default=0, ge=0, le=100)
     parent_id: str | None = None
     estimate_hours: float | None = Field(default=None, ge=0, le=10000)
     started_at: str | None = None
@@ -635,7 +684,8 @@ class TaskPatch(BaseModel):
     stress_type: Kind | None = None
     stress_score: int | None = Field(default=None, ge=0, le=10)
     block_reason: str | None = Field(default=None, max_length=500)
-    priority: int | None = Field(default=None, ge=1, le=3)
+    priority: int | None = Field(default=None, ge=0, le=3)
+    progress: int | None = Field(default=None, ge=0, le=100)
     estimate_hours: float | None = Field(default=None, ge=0, le=10000)
     started_at: str | None = None
     deadline: str | None = None
@@ -643,6 +693,13 @@ class TaskPatch(BaseModel):
     ticket_url: str | None = None
     record_log: bool = False
     log_origin: dict | None = None
+
+    @field_validator("progress")
+    @classmethod
+    def progress_value(cls, value):
+        if value is None:
+            raise ValueError("Progress must be a percentage from 0 to 100")
+        return value
 
     @model_validator(mode="before")
     @classmethod
@@ -664,9 +721,11 @@ class TaskPatch(BaseModel):
             origin[key] = "" if item is None else str(item).strip()
         if "stress_type" in value:
             origin["stress_type"] = canon_kind(value["stress_type"])
-        for key in ("stress_score", "priority"):
+        for key in ("stress_score", "priority", "progress"):
             if key in value and value[key] is not None:
                 origin[key] = value[key]
+        if "estimate_hours" in value:
+            origin["estimate_hours"] = value["estimate_hours"]
         for key in ("started_at", "deadline"):
             if key in value:
                 origin[key] = check_day(blank_to_none(value[key]))
@@ -769,6 +828,8 @@ def get_workflow() -> dict:
         "normal_flow": NORMAL_FLOW,
         "transitions": {status: sorted(targets) for status, targets in TRANSITIONS.items()},
         "check_fields": CHECK_FIELDS,
+        "required_checks": REQUIRED_CHECKS,
+        "exit_reviews": EXIT_REVIEWS,
     }
 
 
@@ -845,6 +906,7 @@ def create_task(body: TaskIn) -> dict:
             "stress_score": body.stress_score,
             "block_reason": body.block_reason,
             "priority": body.priority,
+            "progress": 100 if status in ("done", "archived") else body.progress,
             "parent_id": parent_id,
             "estimate_hours": body.estimate_hours,
             "started_at": started,
@@ -876,6 +938,8 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
         _project, index = require_task(data, task_id)
         task = _project["tasks"][index]
         status_changes = "status" in changes and changes["status"] != task.get("status")
+        if status_changes and changes["status"] == "done":
+            changes["progress"] = 100
         if status_changes:
             proposed = {**task, "checks": {**(task.get("checks") or {}), **(changes.get("checks") or {})}}
             ensure_stage(proposed, changes["status"], words_enforced(data))
@@ -910,6 +974,9 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
                 if record_log:
                     log_change(child, "status", child.get("status"), task["status"], when)
                 child["status"] = task["status"]
+                if task["status"] == "done":
+                    log_change(child, "progress", child.get("progress", 0), 100, when)
+                    child["progress"] = 100
                 mark_updated(child, stamp)
         reconcile_plate(_project)
 
@@ -966,11 +1033,13 @@ def move_task(
 
 
 class PlateIn(StageAnswers):
+    bandwidth: float = Field(gt=0, le=24, allow_inf_nan=False, strict=True)
     fit: str = ""
     conflict: str = ""
     start: str = ""
     new_status: Status | None = None
     force: bool = False
+    replace_related: bool = False
 
 
 class PlateLeave(StageAnswers):
@@ -998,14 +1067,39 @@ class ScopeIn(BaseModel):
 
 
 class SettingsIn(BaseModel):
+    daily_bandwidth: float = Field(default=6.0, gt=0, le=24, allow_inf_nan=False, strict=True)
     plate_check: bool | None = None
     plate_force: bool | None = None
     scope_auto: bool | None = None
     gate_mode: Literal["required", "hover"] | None = None
 
 
-def plate_refused(fit: str, conflict: str, start: str) -> bool:
-    return fit != "yes" or conflict != "no" or not start.strip()
+def bandwidth_used(data: dict, excluding: set[str] | None = None) -> float:
+    """Allocation is global across projects and persists until the entry leaves Today."""
+    total = 0.0
+    excluding = excluding or set()
+    for project in data["projects"]:
+        tasks = {item["id"]: item for item in project.get("tasks", [])}
+        seen = set()
+        for entry in plate_of(project)["entries"]:
+            task_id = entry.get("task_id")
+            if project["plate"]["closed"] or not entry.get("active") or task_id in excluding or task_id in seen:
+                continue
+            task = tasks.get(task_id)
+            if not task or task.get("status") == "archived" or parent_of(task) in seen or any(parent_of(tasks[item]) == task_id for item in seen):
+                continue
+            seen.add(task_id)
+            hours = entry.get("bandwidth")
+            if isinstance(hours, (int, float)) and not isinstance(hours, bool) and 0 < hours <= 24:
+                total += hours
+    return round(total, 10)
+
+
+def ensure_bandwidth(data: dict, hours: float, force: bool, excluding: set[str]) -> None:
+    opts = settings_of(data)
+    if opts["plate_check"] and bandwidth_used(data, excluding) + hours > opts["daily_bandwidth"] + 1e-9:
+        if not (force and opts["plate_force"]):
+            raise HTTPException(status_code=400, detail="Today's bandwidth exceeds daily capacity. Make room or explicitly choose add anyway if enabled.")
 
 
 @app.post("/api/tasks/{task_id}/plate")
@@ -1013,8 +1107,6 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
     def mutate(data: dict) -> None:
         project, _index = require_task(data, task_id)
         task = next(item for item in project["tasks"] if item["id"] == task_id)
-        if parent_of(task):
-            raise HTTPException(status_code=400, detail="Only a top-level task can enter the plate")
         plate = plate_of(project)
         if plate["closed"]:
             raise HTTPException(status_code=400, detail="Open the plate first")
@@ -1023,17 +1115,24 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
         target = body.new_status or task.get("status")
         if target == "archived" or task.get("status") == "archived":
             raise HTTPException(status_code=400, detail="Archived tasks stay off the plate")
-        opts = settings_of(data)
-        if opts["plate_check"] and plate_refused(body.fit, body.conflict, body.start):
-            if not (body.force and opts["plate_force"]):
-                raise HTTPException(status_code=400, detail="Answer the plate check")
+        overlaps = [item for item in project["tasks"] if active_entry(project, item["id"]) and (
+            item["id"] == parent_of(task) or parent_of(item) == task_id
+        )]
+        if overlaps and not body.replace_related:
+            raise HTTPException(status_code=409, detail="Confirm replacing the related parent/subtask Today entries")
+        ensure_bandwidth(data, body.bandwidth, body.force, {item["id"] for item in overlaps})
         apply_stage_answers(task, body.checks)
         if target != task.get("status"):
-            assign_place(project["tasks"], task, target, None, 10**9, now_iso(), words_enforced(data))
+            assign_place(project["tasks"], task, target, parent_of(task), 10**9, now_iso(), words_enforced(data))
+        for item in overlaps:
+            entry = active_entry(project, item["id"])
+            entry["active"] = False
+            entry["left_at"] = human_now()
         plate["entries"].insert(0, {
             "id": new_id("e", collect_ids(data)),
             "task_id": task_id,
             "active": True,
+            "bandwidth": body.bandwidth,
             "fit": body.fit,
             "conflict": body.conflict,
             "start": body.start.strip(),
@@ -1042,6 +1141,29 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
         })
         reconcile_plate(project)
 
+    return update_state(mutate)
+
+
+class BandwidthPatch(BaseModel):
+    bandwidth: float = Field(gt=0, le=24, allow_inf_nan=False, strict=True)
+    force: bool = False
+
+
+@app.patch("/api/tasks/{task_id}/plate")
+def update_bandwidth(task_id: str, body: BandwidthPatch) -> dict:
+    def mutate(data: dict) -> None:
+        project, _index = require_task(data, task_id)
+        entry = active_entry(project, task_id)
+        if not entry or plate_of(project)["closed"]:
+            raise HTTPException(status_code=400, detail="This task is not in today's focus")
+        ensure_bandwidth(data, body.bandwidth, body.force, {task_id})
+        old = entry.get("bandwidth")
+        if old != body.bandwidth:
+            entry.setdefault("bandwidth_log", []).insert(0, {
+                "origin": old, "new": body.bandwidth, "at": human_now(),
+            })
+            entry["bandwidth"] = body.bandwidth
+            entry["forced"] = bool(body.force)
     return update_state(mutate)
 
 
@@ -1056,7 +1178,7 @@ def leave_plate(task_id: str, body: PlateLeave) -> dict:
         apply_stage_answers(task, body.checks)
         target = body.new_status or task.get("status")
         if target != task.get("status"):
-            assign_place(project["tasks"], task, target, None, 10**9, now_iso(), words_enforced(data))
+            assign_place(project["tasks"], task, target, parent_of(task), 10**9, now_iso(), words_enforced(data))
         entry["active"] = False
         entry["left_at"] = human_now()
         reconcile_plate(project)

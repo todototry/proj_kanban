@@ -2,7 +2,7 @@
 import { el, choiceField } from "../static/js/ui.mjs";
 import { createBoard } from "../static/js/board.mjs";
 import { createTaskDetail } from "../static/js/task-detail.mjs";
-import { createCheckTooltips } from "../static/js/check-tooltip.mjs";
+import { createCheckTooltips } from "../static/js/check-tooltip.mjs?v=compact-progress";
 import { PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
 import { historyTable } from "../static/js/history.mjs";
 
@@ -59,7 +59,7 @@ test("Board and Today cards are natively draggable and retain their status", () 
   assert(card("a").draggable && card("a", "today").draggable, "Both task views must be draggable");
   equal(todayList.querySelectorAll(".focus-column").length, 4);
   equal(card("a", "today").closest("[data-status]").dataset.status, "doing");
-  assert(card("a", "today").textContent.includes("In progress"), "The status label must remain visible");
+  assert(!card("a", "today").querySelector(".priority-mark"), "Priority is expressed only by the border");
   assert(card("a", "today").textContent.includes("Challenge"), "Obstacle metadata must remain visible");
 });
 
@@ -75,6 +75,52 @@ test("Card shortcuts toggle Today without opening task details", () => {
   assert(card("b").querySelector(".card-today svg"), "Unplanned cards use a sun, not a task-creation plus");
 });
 
+test("Completion hugs the card bottom border, with a distinct Today badge and hover details", () => {
+  const next = structuredClone(initial);
+  next.tasks[0].progress = 40;
+  render(next);
+  const taskCard = card("a");
+  assert(!taskCard.querySelector(".priority-mark, .priority-dot"), "No duplicate priority metadata");
+  assert(!taskCard.textContent.includes("Stress"), "Stress belongs only in details and aggregates");
+  equal(taskCard.querySelector('[role="progressbar"]').getAttribute("aria-valuenow"), "40");
+  assert(!taskCard.querySelector(".progress-value"), "Percentage lives in the hover preview, not a separate row");
+  equal(taskCard.querySelector(".progress-track").getBoundingClientRect().height, 3);
+  const track = taskCard.querySelector(".progress-track").getBoundingClientRect(), bounds = taskCard.getBoundingClientRect();
+  assert(Math.abs(track.bottom - bounds.bottom) < 1, "Progress sits on the actual bottom border");
+  assert(Math.abs(track.width - bounds.width) < 1, "Progress spans the full card edge");
+  const progress = taskCard.querySelector(".card-progress");
+  progress.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  const tooltip = document.getElementById("check-tooltip");
+  assert(!tooltip.hidden, "Progress preview appears immediately");
+  equal(tooltip.textContent, "Expected — · Current 40% · Δ —");
+  equal(tooltip.children.length, 0);
+  equal(getComputedStyle(tooltip).whiteSpace, "nowrap");
+  tooltips.hide();
+  const badge = taskCard.querySelector(".today-mark");
+  assert(taskCard.querySelector(".card-footer").contains(badge), "Today stays at bottom right, above the progress edge");
+  assert(getComputedStyle(badge).backgroundColor !== getComputedStyle(taskCard.querySelector(".check-tag")).backgroundColor, "Today is distinct from green check tags");
+});
+
+test("Collapsed subtasks remain directly visible in Today with parent context", () => {
+  const next = structuredClone(initial);
+  next.tasks.push({ id: "kid", title: "A small step", parent_id: "b", status: "todo", priority: 0, progress: 25, checks: {} });
+  next.plate.entries.push({ task_id: "kid", active: true });
+  render(next);
+  assert(card("kid").closest(".children").hidden, "Board children default to collapsed");
+  assert(card("b").querySelector(".subtask-toggle").textContent.includes("1 subtask in Today"), "Parent exposes planned child count");
+  assert(card("kid", "today").querySelector(".card-parent").textContent.includes("Another task"), "Standalone Today child retains parent context");
+  assert(card("kid", "today").querySelector(".card-progress"), "Child uses the same completion component");
+  assert(!card("b").querySelector(".today-mark"), "Planning a child does not mark its parent as planned");
+});
+
+test("Planning a parent never gives its children inherited Today badges", () => {
+  const next = structuredClone(initial);
+  next.tasks.push({ id: "kid", title: "Not selected", parent_id: "a", status: "doing", priority: 1, checks: {} });
+  render(next);
+  assert(!card("kid").querySelector(".today-mark"), "Only actual Today entries get the badge");
+  assert(card("kid").querySelector(".card-today"), "A child can request replacing the planned parent");
+});
+
 test("Cards expose every current check and route clicks to that specific editor", () => {
   render(); opened = [];
   equal(card("b").querySelectorAll(".check-tag").length, 5);
@@ -82,17 +128,34 @@ test("Cards expose every current check and route clicks to that specific editor"
   scope.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
   const tooltip = document.getElementById("check-tooltip");
   assert(!tooltip.hidden && tooltip.textContent.includes("Not answered") && tooltip.textContent.includes(QUESTIONS.todo[1].hint), "Hover visibly includes both explanation and full value");
+  equal(tooltip.querySelector("strong").textContent, QUESTIONS.todo[1].hint);
+  equal(tooltip.children.length, 2);
+  assert(tooltip.querySelector(".tooltip-question"), "The question, not the tag name, is emphasized");
   scope.click();
   equal(opened.at(-1), { id: "b", checks: true, checkId: "scope" });
   assert(tooltip.hidden, "Click dismisses preview before opening the editor");
 });
 
+test("Dragging a child onto any Today column selects the step without changing status", () => {
+  const next = structuredClone(initial);
+  next.tasks.push({ id: "kid", title: "Independent step", parent_id: "b", status: "todo", checks: {} });
+  render(next);
+  card("b").querySelector(".subtask-toggle").click();
+  const plan = drag(card("kid"), zone("doing", "today"));
+  equal(plan.addToday, true);
+  equal(plan.status, "todo");
+  equal(plan.parentId, "b");
+  equal(errors.length, 0);
+});
+
 test("Check previews support keyboard, long values, viewport bounds and removed cards", async () => {
+  render();
+  const compactHeight = card("b").getBoundingClientRect().height;
   const next = structuredClone(initial), value = "<b>Literal text</b>\n" + "A long complete answer. ".repeat(200);
   next.tasks[1].checks.scope = value;
   render(next);
   const tag = card("b").querySelector('[data-check-id="scope"]'), tooltip = document.getElementById("check-tooltip");
-  assert(card("b").getBoundingClientRect().height < 140, "Long answers stay in the preview, not in a tall card");
+  assert(card("b").getBoundingClientRect().height <= compactHeight + 22, "Long answers stay in the preview, at most wrapping one compact tag row");
   tag.focus();
   // Background tabs update activeElement without emitting native focus events.
   if (tooltip.hidden) tag.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
@@ -188,10 +251,10 @@ test("Question choices enforce required answers and read only the selected optio
 });
 
 test("Optional question answers can still be cleared", () => {
-  const form = el("form", {}, [questionField(QUESTIONS.done[0], "yes")]);
+  const form = el("form", {}, [questionField(QUESTIONS.todo[0], "idea")]);
   document.body.append(form);
-  clickChoice(form, "check-check", "");
-  equal(readChecks(form), { check: "" });
+  clickChoice(form, "check-class", "");
+  equal(readChecks(form), { class: "" });
   form.remove();
 });
 
@@ -236,6 +299,36 @@ test("Task detail shows only its current status and saves a one-click choice", a
   assert(writes.every((body) => !("status" in body)), "Autosave must never change status");
 });
 
+test("Detail priority colors match card borders and both progress fields persist", async () => {
+  writes = [];
+  await detail.open("b");
+  const form = document.getElementById("detail-form");
+  equal(form.querySelectorAll('input[name="priority"]').length, 4);
+  assert(!form.querySelector(".completion-field").textContent.includes("0–100%"), "Completion heading omits its range");
+  assert(!form.querySelector(".stress-field").textContent.includes("0–10"), "Stress heading omits its range");
+  assert(!form.querySelector(".completion-field .field-hint, .stress-field .field-hint"), "Progress and stress fields have no explanatory text");
+  for (const priority of PRIORITIES) {
+    const next = structuredClone(initial); next.tasks[1].priority = priority.id;
+    render(next);
+    const option = form.querySelector(`input[name="priority"][value="${priority.id}"]`);
+    option.checked = true;
+    equal(getComputedStyle(option.nextElementSibling).borderTopColor, getComputedStyle(card("b")).borderLeftColor);
+  }
+  const progress = form.elements.progress;
+  assert(progress.getBoundingClientRect().width <= 60, "Completion number stays compact beside its slider");
+  assert(form.querySelector('input[aria-label="Completion progress"]').getBoundingClientRect().width >= 50, "Completion slider retains usable width");
+  progress.value = "65"; progress.dispatchEvent(new Event("input", { bubbles: true }));
+  equal(form.querySelector('input[aria-label="Completion progress"]').value, "65");
+  const stress = form.elements.stress_score;
+  stress.value = "9"; stress.dispatchEvent(new Event("input", { bubbles: true }));
+  equal(form.querySelector(".stress-field").dataset.level, "very-high");
+  assert(form.querySelector(".stress-field output").textContent.includes("Very high"), "Stress exposes its band");
+  assert(await detail.close(), "The fields must save and close");
+  equal(writes.at(-1).progress, 65);
+  equal(writes.at(-1).stress_score, 9);
+  equal(writes.at(-1).priority, 3);
+});
+
 test("Current checks are directly editable while Other checks remain collapsed", async () => {
   writes = [];
   await detail.open("a");
@@ -245,17 +338,46 @@ test("Current checks are directly editable while Other checks remain collapsed",
   equal(form.querySelectorAll("[data-check]").length, 3);
   equal(form.querySelector('[data-check="ship"]').value, "Keep this note");
   assert(!form.querySelector('[data-check="pain"]'), "Other inputs stay hidden until clicked");
-  assert(!form.querySelector('[data-check-preview="ship"]').hasAttribute("data-preview-label"), "Current values do not need a hover preview");
+  assert(form.querySelector('[data-check-preview="ship"]').hasAttribute("data-preview-label"), "The whole Current tag supports the same immediate preview");
+  assert(!form.querySelector('[data-check-preview="ship"]').hasAttribute("title"), "No delayed native tooltip competes with the question preview");
   const pain = form.querySelector('[data-check-preview="pain"]');
   pain.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
   const tooltip = document.getElementById("check-tooltip");
   assert(!tooltip.hidden && tooltip.textContent.includes("Not answered") && tooltip.textContent.includes(QUESTIONS.backlog[0].hint), "Hover must explain empty checks above the modal");
+  equal(tooltip.querySelector("strong").textContent, QUESTIONS.backlog[0].hint);
+  equal(tooltip.children.length, 2);
   assert(tooltip.matches(":popover-open"), "The preview must be in the top layer, not behind task details");
   assert(document.getElementById("check-editor").hidden, "Hover must never open history or editing");
   pain.click();
-  form.querySelector('[data-check-preview="keep"]').click();
+  form.querySelector('[data-check-preview="value"]').click();
   assert(await detail.close(), "Viewing must close without changes");
   equal(writes.length, 0);
+});
+
+test("Current tag text, history icon and keyboard show question plus the live answer", async () => {
+  writes = [];
+  await detail.open("a");
+  const form = document.getElementById("detail-form"), tag = form.querySelector('[data-check-preview="ship"]');
+  const tooltip = document.getElementById("check-tooltip");
+  tag.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  assert(!tooltip.hidden, "Hovering the tag text shows the question immediately");
+  equal(tooltip.querySelector("strong").textContent, QUESTIONS.doing[0].hint);
+  equal(tooltip.querySelector(".tooltip-value").textContent, "Keep this note");
+  tag.querySelector("svg").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  equal(tooltip.children.length, 2);
+  equal(tooltip.querySelector("strong").textContent, QUESTIONS.doing[0].hint);
+  equal(writes.length, 0);
+  tooltips.hide();
+  tag.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  assert(!tooltip.hidden, "Keyboard focus also previews the question");
+  const input = form.querySelector('[data-check="ship"]');
+  input.value = "Live draft answer";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await Promise.resolve();
+  equal(tooltip.querySelector(".tooltip-value").textContent, "Live draft answer");
+  input.value = "Keep this note";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  assert(await detail.close(), "Previewing keeps normal save and history behavior intact");
 });
 
 test("Tags expand four-column history in place and preserve drafts when switching", async () => {
@@ -353,23 +475,23 @@ test("Opening Current history commits and refreshes the latest saved change", as
 });
 
 test("Other fixed-choice and date inputs preserve Current edits and can be cleared", async () => {
-  await detail.open("b");
+  await detail.open("a");
   const form = document.getElementById("detail-form");
-  const scope = form.querySelector('[data-check="scope"]');
-  scope.value = "Current scope"; scope.dispatchEvent(new Event("input", { bubbles: true }));
-  form.querySelector('[data-check-preview="check"]').click();
-  clickChoice(form, "check-check", "yes");
+  const ship = form.querySelector('[data-check="ship"]');
+  ship.value = "Current deliverable"; ship.dispatchEvent(new Event("input", { bubbles: true }));
+  form.querySelector('[data-check-preview="class"]').click();
+  clickChoice(form, "check-class", "idea");
   form.querySelector('[data-check-preview="when"]').click();
   const date = form.querySelector('[data-check="when"]');
   equal(date.type, "date");
   date.value = "2026-12-12"; date.dispatchEvent(new Event("change", { bubbles: true }));
-  form.querySelector('[data-check-preview="check"]').click();
-  equal(readChecks(form).check, "yes");
-  clickChoice(form, "check-check", "");
+  form.querySelector('[data-check-preview="class"]').click();
+  equal(readChecks(form).class, "idea");
+  clickChoice(form, "check-class", "");
   assert(await detail.close(), "All edits save together");
-  equal(store.task("b").checks.scope, "Current scope");
-  equal(store.task("b").checks.check, "");
-  equal(store.task("b").checks.when, "2026-12-12");
+  equal(store.task("a").checks.ship, "Current deliverable");
+  equal(store.task("a").checks.class, "");
+  equal(store.task("a").checks.when, "2026-12-12");
 });
 
 test("Task history is in the top-right, while Save & close stays in the footer", async () => {
@@ -388,14 +510,14 @@ test("Task history is in the top-right, while Save & close stays in the footer",
 test("A failed choice save preserves the draft and can be retried", async () => {
   await detail.open("b");
   failSave = true;
-  clickChoice(document.getElementById("detail-form"), "priority", "3");
+  clickChoice(document.getElementById("detail-form"), "priority", "0");
   equal(await detail.close(), false);
   assert(detail.isOpen && detail.dirty, "Failure must keep the editor and draft open");
-  equal(document.getElementById("detail-form").elements.priority.value, "3");
+  equal(document.getElementById("detail-form").elements.priority.value, "0");
   assert(!document.getElementById("retry-save").hidden, "Retry must be visible");
   failSave = false;
   assert(await detail.close(), "The same draft must recover after retry");
-  equal(store.task("b").priority, 3);
+  equal(store.task("b").priority, 0);
 });
 
 test("Today stays accessible on mobile and short desktop windows", async () => {
@@ -431,7 +553,7 @@ test("Today stays accessible on mobile and short desktop windows", async () => {
           doc.querySelector('.card[data-task-id="todo"]').dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
           assert(doc.getElementById("task-detail").open, "The responsive task detail opens");
           const form = doc.getElementById("detail-form"), checks = form.querySelector(".detail-checks");
-          equal(form.querySelectorAll("[data-check-preview]").length, 17);
+          equal(form.querySelectorAll("[data-check-preview]").length, Object.values(QUESTIONS).flat().length);
           equal(getComputedStyle(checks).overflowY, "auto");
           assert(checks.clientHeight > 0, "Direct inputs remain in a locally scrollable checks section");
           assert(form.scrollHeight <= form.clientHeight + 1, "The overall detail form does not scroll");
@@ -442,11 +564,169 @@ test("Today stays accessible on mobile and short desktop windows", async () => {
   } finally { if (old == null) localStorage.removeItem("proj_kanban_plate"); else localStorage.setItem("proj_kanban_plate", old); }
 });
 
+test("Real API: child Today replacement, editing, pressure statistics and priority filtering", async () => {
+  const request = async (path, method = "GET", body) => {
+    const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    assert(response.ok, `${method} ${path} failed: ${response.status}`);
+    return response.json();
+  };
+  const waitFor = async (doc, check) => {
+    if (check()) return;
+    await new Promise((resolve) => {
+      const observer = new MutationObserver(() => { if (check()) { observer.disconnect(); resolve(); } });
+      observer.observe(doc, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+  };
+  const old = localStorage.getItem("proj_kanban_project"), oldToday = localStorage.getItem("proj_kanban_plate");
+  let projectId = null, frame;
+  try {
+    let state = await request("/api/projects", "POST", { name: "Isolated end-to-end check" });
+    projectId = state.projects.at(-1).id;
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Parent work", status: "todo" });
+    const parentId = state.projects.find((item) => item.id === projectId).tasks[0].id;
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Today's small step", parent_id: parentId, stress_score: 9 });
+    const childId = state.projects.find((item) => item.id === projectId).tasks[1].id;
+    await request(`/api/tasks/${parentId}/plate`, "POST", { bandwidth: 1.5 });
+    localStorage.setItem("proj_kanban_project", projectId);
+    localStorage.setItem("proj_kanban_plate", "open");
+    frame = el("iframe", { src: "/", width: 1000, height: 700, style: "position:fixed;left:-2000px;top:0;border:0", title: "Real API regression" });
+    const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame); await loaded;
+    const doc = frame.contentDocument, win = frame.contentWindow;
+    await waitFor(doc, () => doc.getElementById("board").getAttribute("aria-busy") === "false");
+    const childCard = () => doc.querySelector(`.card[data-task-id="${childId}"][data-source="board"]`);
+    doc.querySelector(`.card[data-task-id="${parentId}"] .subtask-toggle`).click();
+    childCard().querySelector(".card-today").click();
+    await waitFor(doc, () => doc.getElementById("today-dialog").open);
+    assert(!doc.getElementById("replace-related-label").hidden, "Related parent requires a visible replacement confirmation");
+    const entryForm = doc.getElementById("today-form");
+    assert(entryForm.elements.replace_related.required, "Replacement cannot be implicit");
+    doc.getElementById("today-dialog").close();
+    state = await request("/api/state");
+    equal(state.projects.find((item) => item.id === projectId).plate.entries.filter((entry) => entry.active).map((entry) => entry.task_id), [parentId]);
+    childCard().querySelector(".card-today").click();
+    await waitFor(doc, () => doc.getElementById("today-dialog").open);
+    entryForm.elements.replace_related.checked = true;
+    entryForm.elements.bandwidth.value = "1.5";
+    entryForm.requestSubmit();
+    await waitFor(doc, () => !doc.getElementById("today-dialog").open && Boolean(doc.querySelector(`.card[data-task-id="${childId}"][data-source="today"]`)));
+    equal(doc.getElementById("today-count").textContent, "1");
+    assert(doc.getElementById("today-stress").textContent.includes("High stress 1/1 · 100%"), "Pressure counts only the selected child");
+    assert(doc.getElementById("today-bandwidth").textContent.includes("1.5/6h · 25%"), "Bandwidth is separate from stress");
+    doc.querySelector(`.card[data-task-id="${childId}"][data-source="today"] [data-action="bandwidth"]`).click();
+    await waitFor(doc, () => doc.getElementById("today-dialog").open);
+    equal(entryForm.elements.bandwidth.value, "1.5");
+    entryForm.elements.bandwidth.value = "2.25";
+    entryForm.requestSubmit();
+    await waitFor(doc, () => !doc.getElementById("today-dialog").open);
+    assert(doc.getElementById("today-bandwidth").textContent.includes("2.25/6h"), "Editing updates the live allocation");
+    assert(doc.querySelector(`.card[data-task-id="${childId}"][data-source="today"] .card-parent`).textContent.includes("Parent work"), "Child retains its parent context");
+    childCard().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await waitFor(doc, () => doc.getElementById("task-detail").open);
+    const form = doc.getElementById("detail-form");
+    form.elements.progress.value = "65";
+    form.elements.progress.dispatchEvent(new win.Event("input", { bubbles: true }));
+    form.querySelector('input[name="priority"][value="0"]').closest("label").click();
+    doc.getElementById("detail-done").click();
+    await waitFor(doc, () => !doc.getElementById("task-detail").open);
+    state = await request("/api/state");
+    const savedChild = state.projects.find((item) => item.id === projectId).tasks.find((item) => item.id === childId);
+    equal([savedChild.progress, savedChild.priority, savedChild.parent_id], [65, 0, parentId]);
+    assert(savedChild.action_log.some((row) => row.field_name === "progress" && row.new_state === "65"), "Progress persists in session history");
+    equal(childCard().querySelector('[role="progressbar"]').getAttribute("aria-valuenow"), "65");
+    doc.getElementById("priority-filter").value = "0";
+    doc.getElementById("priority-filter").dispatchEvent(new win.Event("change", { bubbles: true }));
+    assert(childCard() && !childCard().closest(".children").hidden, "Very high filtering expands matching child context");
+  } finally {
+    frame?.remove();
+    if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
+    if (old == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", old);
+    if (oldToday == null) localStorage.removeItem("proj_kanban_plate"); else localStorage.setItem("proj_kanban_plate", oldToday);
+  }
+});
+
+test("Real UI: bandwidth stays mandatory, settings persist, delivery references definitions", async () => {
+  const request = async (path, method = "GET", body) => {
+    const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    assert(response.ok, `${method} ${path}: ${response.status}`);
+    return response.json();
+  };
+  const waitFor = async (doc, check) => {
+    if (check()) return;
+    await new Promise((resolve) => {
+      const observer = new MutationObserver(() => { if (check()) { observer.disconnect(); resolve(); } });
+      observer.observe(doc, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+  };
+  const oldProject = localStorage.getItem("proj_kanban_project"), oldToday = localStorage.getItem("proj_kanban_plate");
+  const originalSettings = (await request("/api/state")).settings;
+  let projectId, frame;
+  try {
+    let state = await request("/api/projects", "POST", { name: "Definition and bandwidth UI" });
+    projectId = state.projects.at(-1).id;
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Deliver against criteria", status: "doing" });
+    const taskId = state.projects.find((p) => p.id === projectId).tasks[0].id;
+    await request(`/api/tasks/${taskId}`, "PATCH", { checks: { scope: "Only feature A", deliverable: "Working feature A", criteria: "Regression checks pass", pain: "Manual work", value: "Less manual work" } });
+    localStorage.setItem("proj_kanban_project", projectId);
+    localStorage.setItem("proj_kanban_plate", "closed");
+    frame = el("iframe", { src: "/", width: 1100, height: 750, style: "position:fixed;left:-2000px;top:0;border:0", title: "Bandwidth UI regression" });
+    const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame); await loaded;
+    const doc = frame.contentDocument, win = frame.contentWindow;
+    await waitFor(doc, () => doc.getElementById("board").getAttribute("aria-busy") === "false");
+    const header = doc.querySelector(".focus-header"), content = doc.getElementById("today-content");
+    header.click(); assert(!content.hidden, "Clicking header blank space expands Today");
+    header.click(); assert(content.hidden, "Clicking header blank space collapses Today");
+    doc.getElementById("fold-today").querySelector("svg").dispatchEvent(new win.MouseEvent("click", { bubbles: true, composed: true }));
+    assert(!content.hidden, "Arrow descendants toggle once, even when the icon is replaced");
+    doc.getElementById("open-settings").click();
+    const settings = doc.getElementById("settings-form");
+    settings.elements.daily_bandwidth.value = "4.5";
+    settings.elements.plate_check.checked = false;
+    settings.requestSubmit();
+    await waitFor(doc, () => !doc.getElementById("settings-dialog").open);
+    assert(doc.getElementById("today-bandwidth").textContent.includes("/4.5h"), "Settings update the denominator immediately");
+    doc.querySelector(`.card[data-task-id="${taskId}"] .card-today`).click();
+    await waitFor(doc, () => doc.getElementById("today-dialog").open);
+    const entry = doc.getElementById("today-form");
+    assert(entry.elements.bandwidth.required && !entry.checkValidity(), "Hours are mandatory even without capacity enforcement");
+    assert(!entry.elements.start && !entry.elements.fit && !entry.elements.conflict, "Old entry questions no longer block allocation");
+    entry.elements.bandwidth.value = "1.5"; entry.requestSubmit();
+    await waitFor(doc, () => !doc.getElementById("today-dialog").open);
+    assert(doc.querySelector(`.card[data-task-id="${taskId}"][data-source="today"] [data-action="bandwidth"]`).textContent.includes("1.5h"), "The entry shows its hours");
+    doc.querySelector(`.card[data-task-id="${taskId}"][data-source="board"] [data-action="menu"]`).click();
+    [...doc.querySelectorAll("#context-menu button")].find((button) => button.textContent.includes("Move to Deliver")).click();
+    await waitFor(doc, () => doc.getElementById("move-dialog").open);
+    assert(doc.getElementById("move-context").textContent.includes("Regression checks pass"), "Delivery shows the existing Criteria");
+    const move = doc.getElementById("move-form");
+    for (const key of ["find", "risk", "verify", "fit", "next"]) assert(move.querySelector(`[data-check="${key}"]`).required, `${key} is required on exit/delivery`);
+    doc.getElementById("move-dialog").close();
+    state = await request("/api/state");
+    equal(state.projects.find((p) => p.id === projectId).tasks[0].status, "doing");
+    doc.querySelector(`.card[data-task-id="${taskId}"][data-source="board"] [data-action="menu"]`).click();
+    [...doc.querySelectorAll("#context-menu button")].find((button) => button.textContent.includes("Move to Deliver")).click();
+    await waitFor(doc, () => doc.getElementById("move-dialog").open);
+    for (const [key, value] of Object.entries({ find: "No new findings", risk: "No known risks", verify: "Criteria passed, sent to owner", fit: "Original issue resolved", next: "Owner validates tomorrow" })) move.querySelector(`[data-check="${key}"]`).value = value;
+    move.requestSubmit();
+    await waitFor(doc, () => !doc.getElementById("move-dialog").open);
+    state = await request("/api/state");
+    const p = state.projects.find((p) => p.id === projectId);
+    equal(p.tasks[0].status, "done");
+    equal(p.plate.entries.find((e) => e.active).bandwidth, 1.5);
+  } finally {
+    frame?.remove();
+    if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
+    await request("/api/settings", "PATCH", originalSettings);
+    if (oldProject == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", oldProject);
+    if (oldToday == null) localStorage.removeItem("proj_kanban_plate"); else localStorage.setItem("proj_kanban_plate", oldToday);
+  }
+});
+
 async function run() {
   const results = [];
   for (const { name, run } of tests) {
     try { await run(); results.push({ name, passed: true }); }
-    catch (error) { results.push({ name, passed: false, error: error.message }); }
+    catch (error) { results.push({ name, passed: false, error: error.message, stack: error.stack }); }
   }
   tooltips.hide();
   const summary = { passed: results.filter((result) => result.passed).length, total: results.length, results };
