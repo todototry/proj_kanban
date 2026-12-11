@@ -30,7 +30,7 @@
             <option value="">All priorities</option><option value="0">Very high priority</option><option value="1">High priority</option><option value="2">Medium priority</option><option value="3">Low priority</option>
           </select>
           <select id="mobile-status" class="filter-select mobile-status" aria-label="Show status column">
-            <option value="backlog">Backlog</option><option value="todo" selected>Input</option><option value="doing">In progress</option><option value="blocked">Blocked</option><option value="done">Deliver</option><option value="archived">Archived</option>
+            <option value="backlog">Backlog</option><option value="todo" selected>Define</option><option value="doing">In progress</option><option value="blocked">Blocked</option><option value="done">Deliver</option><option value="archived">Archived</option>
           </select>
         </div>
       </div>
@@ -41,6 +41,7 @@
         <div class="focus-header">
           <div class="focus-heading"><span id="today-icon" class="focus-icon" aria-hidden="true"></span><div><h2 id="today-title">Today focus <span id="today-count" class="small-count">0</span></h2><p id="today-subtitle">Choose what deserves your attention today.</p></div></div>
           <div id="today-stress" class="today-stress" aria-live="polite"></div>
+          <div id="today-bandwidth" class="today-bandwidth" aria-live="polite"></div>
           <div class="focus-actions">
             <button id="open-reviews" class="button quiet" type="button">Review history</button>
             <button id="finish-today" class="button secondary" type="button">Finish today</button>
@@ -66,7 +67,7 @@
   <dialog id="move-dialog" aria-labelledby="move-title" class="form-dialog">
     <form id="move-form" class="dialog-shell">
       <header class="dialog-header"><div><span class="eyebrow">A CLEAR NEXT STEP</span><h2 id="move-title">Move task</h2></div><button class="icon-button" type="button" data-dismiss="move-dialog" aria-label="Cancel move">×</button></header>
-      <div class="dialog-body"><p id="move-note" class="dialog-note"></p><div id="move-route" class="move-route"></div><div id="move-fields" class="question-fields"></div><p id="move-error" class="form-error" role="alert" hidden></p></div>
+      <div class="dialog-body"><p id="move-note" class="dialog-note"></p><div id="move-route" class="move-route"></div><div id="move-context"></div><div id="move-fields" class="question-fields"></div><p id="move-error" class="form-error" role="alert" hidden></p></div>
       <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="move-dialog">Cancel</button><button id="confirm-move" class="button primary" type="submit">Confirm move</button></footer>
     </form>
   </dialog>
@@ -74,8 +75,8 @@
   <dialog id="today-dialog" aria-labelledby="today-dialog-title" class="form-dialog">
     <form id="today-form" class="dialog-shell">
       <header class="dialog-header"><div><span class="eyebrow">MAKE A LITTLE ROOM</span><h2 id="today-dialog-title">Add to today</h2></div><button class="icon-button" type="button" data-dismiss="today-dialog" aria-label="Cancel adding to today">×</button></header>
-        <div class="dialog-body"><p id="today-task-name" class="dialog-note"></p><label id="replace-related-label" class="checkbox-field" hidden><input name="replace_related" type="checkbox"><span id="replace-related-text"></span></label><div id="today-entry-choices"></div><label id="today-risk-label">What is the main risk of starting now?<textarea name="start" rows="2" maxlength="200" required placeholder="A short note is enough."></textarea></label><label id="force-entry-label" class="checkbox-field" hidden><input name="force" type="checkbox"> Add anyway, even if it doesn't fit</label><p id="today-error" class="form-error" role="alert" hidden></p></div>
-      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="today-dialog">Cancel</button><button class="button primary" type="submit">Add to today</button></footer>
+        <div class="dialog-body"><p id="today-task-name" class="dialog-note"></p><label>Bandwidth (hours)<input name="bandwidth" type="number" min="0.01" max="24" step="any" required placeholder="For example, 1.5"><span class="field-hint">Time allocated today, not the task's total estimated effort.</span></label><p id="today-capacity" class="dialog-note" aria-live="polite"></p><label id="replace-related-label" class="checkbox-field" hidden><input name="replace_related" type="checkbox"><span id="replace-related-text"></span></label><label id="force-entry-label" class="checkbox-field" hidden><input name="force" type="checkbox"> Allow this allocation even if it exceeds daily capacity</label><p id="today-error" class="form-error" role="alert" hidden></p></div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="today-dialog">Cancel</button><button id="today-submit" class="button primary" type="submit">Add to today</button></footer>
     </form>
   </dialog>
 
@@ -98,7 +99,7 @@
   <dialog id="settings-dialog" aria-labelledby="settings-title" class="form-dialog">
     <form id="settings-form" class="dialog-shell">
       <header class="dialog-header"><h2 id="settings-title">A little guidance</h2><button class="icon-button" type="button" data-dismiss="settings-dialog" aria-label="Cancel settings">×</button></header>
-      <div class="dialog-body"><label>Stage questions<select name="gate_mode"><option value="required">Answer before moving forward</option><option value="hover">Optional guidance</option></select><span class="field-hint">Every status change still asks for your confirmation.</span></label><label class="checkbox-field"><input name="plate_check" type="checkbox"> Check capacity before adding to today</label><label class="checkbox-field"><input name="plate_force" type="checkbox"> Allow an explicit “add anyway” choice</label><p class="dialog-note">Task data stays in this local folder. Nothing is sent to an external service.</p><div class="settings-links"><button id="backup-button" class="button secondary" type="button">Create backup</button><a class="button quiet" href="/api/export" download="data.json">Export data</a></div><p id="settings-error" class="form-error" role="alert" hidden></p><p id="backup-result" role="status"></p></div>
+      <div class="dialog-body"><label>Stage questions<select name="gate_mode"><option value="required">Answer before moving forward</option><option value="hover">Optional guidance</option></select><span class="field-hint">Every status change still asks for your confirmation.</span></label><label>Daily bandwidth (hours)<input name="daily_bandwidth" type="number" min="0.01" max="24" step="any" required value="6"><span class="field-hint">Shared by Today tasks in all projects. Each entry still requires its own allocation.</span></label><label class="checkbox-field"><input name="plate_check" type="checkbox"> Check daily capacity</label><label class="checkbox-field"><input name="plate_force" type="checkbox"> Allow an explicit over-capacity choice</label><p class="dialog-note">Task data stays in this local folder. Nothing is sent to an external service.</p><div class="settings-links"><button id="backup-button" class="button secondary" type="button">Create backup</button><a class="button quiet" href="/api/export" download="data.json">Export data</a></div><p id="settings-error" class="form-error" role="alert" hidden></p><p id="backup-result" role="status"></p></div>
       <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="settings-dialog">Cancel</button><button class="button primary" type="submit">Save settings</button></footer>
     </form>
   </dialog>

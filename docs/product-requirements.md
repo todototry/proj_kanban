@@ -1,5 +1,7 @@
 # 项目看板 — 可复现需求说明
 
+> **Task-checks / Bandwidth update (2026-12-11):** The current UI calls `todo` **Define**, with Scope/Deliverable/Criteria as required entry definitions; Decide/Who remain optional. Backlog uses Pain/Value. In progress requires Ship on entry and reviews Find/Risk when leaving for Blocked/Deliver. Blocked uses Stuck/Dependency/Follow-up, with Stuck/Follow-up required. Deliver requires Verify/Fit/Next and displays the current task definitions. Time is removed as a task tag. Due date/estimated effort remain task properties. Today entries require positive Bandwidth hours, editable after entry; Settings sets shared daily capacity across projects (default 6h). The header shows allocated/capacity hours and percentage alongside stress. Completed entries keep allocations until removed; missing legacy allocations are explicitly shown. Existing answers/history are retained during compatible field migration. Scope-change follow-up design is still pending; no new Scope dialog, approval workflow or save gate is introduced. This update and README supersede older rules below.
+
 这份说明描述 **当前已经跑起来的产品**，依据是 `main.py`、`static/index.html`、`start.sh` 和 `README.md`。目标是：拿着这一份，在另一处用任意技术栈做出同样的本地看板。
 
 界面上的英文词保持原样。列名、自检词、按钮文案都按这里写。

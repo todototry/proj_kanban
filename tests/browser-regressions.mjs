@@ -251,10 +251,10 @@ test("Question choices enforce required answers and read only the selected optio
 });
 
 test("Optional question answers can still be cleared", () => {
-  const form = el("form", {}, [questionField(QUESTIONS.done[0], "yes")]);
+  const form = el("form", {}, [questionField(QUESTIONS.todo[0], "idea")]);
   document.body.append(form);
-  clickChoice(form, "check-check", "");
-  equal(readChecks(form), { check: "" });
+  clickChoice(form, "check-class", "");
+  equal(readChecks(form), { class: "" });
   form.remove();
 });
 
@@ -349,7 +349,7 @@ test("Current checks are directly editable while Other checks remain collapsed",
   assert(tooltip.matches(":popover-open"), "The preview must be in the top layer, not behind task details");
   assert(document.getElementById("check-editor").hidden, "Hover must never open history or editing");
   pain.click();
-  form.querySelector('[data-check-preview="keep"]').click();
+  form.querySelector('[data-check-preview="value"]').click();
   assert(await detail.close(), "Viewing must close without changes");
   equal(writes.length, 0);
 });
@@ -475,23 +475,23 @@ test("Opening Current history commits and refreshes the latest saved change", as
 });
 
 test("Other fixed-choice and date inputs preserve Current edits and can be cleared", async () => {
-  await detail.open("b");
+  await detail.open("a");
   const form = document.getElementById("detail-form");
-  const scope = form.querySelector('[data-check="scope"]');
-  scope.value = "Current scope"; scope.dispatchEvent(new Event("input", { bubbles: true }));
-  form.querySelector('[data-check-preview="check"]').click();
-  clickChoice(form, "check-check", "yes");
+  const ship = form.querySelector('[data-check="ship"]');
+  ship.value = "Current deliverable"; ship.dispatchEvent(new Event("input", { bubbles: true }));
+  form.querySelector('[data-check-preview="class"]').click();
+  clickChoice(form, "check-class", "idea");
   form.querySelector('[data-check-preview="when"]').click();
   const date = form.querySelector('[data-check="when"]');
   equal(date.type, "date");
   date.value = "2026-12-12"; date.dispatchEvent(new Event("change", { bubbles: true }));
-  form.querySelector('[data-check-preview="check"]').click();
-  equal(readChecks(form).check, "yes");
-  clickChoice(form, "check-check", "");
+  form.querySelector('[data-check-preview="class"]').click();
+  equal(readChecks(form).class, "idea");
+  clickChoice(form, "check-class", "");
   assert(await detail.close(), "All edits save together");
-  equal(store.task("b").checks.scope, "Current scope");
-  equal(store.task("b").checks.check, "");
-  equal(store.task("b").checks.when, "2026-12-12");
+  equal(store.task("a").checks.ship, "Current deliverable");
+  equal(store.task("a").checks.class, "");
+  equal(store.task("a").checks.when, "2026-12-12");
 });
 
 test("Task history is in the top-right, while Save & close stays in the footer", async () => {
@@ -553,7 +553,7 @@ test("Today stays accessible on mobile and short desktop windows", async () => {
           doc.querySelector('.card[data-task-id="todo"]').dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
           assert(doc.getElementById("task-detail").open, "The responsive task detail opens");
           const form = doc.getElementById("detail-form"), checks = form.querySelector(".detail-checks");
-          equal(form.querySelectorAll("[data-check-preview]").length, 17);
+          equal(form.querySelectorAll("[data-check-preview]").length, Object.values(QUESTIONS).flat().length);
           equal(getComputedStyle(checks).overflowY, "auto");
           assert(checks.clientHeight > 0, "Direct inputs remain in a locally scrollable checks section");
           assert(form.scrollHeight <= form.clientHeight + 1, "The overall detail form does not scroll");
@@ -586,7 +586,7 @@ test("Real API: child Today replacement, editing, pressure statistics and priori
     const parentId = state.projects.find((item) => item.id === projectId).tasks[0].id;
     state = await request("/api/tasks", "POST", { project_id: projectId, title: "Today's small step", parent_id: parentId, stress_score: 9 });
     const childId = state.projects.find((item) => item.id === projectId).tasks[1].id;
-    await request(`/api/tasks/${parentId}/plate`, "POST", { fit: "yes", conflict: "no", start: "Watch risk" });
+    await request(`/api/tasks/${parentId}/plate`, "POST", { bandwidth: 1.5 });
     localStorage.setItem("proj_kanban_project", projectId);
     localStorage.setItem("proj_kanban_plate", "open");
     frame = el("iframe", { src: "/", width: 1000, height: 700, style: "position:fixed;left:-2000px;top:0;border:0", title: "Real API regression" });
@@ -607,11 +607,19 @@ test("Real API: child Today replacement, editing, pressure statistics and priori
     childCard().querySelector(".card-today").click();
     await waitFor(doc, () => doc.getElementById("today-dialog").open);
     entryForm.elements.replace_related.checked = true;
-    entryForm.elements.start.value = "Watch dependencies";
+    entryForm.elements.bandwidth.value = "1.5";
     entryForm.requestSubmit();
     await waitFor(doc, () => !doc.getElementById("today-dialog").open && Boolean(doc.querySelector(`.card[data-task-id="${childId}"][data-source="today"]`)));
     equal(doc.getElementById("today-count").textContent, "1");
     assert(doc.getElementById("today-stress").textContent.includes("High stress 1/1 · 100%"), "Pressure counts only the selected child");
+    assert(doc.getElementById("today-bandwidth").textContent.includes("1.5/6h · 25%"), "Bandwidth is separate from stress");
+    doc.querySelector(`.card[data-task-id="${childId}"][data-source="today"] [data-action="bandwidth"]`).click();
+    await waitFor(doc, () => doc.getElementById("today-dialog").open);
+    equal(entryForm.elements.bandwidth.value, "1.5");
+    entryForm.elements.bandwidth.value = "2.25";
+    entryForm.requestSubmit();
+    await waitFor(doc, () => !doc.getElementById("today-dialog").open);
+    assert(doc.getElementById("today-bandwidth").textContent.includes("2.25/6h"), "Editing updates the live allocation");
     assert(doc.querySelector(`.card[data-task-id="${childId}"][data-source="today"] .card-parent`).textContent.includes("Parent work"), "Child retains its parent context");
     childCard().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await waitFor(doc, () => doc.getElementById("task-detail").open);
@@ -633,6 +641,83 @@ test("Real API: child Today replacement, editing, pressure statistics and priori
     frame?.remove();
     if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
     if (old == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", old);
+    if (oldToday == null) localStorage.removeItem("proj_kanban_plate"); else localStorage.setItem("proj_kanban_plate", oldToday);
+  }
+});
+
+test("Real UI: bandwidth stays mandatory, settings persist, delivery references definitions", async () => {
+  const request = async (path, method = "GET", body) => {
+    const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    assert(response.ok, `${method} ${path}: ${response.status}`);
+    return response.json();
+  };
+  const waitFor = async (doc, check) => {
+    if (check()) return;
+    await new Promise((resolve) => {
+      const observer = new MutationObserver(() => { if (check()) { observer.disconnect(); resolve(); } });
+      observer.observe(doc, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+  };
+  const oldProject = localStorage.getItem("proj_kanban_project"), oldToday = localStorage.getItem("proj_kanban_plate");
+  const originalSettings = (await request("/api/state")).settings;
+  let projectId, frame;
+  try {
+    let state = await request("/api/projects", "POST", { name: "Definition and bandwidth UI" });
+    projectId = state.projects.at(-1).id;
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Deliver against criteria", status: "doing" });
+    const taskId = state.projects.find((p) => p.id === projectId).tasks[0].id;
+    await request(`/api/tasks/${taskId}`, "PATCH", { checks: { scope: "Only feature A", deliverable: "Working feature A", criteria: "Regression checks pass", pain: "Manual work", value: "Less manual work" } });
+    localStorage.setItem("proj_kanban_project", projectId);
+    localStorage.setItem("proj_kanban_plate", "closed");
+    frame = el("iframe", { src: "/", width: 1100, height: 750, style: "position:fixed;left:-2000px;top:0;border:0", title: "Bandwidth UI regression" });
+    const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame); await loaded;
+    const doc = frame.contentDocument, win = frame.contentWindow;
+    await waitFor(doc, () => doc.getElementById("board").getAttribute("aria-busy") === "false");
+    const header = doc.querySelector(".focus-header"), content = doc.getElementById("today-content");
+    header.click(); assert(!content.hidden, "Clicking header blank space expands Today");
+    header.click(); assert(content.hidden, "Clicking header blank space collapses Today");
+    doc.getElementById("fold-today").querySelector("svg").dispatchEvent(new win.MouseEvent("click", { bubbles: true, composed: true }));
+    assert(!content.hidden, "Arrow descendants toggle once, even when the icon is replaced");
+    doc.getElementById("open-settings").click();
+    const settings = doc.getElementById("settings-form");
+    settings.elements.daily_bandwidth.value = "4.5";
+    settings.elements.plate_check.checked = false;
+    settings.requestSubmit();
+    await waitFor(doc, () => !doc.getElementById("settings-dialog").open);
+    assert(doc.getElementById("today-bandwidth").textContent.includes("/4.5h"), "Settings update the denominator immediately");
+    doc.querySelector(`.card[data-task-id="${taskId}"] .card-today`).click();
+    await waitFor(doc, () => doc.getElementById("today-dialog").open);
+    const entry = doc.getElementById("today-form");
+    assert(entry.elements.bandwidth.required && !entry.checkValidity(), "Hours are mandatory even without capacity enforcement");
+    assert(!entry.elements.start && !entry.elements.fit && !entry.elements.conflict, "Old entry questions no longer block allocation");
+    entry.elements.bandwidth.value = "1.5"; entry.requestSubmit();
+    await waitFor(doc, () => !doc.getElementById("today-dialog").open);
+    assert(doc.querySelector(`.card[data-task-id="${taskId}"][data-source="today"] [data-action="bandwidth"]`).textContent.includes("1.5h"), "The entry shows its hours");
+    doc.querySelector(`.card[data-task-id="${taskId}"][data-source="board"] [data-action="menu"]`).click();
+    [...doc.querySelectorAll("#context-menu button")].find((button) => button.textContent.includes("Move to Deliver")).click();
+    await waitFor(doc, () => doc.getElementById("move-dialog").open);
+    assert(doc.getElementById("move-context").textContent.includes("Regression checks pass"), "Delivery shows the existing Criteria");
+    const move = doc.getElementById("move-form");
+    for (const key of ["find", "risk", "verify", "fit", "next"]) assert(move.querySelector(`[data-check="${key}"]`).required, `${key} is required on exit/delivery`);
+    doc.getElementById("move-dialog").close();
+    state = await request("/api/state");
+    equal(state.projects.find((p) => p.id === projectId).tasks[0].status, "doing");
+    doc.querySelector(`.card[data-task-id="${taskId}"][data-source="board"] [data-action="menu"]`).click();
+    [...doc.querySelectorAll("#context-menu button")].find((button) => button.textContent.includes("Move to Deliver")).click();
+    await waitFor(doc, () => doc.getElementById("move-dialog").open);
+    for (const [key, value] of Object.entries({ find: "No new findings", risk: "No known risks", verify: "Criteria passed, sent to owner", fit: "Original issue resolved", next: "Owner validates tomorrow" })) move.querySelector(`[data-check="${key}"]`).value = value;
+    move.requestSubmit();
+    await waitFor(doc, () => !doc.getElementById("move-dialog").open);
+    state = await request("/api/state");
+    const p = state.projects.find((p) => p.id === projectId);
+    equal(p.tasks[0].status, "done");
+    equal(p.plate.entries.find((e) => e.active).bandwidth, 1.5);
+  } finally {
+    frame?.remove();
+    if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
+    await request("/api/settings", "PATCH", originalSettings);
+    if (oldProject == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", oldProject);
     if (oldToday == null) localStorage.removeItem("proj_kanban_plate"); else localStorage.setItem("proj_kanban_plate", oldToday);
   }
 });

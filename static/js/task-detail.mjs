@@ -13,7 +13,7 @@ export function taskPayload(task) {
     title: task.title || "", description: task.description || "", block_reason: task.block_reason || "",
     priority: priorityOf(task).id, stress_type: kindOf(task.stress_type), stress_score: stressOf(task),
     progress: progressOf(task),
-    started_at: task.started_at || null, deadline: task.deadline || null, ticket_url: task.ticket_url || "", checks,
+    started_at: task.started_at || null, deadline: task.deadline || null, estimate_hours: task.estimate_hours ?? null, ticket_url: task.ticket_url || "", checks,
   };
 }
 
@@ -85,7 +85,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       title: fields.title.value.trim(), description: fields.description.value.trim(), block_reason: fields.block_reason.value.trim(),
       priority: Number(fields.priority.value), stress_type: fields.stress_type.value, stress_score: Number(fields.stress_score.value),
       progress: Number(fields.progress.value),
-      started_at: fields.started_at.value || null, deadline: fields.deadline.value || null, ticket_url: fields.ticket_url.value.trim(),
+      started_at: fields.started_at.value || null, deadline: fields.deadline.value || null, estimate_hours: fields.estimate_hours.value === "" ? null : Number(fields.estimate_hours.value), ticket_url: fields.ticket_url.value.trim(),
       checks: { ...baseChecks, ...Object.fromEntries(Object.entries(readChecks(form)).filter(([id, value]) => id in baseChecks || value || editedChecks.has(id))) },
     };
   }
@@ -161,7 +161,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     };
     progressSlider.addEventListener("input", () => { progressInput.value = progressSlider.value; refreshProgress(); });
     progressInput.addEventListener("input", () => { progressSlider.value = progressInput.value; refreshProgress(); });
-    const grid = el("div", { class: "detail-grid" }, [choiceField("Priority", "priority", PRIORITIES, initial.priority), choiceField("Obstacle", "stress_type", KINDS, initial.stress_type), textField("Start date", "started_at", initial.started_at, { type: "date" }), textField("Due date", "deadline", initial.deadline, { type: "date" }), progressField, stressField, textField("Ticket link", "ticket_url", initial.ticket_url, { type: "url", maxlength: 500, placeholder: "https://…" })]);
+    const grid = el("div", { class: "detail-grid" }, [choiceField("Priority", "priority", PRIORITIES, initial.priority), choiceField("Obstacle", "stress_type", KINDS, initial.stress_type), textField("Start date", "started_at", initial.started_at, { type: "date" }), textField("Due date", "deadline", initial.deadline, { type: "date" }), textField("Estimated effort (hours)", "estimate_hours", initial.estimate_hours, { type: "number", min: 0, max: 10000, step: "any" }), progressField, stressField, textField("Ticket link", "ticket_url", initial.ticket_url, { type: "url", maxlength: 500, placeholder: "https://…" })]);
     grid.addEventListener("input", refreshProgress);
     properties.append(grid);
     refreshProgress();
@@ -176,7 +176,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       previews.set(item.id, { button, item, isCurrent });
       return button;
     };
-    checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), el("div", { class: "check-rows" }, current.map((item) => {
+    checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), task.status === "todo" ? el("p", { class: "field-hint" }, ["Define scope, deliverable and criteria before starting. Due date and estimated effort are task properties; today's hours belong to Today focus."]) : task.status === "doing" ? el("p", { class: "field-hint" }, ["Find and Risk are optional while working; review them before moving to Blocked or Deliver."]) : null, el("div", { class: "check-rows" }, current.map((item) => {
       const button = previewButton(item, true);
       const field = questionField(item, initial.checks[item.id] || "");
       field.querySelector(".question-head, .choice-label").classList.add("sr-only");

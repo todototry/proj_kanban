@@ -41,13 +41,13 @@ test("check previews contain explanations and complete values, not history", () 
 test("normal delivery does not require a Blocked detour", () => {
   assert.equal(transitionAllowed("doing", "done", rules), true);
   assert.equal(transitionAllowed("todo", "done", rules), false);
-  assert.deepEqual(moveQuestions({ status: "doing", checks: {} }, "done", rules).map((item) => item.id), ["check", "sent", "fit", "next"]);
+  assert.deepEqual(moveQuestions({ status: "doing", checks: {} }, "done", rules).map((item) => item.id), ["find", "risk", "verify", "fit", "next"]);
 });
 
 test("resuming from Blocked does not require new answers", () => {
   assert.deepEqual(moveQuestions({ status: "blocked", checks: {} }, "doing", rules), []);
   assert.deepEqual(moveQuestions({ status: "blocked", checks: {} }, "todo", rules), []);
-  assert.equal(moveQuestions({ status: "blocked", checks: {} }, "done", rules).length, 4);
+  assert.equal(moveQuestions({ status: "blocked", checks: {} }, "done", rules).length, 3);
 });
 
 test("menus put the normal next step and blocked resumption first", () => {
@@ -55,9 +55,9 @@ test("menus put the normal next step and blocked resumption first", () => {
   assert.equal(transitionTargets("blocked", rules)[0].id, "doing");
 });
 
-test("leaving Backlog asks both its own and Input's missing questions", () => {
+test("leaving Backlog asks both its own and Define's missing required questions", () => {
   const missing = moveQuestions({ status: "backlog", checks: { pain: "Existing", scope: "Existing" } }, "todo", rules);
-  assert.deepEqual(missing.map((item) => item.id), ["keep", "class", "finish", "time", "who"]);
+  assert.deepEqual(missing.map((item) => item.id), ["value", "deliverable", "criteria"]);
 });
 
 test("optional stage guidance does not change allowed transitions", () => {

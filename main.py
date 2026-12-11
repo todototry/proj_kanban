@@ -71,6 +71,7 @@ def log_change(task: dict, field: str, origin, new, when: str | None = None) -> 
 
 
 DEFAULT_SETTINGS = {
+    "daily_bandwidth": 6.0,
     "plate_check": True,
     "plate_force": False,
     "scope_auto": True,
@@ -245,6 +246,17 @@ def task_stress(task: dict) -> int:
 
 def migrate_task(task: dict) -> bool:
     changed = False
+    checks = task.get("checks")
+    if isinstance(checks, dict):
+        for old, new in (("keep", "value"), ("finish", "criteria")):
+            if old in checks and new not in checks:
+                checks[new] = checks[old]
+                changed = True
+        if "verify" not in checks and (checks.get("check") or checks.get("sent")):
+            checks["verify"] = "\n".join(
+                f"{label}: {checks[key]}" for key, label in (("check", "Ready"), ("sent", "Delivery / receipt")) if checks.get(key)
+            )
+            changed = True
     if "progress" not in task:
         task["progress"] = 100 if task.get("status") in ("done", "archived") else 0
         changed = True
@@ -353,13 +365,22 @@ def require_level_one(tasks: list[dict], parent_id: str) -> dict:
 
 
 CHECK_FIELDS = {
-    "backlog": ("pain", "keep"),
-    "todo": ("class", "scope", "finish", "time", "who"),
+    "backlog": ("pain", "value"),
+    "todo": ("class", "scope", "deliverable", "criteria", "who"),
     "doing": ("ship", "find", "risk"),
     "blocked": ("stuck", "wait", "when"),
-    "done": ("check", "sent", "fit", "next"),
+    "done": ("verify", "fit", "next"),
 }
+REQUIRED_CHECKS = {
+    "backlog": ("pain", "value"),
+    "todo": ("scope", "deliverable", "criteria"),
+    "doing": ("ship",),
+    "blocked": ("stuck", "when"),
+    "done": ("verify", "fit", "next"),
+}
+EXIT_REVIEWS = {"doing": ("find", "risk")}
 LEGACY_CHECKS = {
+    "keep", "finish", "time", "check", "sent",
     "what", "importance", "capacity", "resources",
     "output", "goal", "reason", "dependency", "resolve_by",
     "acceptance", "value", "feedback",
@@ -431,9 +452,11 @@ def ensure_stage(task: dict, new_status: str, enforce: bool = True) -> None:
     if returning or not enforce:
         return
     checks = task.get("checks") if isinstance(task.get("checks"), dict) else {}
-    if current == "backlog" and any(not str(checks.get(key) or "").strip() for key in CHECK_FIELDS["backlog"]):
+    if current == "backlog" and any(not str(checks.get(key) or "").strip() for key in REQUIRED_CHECKS["backlog"]):
         raise HTTPException(status_code=400, detail="Answer this column before leaving it")
-    needed = CHECK_FIELDS.get(new_status, ())
+    needed = REQUIRED_CHECKS.get(new_status, ())
+    if current == "doing" and new_status in ("blocked", "done"):
+        needed += EXIT_REVIEWS["doing"]
     if any(not str(checks.get(key) or "").strip() for key in needed):
         raise HTTPException(status_code=400, detail="Answer this column before entering it")
 
@@ -701,6 +724,8 @@ class TaskPatch(BaseModel):
         for key in ("stress_score", "priority", "progress"):
             if key in value and value[key] is not None:
                 origin[key] = value[key]
+        if "estimate_hours" in value:
+            origin["estimate_hours"] = value["estimate_hours"]
         for key in ("started_at", "deadline"):
             if key in value:
                 origin[key] = check_day(blank_to_none(value[key]))
@@ -803,6 +828,8 @@ def get_workflow() -> dict:
         "normal_flow": NORMAL_FLOW,
         "transitions": {status: sorted(targets) for status, targets in TRANSITIONS.items()},
         "check_fields": CHECK_FIELDS,
+        "required_checks": REQUIRED_CHECKS,
+        "exit_reviews": EXIT_REVIEWS,
     }
 
 
@@ -1006,6 +1033,7 @@ def move_task(
 
 
 class PlateIn(StageAnswers):
+    bandwidth: float = Field(gt=0, le=24, allow_inf_nan=False, strict=True)
     fit: str = ""
     conflict: str = ""
     start: str = ""
@@ -1039,14 +1067,39 @@ class ScopeIn(BaseModel):
 
 
 class SettingsIn(BaseModel):
+    daily_bandwidth: float = Field(default=6.0, gt=0, le=24, allow_inf_nan=False, strict=True)
     plate_check: bool | None = None
     plate_force: bool | None = None
     scope_auto: bool | None = None
     gate_mode: Literal["required", "hover"] | None = None
 
 
-def plate_refused(fit: str, conflict: str, start: str) -> bool:
-    return fit != "yes" or conflict != "no" or not start.strip()
+def bandwidth_used(data: dict, excluding: set[str] | None = None) -> float:
+    """Allocation is global across projects and persists until the entry leaves Today."""
+    total = 0.0
+    excluding = excluding or set()
+    for project in data["projects"]:
+        tasks = {item["id"]: item for item in project.get("tasks", [])}
+        seen = set()
+        for entry in plate_of(project)["entries"]:
+            task_id = entry.get("task_id")
+            if project["plate"]["closed"] or not entry.get("active") or task_id in excluding or task_id in seen:
+                continue
+            task = tasks.get(task_id)
+            if not task or task.get("status") == "archived" or parent_of(task) in seen or any(parent_of(tasks[item]) == task_id for item in seen):
+                continue
+            seen.add(task_id)
+            hours = entry.get("bandwidth")
+            if isinstance(hours, (int, float)) and not isinstance(hours, bool) and 0 < hours <= 24:
+                total += hours
+    return round(total, 10)
+
+
+def ensure_bandwidth(data: dict, hours: float, force: bool, excluding: set[str]) -> None:
+    opts = settings_of(data)
+    if opts["plate_check"] and bandwidth_used(data, excluding) + hours > opts["daily_bandwidth"] + 1e-9:
+        if not (force and opts["plate_force"]):
+            raise HTTPException(status_code=400, detail="Today's bandwidth exceeds daily capacity. Make room or explicitly choose add anyway if enabled.")
 
 
 @app.post("/api/tasks/{task_id}/plate")
@@ -1067,10 +1120,7 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
         )]
         if overlaps and not body.replace_related:
             raise HTTPException(status_code=409, detail="Confirm replacing the related parent/subtask Today entries")
-        opts = settings_of(data)
-        if opts["plate_check"] and plate_refused(body.fit, body.conflict, body.start):
-            if not (body.force and opts["plate_force"]):
-                raise HTTPException(status_code=400, detail="Answer the plate check")
+        ensure_bandwidth(data, body.bandwidth, body.force, {item["id"] for item in overlaps})
         apply_stage_answers(task, body.checks)
         if target != task.get("status"):
             assign_place(project["tasks"], task, target, parent_of(task), 10**9, now_iso(), words_enforced(data))
@@ -1082,6 +1132,7 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
             "id": new_id("e", collect_ids(data)),
             "task_id": task_id,
             "active": True,
+            "bandwidth": body.bandwidth,
             "fit": body.fit,
             "conflict": body.conflict,
             "start": body.start.strip(),
@@ -1090,6 +1141,29 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
         })
         reconcile_plate(project)
 
+    return update_state(mutate)
+
+
+class BandwidthPatch(BaseModel):
+    bandwidth: float = Field(gt=0, le=24, allow_inf_nan=False, strict=True)
+    force: bool = False
+
+
+@app.patch("/api/tasks/{task_id}/plate")
+def update_bandwidth(task_id: str, body: BandwidthPatch) -> dict:
+    def mutate(data: dict) -> None:
+        project, _index = require_task(data, task_id)
+        entry = active_entry(project, task_id)
+        if not entry or plate_of(project)["closed"]:
+            raise HTTPException(status_code=400, detail="This task is not in today's focus")
+        ensure_bandwidth(data, body.bandwidth, body.force, {task_id})
+        old = entry.get("bandwidth")
+        if old != body.bandwidth:
+            entry.setdefault("bandwidth_log", []).insert(0, {
+                "origin": old, "new": body.bandwidth, "at": human_now(),
+            })
+            entry["bandwidth"] = body.bandwidth
+            entry["forced"] = bool(body.force)
     return update_state(mutate)
 
 

@@ -1,5 +1,5 @@
 import { el, icon } from "./ui.mjs";
-import { COLUMNS, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, sortTasks, visibleTaskIds, todayTaskIds, transitionAllowed, progressState, progressSummary } from "./workflow.mjs";
+import { COLUMNS, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, sortTasks, visibleTaskIds, todayTaskIds, todayEntry, transitionAllowed, progressState, progressSummary } from "./workflow.mjs";
 
 export function statusLabel(status) {
   return el("span", { class: "status-label" }, [el("span", { class: `status-dot ${status}` }), stageName(status)]);
@@ -25,7 +25,7 @@ export function dropIntent(task, { source, destination, status = task.status }, 
   };
 }
 
-export function cardView(task, { today = false, planned = false, rules, parent = null }) {
+export function cardView(task, { today = false, planned = false, rules, parent = null, bandwidth = null }) {
   const priority = priorityOf(task);
   const kind = kindOf(task.stress_type);
   const card = el("article", {
@@ -61,12 +61,13 @@ export function cardView(task, { today = false, planned = false, rules, parent =
     "data-preview-label": "Completion progress", "data-preview-hint": `${currentProgress}\n${expectedProgress}`, "data-preview-value": difference, "data-preview-summary": progressSummary(progress),
   }, [el("span", { class: "progress-track", "aria-hidden": "true" }, [el("span", { class: "progress-fill", style: `width:${progress.actual}%` })])]));
   const footer = el("div", { class: "card-footer" });
+  if (today) footer.append(el("button", { type: "button", class: "bandwidth-button", "data-action": "bandwidth", "aria-label": `Adjust bandwidth for ${task.title}`, title: "Today's allocated hours · Click to adjust" }, [bandwidth == null ? "Set hours" : `${bandwidth}h`]));
   if (planned || today) footer.append(el("button", { class: "today-mark", type: "button", "data-action": "toggle-today", "aria-pressed": true, "aria-label": `Remove ${task.title} from today`, title: "Planned for today · Click to remove" }, [icon("sun", 11), "Today"]));
   if (footer.childNodes.length) card.append(footer);
   return card;
 }
 
-export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onToday = () => {}, onDragStart = () => {} }) {
+export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onToday = () => {}, onBandwidth = () => {}, onDragStart = () => {} }) {
   let view = null;
   let drag = null;
   let suppressClickUntil = 0;
@@ -130,7 +131,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       const groups = todayGroups(project, columns);
       todayList.style.setProperty("--columns", groups.length);
       for (const group of groups) {
-        const cards = el("div", { class: "focus-cards" }, group.tasks.map((task) => cardView(task, { today: true, planned: true, rules, parent: tasks.find((item) => item.id === task.parent_id) })));
+        const cards = el("div", { class: "focus-cards" }, group.tasks.map((task) => cardView(task, { today: true, planned: true, rules, parent: tasks.find((item) => item.id === task.parent_id), bandwidth: todayEntry(project, task.id)?.bandwidth })));
         if (!group.tasks.length) cards.append(el("p", { class: "focus-column-empty" }, [group.id === "archived" ? "Archived tasks stay off today." : "No tasks for today"]));
         todayList.append(el("section", { class: "focus-column", "data-status": group.id, "data-drop-zone": "today", "aria-label": `${group.name} · Today` }, [
           el("div", { class: "column-head" }, [el("span", { class: `status-dot ${group.id}`, "aria-hidden": "true" }), el("h3", {}, [group.name]), el("span", { class: "small-count" }, [String(group.tasks.length)])]), cards,
@@ -149,6 +150,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     if (!card) return;
     const id = card.dataset.taskId;
     if (action?.dataset.action === "menu") onMenu(id, action);
+    else if (action?.dataset.action === "bandwidth") Promise.resolve(onBandwidth(id)).catch(onError);
     else if (action?.dataset.action === "toggle-today") Promise.resolve(onToday(id, !todayTaskIds(view.project).has(id))).catch(onError);
     else if (action?.dataset.action === "children") { expanded.has(id) ? expanded.delete(id) : expanded.add(id); render(view); }
     else if (action?.dataset.action === "remove-today") Promise.resolve(onDrop({ id, removeToday: true, status: view.project.tasks.find((task) => task.id === id).status })).catch(onError);

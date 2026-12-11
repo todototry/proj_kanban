@@ -9,7 +9,8 @@ export function historyValue(field, value) {
 }
 
 export function historyRows(log = [], field = null) {
-  return [...log].filter((row) => !field || row.field_name === field)
+  const aliases = { value: ["keep"], criteria: ["finish"], verify: ["check", "sent"] };
+  return [...log].filter((row) => !field || row.field_name === field || aliases[field]?.includes(row.field_name))
     .sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
 }
 

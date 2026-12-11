@@ -1,6 +1,6 @@
 import { api, createStore } from "./api.mjs";
-import { el, icon, choiceField, createMenu, openDialog, showError, submitDialog } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, STRESS_LEVELS, stageName, moveQuestions, questionField, readChecks, transitionAllowed, transitionTargets, todayTaskIds, todayRelated, todayStress, visibleTaskIds, fieldName } from "./workflow.mjs";
+import { el, icon, createMenu, openDialog, showError, submitDialog } from "./ui.mjs";
+import { COLUMNS, PRIORITIES, STRESS_LEVELS, stageName, moveQuestions, questionField, readChecks, transitionAllowed, transitionTargets, todayTaskIds, todayRelated, todayStress, todayBandwidth, todayEntry, visibleTaskIds, fieldName } from "./workflow.mjs";
 import { createBoard, statusLabel } from "./board.mjs";
 import { createTaskDetail } from "./task-detail.mjs";
 import { createCheckTooltips } from "./check-tooltip.mjs?v=compact-progress";
@@ -34,7 +34,7 @@ function notify(error = null, retry = null) {
 async function safe(action) { try { return await action(); } catch (error) { notify(error); return false; } }
 const menu = createMenu($("context-menu"));
 createCheckTooltips();
-const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
+const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
 const detail = createTaskDetail({ store, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onDelete: openDeleteTask, onHistory: showTaskHistory });
 
 function applyFold() {
@@ -79,6 +79,13 @@ function render() {
     el("span", { title: stressHint }, [stress.total ? `High stress ${stress.high}/${stress.total} · ${stress.percent}%` : "No pending tasks"]),
   );
   $("today-subtitle").textContent = current?.plate?.closed ? "Finished · Start again when ready" : "Drag here to plan · Tasks keep their status";
+  const bandwidth = todayBandwidth(store.state.projects, store.state.settings?.daily_bandwidth ?? 6);
+  $("today-bandwidth").replaceChildren(
+    el("span", { class: "bandwidth-track", "aria-hidden": "true" }, [el("span", { style: `width:${Math.min(100, bandwidth.percent)}%` })]),
+    el("span", {}, [`Bandwidth ${bandwidth.used}/${bandwidth.capacity}h · ${bandwidth.percent}% · ${bandwidth.over ? `${-bandwidth.remaining}h over` : `${bandwidth.remaining}h left`}${bandwidth.missing ? ` · ${bandwidth.missing} unallocated` : ""}`]),
+  );
+  $("today-bandwidth").classList.toggle("is-over", bandwidth.over);
+  $("today-bandwidth").title = "Shared daily allocation across all projects. Completed tasks keep their allocation until removed; entries without hours are unallocated.";
   $("finish-today").hidden = !current || Boolean(current.plate?.closed);
   $("reopen-today").hidden = !current?.plate?.closed;
   board.render({ project: current, rules: store.workflow, filters, showBacklog, showArchived, mobileStatus });
@@ -107,7 +114,7 @@ function openCreate(mode, options = {}) {
   $("create-name").maxLength = isProject ? 80 : 200;
   $("create-name").value = rename ? project().name : "";
   $("create-submit").textContent = rename ? "Save name" : isProject ? "Create project" : child ? "Create subtask" : "Create task";
-  $("create-note").textContent = isProject ? "A space for a project, a theme, or your own rhythm." : child ? "It stays with its parent in Input." : "It starts in Backlog. Shape it when you're ready.";
+  $("create-note").textContent = isProject ? "A space for a project, a theme, or your own rhythm." : child ? "It stays with its parent in Define." : "It starts in Backlog. Shape it when you're ready.";
   openDialog("create-dialog");
   $("create-name").focus();
 }
@@ -142,6 +149,10 @@ function openMove(id, status, options = {}) {
   $("move-title").textContent = `Move to ${stageName(status)}?`;
   $("move-note").textContent = `“${task.title}” stays where it is until you confirm.${options.removeToday ? " This also removes it from today focus." : ""}${(project().tasks || []).some((item) => item.parent_id === id) ? " Its subtasks move with it." : ""}`;
   $("move-route").replaceChildren(statusLabel(task.status), icon("arrow", 16), statusLabel(status));
+  $("move-context").replaceChildren();
+  if (status === "done") {
+    $("move-context").append(el("h3", {}, ["Delivery reference"]), reviewFields(["scope", "deliverable", "criteria", "pain", "value"].map((id) => [fieldName(id), task.checks?.[id] || "Not defined — explain this gap in Verify"])), el("p", { class: "field-hint" }, ["Verify delivery against these definitions; explain the actual outcome in Fit and the follow-up in Next."]));
+  }
   const questions = moveQuestions(task, status, store.workflow, store.state.settings);
   $("move-fields").replaceChildren(...questions.map((item) => questionField(item, task.checks?.[item.id] || "", { required: true })));
   if (!questions.length) $("move-fields").append(el("p", { class: "field-hint" }, ["Ready to move. Existing answers stay with this task."]));
@@ -171,46 +182,47 @@ $("move-dialog").addEventListener("close", () => {
 
 async function openToday(id, options = {}) {
   const task = store.task(id);
-  if (!task || todayTaskIds(project()).has(id)) return;
+  if (!task || !options.edit && todayTaskIds(project()).has(id)) return;
   if (task.status === "archived") throw new Error("Archived tasks stay off today focus.");
   if (project().plate?.closed) throw new Error("Start today again before adding tasks.");
   const status = options.status || task.status, checks = options.checks || {};
   if (task.parent_id && status !== task.status) throw new Error("A subtask keeps its parent's status in Today.");
   if (status === "archived" || !transitionAllowed(task.status, status, store.workflow)) throw new Error("That move is not available for today focus.");
-  const related = todayRelated(project(), task), capacityCheck = store.state.settings?.plate_check !== false;
-  if (!capacityCheck && !related.length) {
-    await store.mutate(`/api/tasks/${encodeURIComponent(id)}/plate`, { method: "POST", body: { new_status: status, checks } });
-    folded = false; remember(KEYS.today, "open"); reveal(status); return;
-  }
-  todayAction = { id, status, checks, capacityCheck, replaceRelated: related.length > 0 };
+  const related = options.edit ? [] : todayRelated(project(), task), capacityCheck = store.state.settings?.plate_check !== false;
+  todayAction = { id, status, checks, edit: Boolean(options.edit), capacityCheck, related, replaceRelated: related.length > 0 };
   $("today-form").reset(); showError("today-error");
-  $("today-entry-choices").replaceChildren(
-    choiceField("Fits today's capacity?", "fit", [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }], "yes"),
-    choiceField("Conflicts with another commitment?", "conflict", [{ id: "no", label: "No" }, { id: "yes", label: "Yes" }], "no"),
-  );
-  $("today-entry-choices").hidden = !capacityCheck;
-  $("today-risk-label").hidden = !capacityCheck;
-  $("today-form").elements.start.required = capacityCheck;
+  $("today-form").elements.bandwidth.value = options.edit ? todayEntry(project(), id)?.bandwidth ?? "" : "";
+  $("today-dialog-title").textContent = options.edit ? "Adjust bandwidth" : "Add to today";
+  $("today-submit").textContent = options.edit ? "Save bandwidth" : "Add to today";
   $("replace-related-label").hidden = !related.length;
   $("today-form").elements.replace_related.required = related.length > 0;
   $("replace-related-text").textContent = `Replace ${related.map((item) => `“${item.title}”`).join(", ")} in Today with this ${task.parent_id ? "subtask" : "task"}. Their task data and parent relationships stay unchanged.`;
-  $("today-task-name").textContent = `A little room for “${task.title}”. ${status === task.status ? `It keeps its ${stageName(task.status)} status.` : `Confirming also moves it to ${stageName(status)}. Until then, nothing changes.`} These answers belong to this entry, not to the task's permanent notes.`;
+  $("today-task-name").textContent = `Allocate today's hours for “${task.title}”. ${status === task.status ? `It keeps its ${stageName(task.status)} status.` : `Confirming also moves it to ${stageName(status)}. Until then, nothing changes.`} This allocation belongs to the Today entry, not to the task's permanent notes.`;
   $("force-entry-label").hidden = !capacityCheck || !store.state.settings?.plate_force;
+  refreshTodayCapacity();
   openDialog("today-dialog");
+  $("today-form").elements.bandwidth.focus();
 }
 async function removeToday(id) {
   if (!todayTaskIds(project()).has(id)) return;
   await store.mutate(`/api/tasks/${encodeURIComponent(id)}/unplate`, { method: "POST", body: {} });
 }
-$("today-form").elements.force.addEventListener("change", (event) => { $("today-form").elements.start.required = Boolean(todayAction?.capacityCheck) && !event.target.checked; });
+function refreshTodayCapacity() {
+  if (!todayAction) return;
+  const action = todayAction;
+  const bandwidth = todayBandwidth(store.state.projects, store.state.settings?.daily_bandwidth ?? 6, action.edit ? [action.id] : action.related.map((task) => task.id));
+  const hours = Number($("today-form").elements.bandwidth.value) || 0;
+  $("today-capacity").textContent = `Across all projects: ${bandwidth.used}h already allocated · ${bandwidth.remaining}h available · ${Math.round((bandwidth.used + hours) * 1e10) / 1e10}/${bandwidth.capacity}h after this allocation.${bandwidth.missing ? ` ${bandwidth.missing} existing entries still need hours.` : ""}`;
+}
+$("today-form").elements.bandwidth.addEventListener("input", refreshTodayCapacity);
 $("today-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const fields = event.currentTarget.elements;
-  const action = todayAction, body = { fit: fields.fit.value, conflict: fields.conflict.value, start: fields.start.value.trim(), force: fields.force.checked && Boolean(store.state.settings?.plate_force), new_status: action.status, checks: action.checks, replace_related: fields.replace_related.checked };
+  const action = todayAction, body = { bandwidth: Number(fields.bandwidth.value), force: fields.force.checked && Boolean(store.state.settings?.plate_force), new_status: action.status, checks: action.checks, replace_related: fields.replace_related.checked };
   submitDialog(event.currentTarget, "today-error", async () => {
     if (action.replaceRelated && !body.replace_related) throw new Error("Confirm replacing the related Today entries first.");
-    if (action.capacityCheck && !body.force && (body.fit !== "yes" || body.conflict !== "no" || !body.start)) throw new Error("Make room, resolve the conflict, and add a risk note first — or explicitly choose “add anyway” if it is allowed.");
-    await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/plate`, { method: "POST", body });
+    if (!Number.isFinite(body.bandwidth) || body.bandwidth <= 0) throw new Error("Allocate a positive number of hours.");
+    await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/plate`, { method: action.edit ? "PATCH" : "POST", body });
     folded = false; remember(KEYS.today, "open"); reveal(action.status);
   });
 });
@@ -233,6 +245,7 @@ function openTaskMenu(id, anchor) {
   const item = (label, name, run, extra = {}) => ({ label, icon: name, run, onError: notify, ...extra });
   const items = [item("Open details", "edit", () => detail.open(id))];
   if (task.status !== "archived") items.push(item(planned ? "Remove from today" : "Add to today", "sun", () => planned ? removeToday(id) : openToday(id)));
+  if (planned) items.push(item("Adjust bandwidth", "edit", () => openToday(id, { edit: true })));
   items.push({ separator: true }, { caption: "Next steps" });
   for (const column of transitionTargets(task.status, store.workflow)) items.push(item(column.id === "blocked" ? "Mark blocked" : `Move to ${column.name}`, "arrow", () => openMove(id, column.id)));
   items.push({ separator: true });
@@ -308,7 +321,7 @@ function showReviews() {
     const history = el("details", { class: "review" }, [el("summary", {}, ["Task entry history"])]);
     for (const entry of entries) {
       const title = current.tasks.find((task) => task.id === entry.task_id)?.title || `Deleted task · ${entry.task_id}`;
-      history.append(el("article", { class: "review" }, [el("h3", {}, [title]), reviewFields([["Added", entry.at], ["Left", entry.active ? "Still in today focus" : entry.left_at || "Closed"], ["Capacity", entry.fit], ["Conflict", entry.conflict], ["Risk", entry.start], ["Added anyway", entry.forced ? "Yes" : "No"]])]));
+      history.append(el("article", { class: "review" }, [el("h3", {}, [title]), reviewFields([["Added", entry.at], ["Left", entry.active ? "Still in today focus" : entry.left_at || "Closed"], ["Bandwidth", entry.bandwidth == null ? "Not allocated" : `${entry.bandwidth}h`], ["Legacy capacity", entry.fit], ["Legacy conflict", entry.conflict], ["Legacy risk", entry.start], ["Over-capacity consent", entry.forced ? "Yes" : "No"], ...(entry.bandwidth_log || []).map((row) => [row.at, `${row.origin ?? "Unallocated"} → ${row.new}h`])])]));
     }
     content.append(history);
   }
@@ -334,6 +347,7 @@ $("today-panel").addEventListener("dragover", () => { if (folded) { folded = fal
 function openSettings() {
   const fields = $("settings-form").elements, settings = store.state.settings || {};
   fields.gate_mode.value = settings.gate_mode || "required";
+  fields.daily_bandwidth.value = settings.daily_bandwidth ?? 6;
   fields.plate_check.checked = settings.plate_check !== false;
   fields.plate_force.checked = Boolean(settings.plate_force);
   $("backup-result").textContent = ""; showError("settings-error");
@@ -341,7 +355,7 @@ function openSettings() {
 }
 $("settings-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const fields = event.currentTarget.elements, body = { gate_mode: fields.gate_mode.value, plate_check: fields.plate_check.checked, plate_force: fields.plate_force.checked };
+  const fields = event.currentTarget.elements, body = { daily_bandwidth: Number(fields.daily_bandwidth.value), gate_mode: fields.gate_mode.value, plate_check: fields.plate_check.checked, plate_force: fields.plate_force.checked };
   submitDialog(event.currentTarget, "settings-error", () => store.mutate("/api/settings", { method: "PATCH", body }));
 });
 $("backup-button").addEventListener("click", async () => {

@@ -123,6 +123,8 @@ svg { flex: none; vertical-align: middle; }
 .today-mark { display: inline-flex; align-items: center; flex: none; gap: 4px; margin-left: auto; min-height: 22px; padding: 1px 6px; border-radius: 5px; background: #eeedf7; color: #645985; font-size: 10px; }
 button.today-mark:hover { background: #e3dff0; }
 .card-footer { display: flex; align-items: center; gap: 8px; margin-top: 7px; min-height: 22px; }
+.bandwidth-button { font-size: 11px; color: var(--accent-dark); padding: 2px 5px; border-radius: 5px; background: #eeefe7; }
+.bandwidth-button:hover { background: #e1e5d7; }
 .card-progress { position: absolute; left: -3px; right: -1px; bottom: -1px; height: 8px; cursor: help; border-radius: 0 0 9px 9px; }
 .progress-track { position: absolute; display: block; left: 0; right: 0; bottom: 0; height: 3px; background: #e5e8e2; border-radius: 0 0 9px 9px; overflow: hidden; }
 .progress-fill { display: block; height: 100%; background: #9ba39c; box-shadow: 0 -1px 3px #34363012; }
@@ -160,6 +162,14 @@ button.today-mark:hover { background: #e3dff0; }
 .focus-heading h2 .small-count { margin-left: 3px; background: #e0e4d5; }
 .focus-heading p { color: var(--muted); font-size: 12px; margin: 3px 0 0; }
 .today-stress { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-left: auto; color: var(--muted); font-size: 10px; }
+.today-bandwidth { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: 10px; }
+.bandwidth-track { display: block; flex: none; width: 64px; height: 5px; overflow: hidden; border-radius: 3px; background: #dce0d2; }
+.bandwidth-track > span { display: block; height: 100%; background: #7e9674; }
+.today-bandwidth.is-over { color: #936445; }
+.today-bandwidth.is-over .bandwidth-track > span { background: #b88762; }
+#move-context dl { margin: 8px 0 16px; }
+#move-context dt { font-size: 11px; font-weight: 600; margin-top: 7px; }
+#move-context dd { margin: 3px 0 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .stress-distribution { display: flex; width: 80px; height: 4px; overflow: hidden; border-radius: 4px; background: var(--line); }
 .stress-low, .stress-field[data-level="low"] { --stress-color: var(--stress-low); }
 .stress-medium, .stress-field[data-level="medium"] { --stress-color: var(--stress-medium); }
@@ -319,7 +329,7 @@ dialog .choice-option { position: relative; display: inline-flex; cursor: pointe
 #backup-result { margin: 0; font-size: 12px; color: var(--accent-dark); }
 
 @media (min-width: 1500px) { .app { padding-left: 24px; padding-right: 24px; } }
-@media (max-width: 1000px) { .app { padding: 8px 12px; } .focus-heading p { max-width: 240px; } }
+@media (max-width: 1000px) { .app { padding: 8px 12px; } .focus-heading p { max-width: 240px; } .focus-header { flex-wrap: wrap; } .focus-actions { margin-left: auto; } }
 @media (max-width: 850px) { .board-toolbar { flex-wrap: wrap; gap: 6px; } .board-filters { margin-left: auto; } }
 @media (max-width: 760px) {
   .app { padding: 8px 12px; }
@@ -341,17 +351,18 @@ dialog .choice-option { position: relative; display: inline-flex; cursor: pointe
   .column-head { padding: 4px 4px 8px; }
   .card { padding: 8px 9px; }
   .card:hover { transform: none; }
-  .focus-panel { padding: 7px 10px; margin-top: 0; }
-  .focus-header { flex-wrap: wrap; gap: 4px; padding: 0; }
+  .focus-panel { padding: 0; margin-top: 0; }
+  .focus-header { flex-wrap: wrap; gap: 4px; padding: 8px 10px; }
   .focus-heading { flex: 1; }
   .today-stress { max-width: 160px; gap: 3px; font-size: 9px; }
   .today-stress .stress-distribution { width: 60px; }
   .focus-actions { width: 100%; gap: 5px; justify-content: flex-end; }
-  .focus-panel.is-folded .focus-header { flex-wrap: nowrap; }
+  .focus-panel.is-folded .focus-header { flex-wrap: wrap; }
+  .today-bandwidth { font-size: 9px; }
   .focus-panel.is-folded .focus-actions { width: auto; }
   .focus-actions .button:first-child { margin-right: auto; }
   .focus-heading p { max-width: none; }
-  .focus-list { grid-template-columns: 1fr; max-height: 22dvh; padding: 2px; }
+  .focus-list { grid-template-columns: 1fr; max-height: 22dvh; padding: 2px 10px; }
   .focus-cards { min-height: 0; }
   .focus-column-empty { padding: 10px; }
   .workspace-footer span:last-child { display: none; }
