@@ -1,9 +1,9 @@
 import { api, createStore } from "./api.mjs";
 import { el, icon, choiceField, createMenu, openDialog, showError, submitDialog } from "./ui.mjs";
-import { COLUMNS, stageName, moveQuestions, questionField, readChecks, transitionAllowed, transitionTargets, todayTaskIds, visibleTaskIds, fieldName } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, STRESS_LEVELS, stageName, moveQuestions, questionField, readChecks, transitionAllowed, transitionTargets, todayTaskIds, todayRelated, todayStress, visibleTaskIds, fieldName } from "./workflow.mjs";
 import { createBoard, statusLabel } from "./board.mjs";
 import { createTaskDetail } from "./task-detail.mjs";
-import { createCheckTooltips } from "./check-tooltip.mjs";
+import { createCheckTooltips } from "./check-tooltip.mjs?v=compact-progress";
 import { historyRows, historyTable } from "./history.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -16,6 +16,7 @@ let folded = stored(KEYS.today) !== "open", mobileStatus = stored(KEYS.status) |
 if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "todo";
 let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null;
 const filters = { query: "", priority: "" };
+$('priority-filter').replaceChildren(el("option", { value: "" }, ["All priorities"]), ...PRIORITIES.map((item) => el("option", { value: item.id }, [`${item.label} priority`])));
 const project = () => store.project(currentId);
 
 function notify(error = null, retry = null) {
@@ -71,6 +72,12 @@ function render() {
   $("mobile-status").value = mobileStatus;
   $("today-panel").hidden = !current;
   $("today-count").textContent = planned.size;
+  const stress = todayStress(current);
+  const stressHint = stress.total ? `${STRESS_LEVELS.map((level, index) => `${level.label}: ${stress.counts[index]}`).join(" · ")} · Average ${stress.average}/10 · Pending Today entries only; high stress means 6–10` : "No pending Today tasks";
+  $("today-stress").replaceChildren(
+    stress.total ? el("span", { class: "stress-distribution", role: "img", "aria-label": stressHint, title: stressHint }, STRESS_LEVELS.map((level, index) => el("span", { class: `stress-segment stress-${level.id}`, style: `width:${stress.counts[index] / stress.total * 100}%` }))) : null,
+    el("span", { title: stressHint }, [stress.total ? `High stress ${stress.high}/${stress.total} · ${stress.percent}%` : "No pending tasks"]),
+  );
   $("today-subtitle").textContent = current?.plate?.closed ? "Finished · Start again when ready" : "Drag here to plan · Tasks keep their status";
   $("finish-today").hidden = !current || Boolean(current.plate?.closed);
   $("reopen-today").hidden = !current?.plate?.closed;
@@ -165,36 +172,44 @@ $("move-dialog").addEventListener("close", () => {
 async function openToday(id, options = {}) {
   const task = store.task(id);
   if (!task || todayTaskIds(project()).has(id)) return;
-  if (task.parent_id || task.status === "archived") throw new Error("Only a top-level, non-archived task can enter today focus.");
+  if (task.status === "archived") throw new Error("Archived tasks stay off today focus.");
   if (project().plate?.closed) throw new Error("Start today again before adding tasks.");
   const status = options.status || task.status, checks = options.checks || {};
+  if (task.parent_id && status !== task.status) throw new Error("A subtask keeps its parent's status in Today.");
   if (status === "archived" || !transitionAllowed(task.status, status, store.workflow)) throw new Error("That move is not available for today focus.");
-  if (store.state.settings?.plate_check === false) {
+  const related = todayRelated(project(), task), capacityCheck = store.state.settings?.plate_check !== false;
+  if (!capacityCheck && !related.length) {
     await store.mutate(`/api/tasks/${encodeURIComponent(id)}/plate`, { method: "POST", body: { new_status: status, checks } });
     folded = false; remember(KEYS.today, "open"); reveal(status); return;
   }
-  todayAction = { id, status, checks };
+  todayAction = { id, status, checks, capacityCheck, replaceRelated: related.length > 0 };
   $("today-form").reset(); showError("today-error");
   $("today-entry-choices").replaceChildren(
     choiceField("Fits today's capacity?", "fit", [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }], "yes"),
     choiceField("Conflicts with another commitment?", "conflict", [{ id: "no", label: "No" }, { id: "yes", label: "Yes" }], "no"),
   );
-  $("today-form").elements.start.required = true;
+  $("today-entry-choices").hidden = !capacityCheck;
+  $("today-risk-label").hidden = !capacityCheck;
+  $("today-form").elements.start.required = capacityCheck;
+  $("replace-related-label").hidden = !related.length;
+  $("today-form").elements.replace_related.required = related.length > 0;
+  $("replace-related-text").textContent = `Replace ${related.map((item) => `“${item.title}”`).join(", ")} in Today with this ${task.parent_id ? "subtask" : "task"}. Their task data and parent relationships stay unchanged.`;
   $("today-task-name").textContent = `A little room for “${task.title}”. ${status === task.status ? `It keeps its ${stageName(task.status)} status.` : `Confirming also moves it to ${stageName(status)}. Until then, nothing changes.`} These answers belong to this entry, not to the task's permanent notes.`;
-  $("force-entry-label").hidden = !store.state.settings?.plate_force;
+  $("force-entry-label").hidden = !capacityCheck || !store.state.settings?.plate_force;
   openDialog("today-dialog");
 }
 async function removeToday(id) {
   if (!todayTaskIds(project()).has(id)) return;
   await store.mutate(`/api/tasks/${encodeURIComponent(id)}/unplate`, { method: "POST", body: {} });
 }
-$("today-form").elements.force.addEventListener("change", (event) => { $("today-form").elements.start.required = !event.target.checked; });
+$("today-form").elements.force.addEventListener("change", (event) => { $("today-form").elements.start.required = Boolean(todayAction?.capacityCheck) && !event.target.checked; });
 $("today-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const fields = event.currentTarget.elements;
-  const action = todayAction, body = { fit: fields.fit.value, conflict: fields.conflict.value, start: fields.start.value.trim(), force: fields.force.checked && Boolean(store.state.settings?.plate_force), new_status: action.status, checks: action.checks };
+  const action = todayAction, body = { fit: fields.fit.value, conflict: fields.conflict.value, start: fields.start.value.trim(), force: fields.force.checked && Boolean(store.state.settings?.plate_force), new_status: action.status, checks: action.checks, replace_related: fields.replace_related.checked };
   submitDialog(event.currentTarget, "today-error", async () => {
-    if (!body.force && (body.fit !== "yes" || body.conflict !== "no" || !body.start)) throw new Error("Make room, resolve the conflict, and add a risk note first — or explicitly choose “add anyway” if it is allowed.");
+    if (action.replaceRelated && !body.replace_related) throw new Error("Confirm replacing the related Today entries first.");
+    if (action.capacityCheck && !body.force && (body.fit !== "yes" || body.conflict !== "no" || !body.start)) throw new Error("Make room, resolve the conflict, and add a risk note first — or explicitly choose “add anyway” if it is allowed.");
     await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/plate`, { method: "POST", body });
     folded = false; remember(KEYS.today, "open"); reveal(action.status);
   });
@@ -217,7 +232,7 @@ function openTaskMenu(id, anchor) {
   const planned = todayTaskIds(project()).has(id);
   const item = (label, name, run, extra = {}) => ({ label, icon: name, run, onError: notify, ...extra });
   const items = [item("Open details", "edit", () => detail.open(id))];
-  if (!task.parent_id && task.status !== "archived") items.push(item(planned ? "Remove from today" : "Add to today", "sun", () => planned ? removeToday(id) : openToday(id)));
+  if (task.status !== "archived") items.push(item(planned ? "Remove from today" : "Add to today", "sun", () => planned ? removeToday(id) : openToday(id)));
   items.push({ separator: true }, { caption: "Next steps" });
   for (const column of transitionTargets(task.status, store.workflow)) items.push(item(column.id === "blocked" ? "Mark blocked" : `Move to ${column.name}`, "arrow", () => openMove(id, column.id)));
   items.push({ separator: true });
@@ -233,7 +248,7 @@ function openOrganize(id) {
   const task = store.task(id);
   organizeAction = id;
   $("organize-form").reset(); showError("organize-error");
-  $("organize-note").textContent = `“${task.title}” will stay in ${stageName(task.status)} and follow its parent's future moves.${todayTaskIds(project()).has(id) ? " It will leave today focus because only top-level tasks can be planned." : ""}`;
+  $("organize-note").textContent = `“${task.title}” will stay in ${stageName(task.status)} and follow its parent's future moves. If both parent and child are in Today, only one reference will remain.`;
   $("organize-form").elements.parent_id.replaceChildren(el("option", { value: "" }, ["Choose a parent…"]), ...project().tasks.filter((candidate) => !candidate.parent_id && candidate.id !== id && candidate.status === task.status).map((candidate) => el("option", { value: candidate.id }, [candidate.title])));
   openDialog("organize-dialog");
 }

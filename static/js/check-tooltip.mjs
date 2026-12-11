@@ -7,7 +7,7 @@ export function createCheckTooltips(doc = document) {
   if (controllers.has(doc)) return controllers.get(doc);
   const tooltip = el("div", { id: "check-tooltip", class: "check-tooltip", role: "tooltip", popover: "manual", hidden: true });
   doc.body.append(tooltip);
-  let anchor = null, timer = null, observer = null;
+  let anchor = null, timer = null, observer = null, contentKey = null;
   const win = doc.defaultView;
   function hide() {
     win.clearTimeout(timer);
@@ -15,16 +15,25 @@ export function createCheckTooltips(doc = document) {
       const ids = (anchor.getAttribute("aria-describedby") || "").split(" ").filter((id) => id && id !== tooltip.id);
       if (ids.length) anchor.setAttribute("aria-describedby", ids.join(" ")); else anchor.removeAttribute("aria-describedby");
     }
-    anchor = null;
+    anchor = null; contentKey = null;
     observer?.disconnect();
     if (tooltip.hidePopover && tooltip.matches(":popover-open")) tooltip.hidePopover();
     tooltip.hidden = true;
   }
   function show(node) {
     win.clearTimeout(timer);
-    if (node === anchor) return;
+    const isCheck = node.matches(".check-tag");
+    const summary = node.dataset.previewSummary;
+    const key = JSON.stringify([isCheck, node.dataset.previewLabel, node.dataset.previewHint, node.dataset.previewValue, summary]);
+    if (node === anchor && key === contentKey) return;
     hide(); anchor = node;
-    tooltip.replaceChildren(el("strong", {}, [node.dataset.previewLabel]), el("p", { class: "tooltip-hint" }, [node.dataset.previewHint]), el("p", { class: "tooltip-value" }, [node.dataset.previewValue || "Not answered"]));
+    contentKey = key;
+    tooltip.classList.toggle("progress-tooltip", summary != null);
+    if (summary != null) tooltip.replaceChildren(summary);
+    else tooltip.replaceChildren(
+      ...(isCheck ? [el("strong", { class: "tooltip-question" }, [node.dataset.previewHint])] : [el("strong", {}, [node.dataset.previewLabel]), el("p", { class: "tooltip-hint" }, [node.dataset.previewHint])]),
+      el("p", { class: "tooltip-value" }, [node.dataset.previewValue || "Not answered"]),
+    );
     node.setAttribute("aria-describedby", [node.getAttribute("aria-describedby"), tooltip.id].filter(Boolean).join(" "));
     tooltip.hidden = false;
     // Popovers escape both scrolling columns and a modal dialog's clipping.
@@ -32,8 +41,8 @@ export function createCheckTooltips(doc = document) {
     const rect = node.getBoundingClientRect(), width = tooltip.offsetWidth, height = tooltip.offsetHeight;
     tooltip.style.left = `${Math.max(8, Math.min(rect.left, win.innerWidth - width - 8))}px`;
     tooltip.style.top = `${Math.max(8, rect.bottom + height + 6 <= win.innerHeight ? rect.bottom + 6 : rect.top - height - 6)}px`;
-    observer = new win.MutationObserver(() => { if (!anchor?.isConnected || anchor.closest("dialog") && !anchor.closest("dialog").open) hide(); });
-    observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+    observer = new win.MutationObserver(() => { if (!anchor?.isConnected || anchor.closest("dialog") && !anchor.closest("dialog").open) hide(); else show(anchor); });
+    observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-preview-value", "data-preview-summary"] });
   }
   const previewAt = (target) => target instanceof win.Element ? target.closest("[data-preview-label]") : null;
   const inside = (target) => target instanceof win.Node && (anchor?.contains(target) || tooltip.contains(target));

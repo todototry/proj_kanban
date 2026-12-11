@@ -27,7 +27,7 @@
         <div class="board-filters">
           <label class="search-box"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="Find a task…" aria-label="Find a task" autocomplete="off"></label>
           <select id="priority-filter" class="filter-select" aria-label="Filter by priority">
-            <option value="">All priorities</option><option value="1">High priority</option><option value="2">Mid priority</option><option value="3">Low priority</option>
+            <option value="">All priorities</option><option value="0">Very high priority</option><option value="1">High priority</option><option value="2">Medium priority</option><option value="3">Low priority</option>
           </select>
           <select id="mobile-status" class="filter-select mobile-status" aria-label="Show status column">
             <option value="backlog">Backlog</option><option value="todo" selected>Input</option><option value="doing">In progress</option><option value="blocked">Blocked</option><option value="done">Deliver</option><option value="archived">Archived</option>
@@ -40,6 +40,7 @@
       <section id="today-panel" class="focus-panel" aria-labelledby="today-title">
         <div class="focus-header">
           <div class="focus-heading"><span id="today-icon" class="focus-icon" aria-hidden="true"></span><div><h2 id="today-title">Today focus <span id="today-count" class="small-count">0</span></h2><p id="today-subtitle">Choose what deserves your attention today.</p></div></div>
+          <div id="today-stress" class="today-stress" aria-live="polite"></div>
           <div class="focus-actions">
             <button id="open-reviews" class="button quiet" type="button">Review history</button>
             <button id="finish-today" class="button secondary" type="button">Finish today</button>
@@ -73,7 +74,7 @@
   <dialog id="today-dialog" aria-labelledby="today-dialog-title" class="form-dialog">
     <form id="today-form" class="dialog-shell">
       <header class="dialog-header"><div><span class="eyebrow">MAKE A LITTLE ROOM</span><h2 id="today-dialog-title">Add to today</h2></div><button class="icon-button" type="button" data-dismiss="today-dialog" aria-label="Cancel adding to today">×</button></header>
-        <div class="dialog-body"><p id="today-task-name" class="dialog-note"></p><div id="today-entry-choices"></div><label>What is the main risk of starting now?<textarea name="start" rows="2" maxlength="200" required placeholder="A short note is enough."></textarea></label><label id="force-entry-label" class="checkbox-field" hidden><input name="force" type="checkbox"> Add anyway, even if it doesn't fit</label><p id="today-error" class="form-error" role="alert" hidden></p></div>
+        <div class="dialog-body"><p id="today-task-name" class="dialog-note"></p><label id="replace-related-label" class="checkbox-field" hidden><input name="replace_related" type="checkbox"><span id="replace-related-text"></span></label><div id="today-entry-choices"></div><label id="today-risk-label">What is the main risk of starting now?<textarea name="start" rows="2" maxlength="200" required placeholder="A short note is enough."></textarea></label><label id="force-entry-label" class="checkbox-field" hidden><input name="force" type="checkbox"> Add anyway, even if it doesn't fit</label><p id="today-error" class="form-error" role="alert" hidden></p></div>
       <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="today-dialog">Cancel</button><button class="button primary" type="submit">Add to today</button></footer>
     </form>
   </dialog>

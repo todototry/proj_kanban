@@ -5,7 +5,11 @@ export const COLUMNS = [
   { id: "doing", name: "In progress" }, { id: "blocked", name: "Blocked" },
   { id: "done", name: "Deliver" }, { id: "archived", name: "Archived" },
 ];
-export const PRIORITIES = [{ id: 1, label: "High" }, { id: 2, label: "Mid" }, { id: 3, label: "Low" }];
+export const PRIORITIES = [{ id: 0, label: "Very high" }, { id: 1, label: "High" }, { id: 2, label: "Medium" }, { id: 3, label: "Low" }];
+export const STRESS_LEVELS = [
+  { id: "low", label: "Low", max: 3 }, { id: "medium", label: "Medium", max: 5 },
+  { id: "high", label: "High", max: 8 }, { id: "very-high", label: "Very high", max: 10 },
+];
 export const KINDS = [
   { id: "normal", label: "Normal", hint: "No special obstacle" }, { id: "challenge", label: "Challenge", hint: "I can push it myself" },
   { id: "align", label: "Align", hint: "I need other people" }, { id: "wait", label: "Wait", hint: "Waiting for approval or access" },
@@ -41,7 +45,7 @@ export const QUESTIONS = {
 };
 
 export const stageName = (status) => COLUMNS.find((column) => column.id === status)?.name || status;
-export const priorityOf = (task) => PRIORITIES.find((item) => item.id === Number(task.priority)) || PRIORITIES[1];
+export const priorityOf = (task) => PRIORITIES.find((item) => task.priority != null && item.id === Number(task.priority)) || PRIORITIES[2];
 export function kindOf(value) {
   if (value === "challenge" || value === "挑战性") return "challenge";
   if (value === "align") return "align";
@@ -49,6 +53,39 @@ export function kindOf(value) {
   return "normal";
 }
 export const stressOf = (task) => task.stress_score != null ? Number(task.stress_score) : task.control_score != null ? 10 - Number(task.control_score) : 5;
+export const stressLevel = (score) => STRESS_LEVELS.find((level) => Number(score) <= level.max) || STRESS_LEVELS[3];
+export const progressOf = (task) => Math.max(0, Math.min(100, Number(task.progress ?? (["done", "archived"].includes(task.status) ? 100 : 0)) || 0));
+
+/** Local calendar days, not elapsed hours: DST must not change schedule pace. */
+function calendarDay(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
+  if (!match) return null;
+  const [, y, m, d] = match.map(Number), stamp = Date.UTC(y, m - 1, d);
+  return new Date(stamp).toISOString().slice(0, 10) === value ? stamp / 86400000 : null;
+}
+export function progressState(task, today = localDay()) {
+  const actual = progressOf(task);
+  const start = calendarDay(task.started_at), end = calendarDay(task.deadline), now = calendarDay(today);
+  if (start == null || end == null || now == null || end <= start) return { actual, expected: null, difference: null, state: actual === 100 ? "on-track" : "neutral", hint: `Current progress: ${actual}%\nExpected progress: Not available\nDifference: Not available` };
+  const expected = Math.round(Math.max(0, Math.min(1, (now - start) / (end - start))) * 100);
+  const difference = actual - expected;
+  const behind = actual < 100 && (now > end || actual + 5 < expected);
+  const delta = difference > 0 ? `Ahead by ${difference} percentage points` : difference < 0 ? `Behind by ${-difference} percentage points` : "On schedule · 0 percentage points";
+  return { actual, expected, difference, state: behind ? "behind" : "on-track", hint: `Current progress: ${actual}%\nExpected progress: ${expected}%\n${delta}${now > end && actual < 100 ? " · Overdue" : ""}` };
+}
+
+export function progressSummary({ actual, expected, difference }) {
+  const delta = difference == null ? "—" : `${difference > 0 ? "+" : ""}${difference}pp`;
+  return `Expected ${expected == null ? "—" : `${expected}%`} · Current ${actual}% · Δ ${delta}`;
+}
+
+export function todayStress(project) {
+  const ids = todayTaskIds(project);
+  const tasks = (project?.tasks || []).filter((task) => ids.has(task.id) && !["done", "archived"].includes(task.status));
+  const counts = STRESS_LEVELS.map((level) => tasks.filter((task) => stressLevel(stressOf(task)).id === level.id).length);
+  const total = tasks.length, high = counts[2] + counts[3];
+  return { total, high, counts, percent: total ? Math.round(high / total * 100) : null, average: total ? (tasks.reduce((sum, task) => sum + stressOf(task), 0) / total).toFixed(1) : null };
+}
 export function transitionTargets(status, rules) {
   const normal = rules?.normal_flow || [];
   const next = normal[normal.indexOf(status) + 1];
@@ -134,12 +171,23 @@ export function visibleTaskIds(tasks, { query = "", priority = "" } = {}) {
 }
 
 export function todayTaskIds(project) {
-  const roots = new Set((project?.tasks || []).filter((task) => !task.parent_id && task.status !== "archived").map((task) => task.id));
-  return new Set((project?.plate?.entries || []).filter((entry) => entry.active && roots.has(entry.task_id)).map((entry) => entry.task_id));
+  const tasks = new Map((project?.tasks || []).map((task) => [task.id, task]));
+  const ids = new Set();
+  for (const entry of project?.plate?.entries || []) {
+    const task = tasks.get(entry.task_id);
+    if (!entry.active || !task || task.status === "archived" || ids.has(task.id) || ids.has(task.parent_id) || [...ids].some((id) => tasks.get(id).parent_id === task.id)) continue;
+    ids.add(task.id);
+  }
+  return ids;
+}
+
+export function todayRelated(project, task) {
+  const ids = todayTaskIds(project);
+  return (project?.tasks || []).filter((item) => ids.has(item.id) && (item.id === task.parent_id || item.parent_id === task.id));
 }
 
 export function fieldName(key) {
   const question = Object.values(QUESTIONS).flat().find((item) => item.id === key);
-  const names = { title: "Title", description: "Notes", priority: "Priority", stress_type: "Obstacle", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
+  const names = { title: "Title", description: "Notes", priority: "Priority", progress: "Progress", stress_type: "Obstacle", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
   return question?.label || names[key] || key;
 }

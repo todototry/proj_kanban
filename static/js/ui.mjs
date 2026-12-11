@@ -18,7 +18,7 @@ export function choiceField(label, name, options, value, { inputAttrs = {}, hint
   return el("fieldset", { class: "choice-field", "aria-label": groupLabel }, [
     el("legend", { class: "choice-label" }, [label]),
     hint ? el("span", { class: "field-hint" }, [hint]) : null,
-    el("div", { class: "choice-options" }, options.map((option) => el("label", { class: "choice-option", title: option.hint }, [
+    el("div", { class: "choice-options" }, options.map((option) => el("label", { class: `choice-option${name === "priority" ? ` p${option.id}` : ""}`, title: option.hint }, [
       el("input", { ...inputAttrs, type: "radio", class: "choice-input", name, value: String(option.id), checked: String(option.id) === String(value) }),
       el("span", { class: "choice-button" }, [option.label]),
     ]))),

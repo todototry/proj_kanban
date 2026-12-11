@@ -8,6 +8,7 @@ import argparse
 import json
 import sys
 import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -24,7 +25,10 @@ def seed():
     checks.update({"class": "decided", "check": "yes", "when": main.today_iso()})
     tasks = [
         {"id": task_id, "title": title, "status": status, "parent_id": None,
-         "priority": 2, "stress_type": "normal", "stress_score": 5,
+         "priority": index % 4, "stress_type": ["challenge", "normal", "wait", "align"][index], "stress_score": [3, 5, 8, 9][index],
+         "progress": [60, 40, 20, 0][index],
+         "started_at": (date.today() - timedelta(days=5)).isoformat(),
+         "deadline": (date.today() + timedelta(days=5)).isoformat(),
          "checks": dict(checks), "action_log": [], "sort_order": index}
         for index, (task_id, title, status) in enumerate([
             ("doing", "Native drag regression", "doing"),
@@ -33,9 +37,10 @@ def seed():
             ("backlog", "An idea for later", "backlog"),
         ])
     ]
+    tasks.append({**tasks[1], "id": "child", "title": "Validate the change", "parent_id": "todo", "priority": 1, "stress_score": 9, "progress": 30})
     return {"settings": dict(main.DEFAULT_SETTINGS), "projects": [
         {"id": "browser", "name": "Isolated browser checks", "tasks": tasks,
-         "plate": {"closed": False, "entries": [], "reviews": []}},
+         "plate": {"closed": False, "entries": [{"task_id": task_id, "active": True} for task_id in ("doing", "child")], "reviews": []}},
     ]}
 
 

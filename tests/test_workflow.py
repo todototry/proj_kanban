@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 import main
 
@@ -26,6 +27,7 @@ def task(task_id="t1", status="doing", parent_id=None):
     return {
         "id": task_id, "title": task_id, "status": status, "parent_id": parent_id,
         "stress_type": "normal", "stress_score": 5, "priority": 2,
+        "progress": 100 if status in ("done", "archived") else 0,
         "checks": {}, "action_log": [], "sort_order": 0,
         "created_at": "2026-12-11T09:00:00+08:00",
         "updated_at": "2026-12-11T09:00:00+08:00",
@@ -132,12 +134,12 @@ class WorkflowTests(unittest.TestCase):
         self.write()
         self.assertEqual(self.move("archived")["projects"][0]["tasks"][0]["status"], "archived")
 
-    def test_nesting_a_planned_root_ends_today_reference(self):
+    def test_nesting_a_planned_root_keeps_today_reference(self):
         self.document["projects"][0]["tasks"].append(task("parent"))
         self.active_today()
         result = self.move("doing", parent_id="parent")
         self.assertEqual(result["projects"][0]["tasks"][0]["parent_id"], "parent")
-        self.assertFalse(result["projects"][0]["plate"]["entries"][0]["active"])
+        self.assertTrue(result["projects"][0]["plate"]["entries"][0]["active"])
 
     def test_moving_a_child_to_another_column_makes_it_top_level(self):
         self.document["projects"][0]["tasks"] = [task("parent", "todo"), task("t1", "todo", "parent")]
@@ -209,11 +211,86 @@ class WorkflowTests(unittest.TestCase):
                 fit="no", conflict="no", start="Risk", new_status="done", checks=answers("done")))
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
 
-    def test_child_cannot_enter_today_independently(self):
+    def test_child_can_enter_and_leave_today_without_detaching(self):
         self.document["projects"][0]["tasks"] = [task("parent"), task("t1", "doing", "parent")]
         self.write()
+        result = main.enter_plate("t1", main.PlateIn(fit="yes", conflict="no", start="Risk"))
+        self.assertEqual(result["projects"][0]["tasks"][1]["parent_id"], "parent")
+        self.assertTrue(result["projects"][0]["plate"]["entries"][0]["active"])
+        result = main.leave_plate("t1", main.PlateLeave())
+        self.assertEqual(result["projects"][0]["tasks"][1]["parent_id"], "parent")
+        self.assertFalse(result["projects"][0]["plate"]["entries"][0]["active"])
+
+    def test_child_cannot_change_parent_status_through_today(self):
+        self.document["projects"][0]["tasks"] = [task("parent"), task("t1", "doing", "parent")]
+        self.write()
+        before = main.DATA_PATH.read_bytes()
         with self.assertRaises(HTTPException):
-            main.enter_plate("t1", main.PlateIn(fit="yes", conflict="no", start="Risk"))
+            main.enter_plate("t1", main.PlateIn(fit="yes", conflict="no", start="Risk", new_status="done", checks=answers("done")))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_related_today_entries_require_explicit_atomic_replacement(self):
+        self.document["projects"][0]["tasks"] = [task("t1"), task("child", "doing", "t1"), task("sibling", "doing", "t1")]
+        self.active_today()
+        before = main.DATA_PATH.read_bytes()
+        with self.assertRaises(HTTPException):
+            main.enter_plate("child", main.PlateIn(fit="yes", conflict="no", start="Risk"))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        result = main.enter_plate("child", main.PlateIn(fit="yes", conflict="no", start="Risk", replace_related=True))
+        self.assertEqual([entry["task_id"] for entry in result["projects"][0]["plate"]["entries"] if entry["active"]], ["child"])
+        main.enter_plate("sibling", main.PlateIn(fit="yes", conflict="no", start="Risk"))
+        before = main.DATA_PATH.read_bytes()
+        with self.assertRaises(HTTPException):
+            main.enter_plate("t1", main.PlateIn(fit="no", conflict="no", start="Risk", replace_related=True))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        result = main.enter_plate("t1", main.PlateIn(fit="yes", conflict="no", start="Risk", replace_related=True))
+        self.assertEqual([entry["task_id"] for entry in result["projects"][0]["plate"]["entries"] if entry["active"]], ["t1"])
+        self.assertEqual([item["parent_id"] for item in result["projects"][0]["tasks"]], [None, "t1", "t1"])
+
+    def test_progress_migration_preserves_priority_and_is_idempotent(self):
+        for status in ("doing", "done", "archived"):
+            item = task(status=status)
+            item.pop("progress")
+            self.assertTrue(main.migrate_task(item))
+            self.assertEqual(item["progress"], 100 if status in ("done", "archived") else 0)
+            self.assertEqual(item["priority"], 2)
+            self.assertFalse(main.migrate_task(item))
+
+    def test_progress_is_saved_logged_and_does_not_skip_checks(self):
+        result = main.patch_task("t1", main.TaskPatch(progress=100, priority=0, record_log=True))
+        item = result["projects"][0]["tasks"][0]
+        self.assertEqual(item["status"], "doing")
+        self.assertEqual(item["progress"], 100)
+        self.assertEqual(item["priority"], 0)
+        self.assertTrue(any(row["field_name"] == "progress" for row in item["action_log"]))
+        result = main.patch_task("t1", main.TaskPatch(progress=40))
+        result = self.move("done", answers("done"))
+        self.assertEqual(result["projects"][0]["tasks"][0]["progress"], 100)
+
+    def test_new_tasks_default_to_medium_and_zero_progress(self):
+        result = main.create_task(main.TaskIn(project_id="p1", title="New"))
+        item = result["projects"][0]["tasks"][-1]
+        self.assertEqual((item["priority"], item["progress"]), (2, 0))
+
+    def test_progress_and_priority_validation(self):
+        for progress in (-1, 101, None, 2.5):
+            with self.subTest(progress=progress), self.assertRaises(ValidationError):
+                main.TaskPatch(progress=progress)
+        for priority in (-1, 4):
+            with self.subTest(priority=priority), self.assertRaises(ValidationError):
+                main.TaskPatch(priority=priority)
+
+    def test_reordering_does_not_overwrite_completion(self):
+        self.document["projects"][0]["tasks"] = [{**task(status="done"), "progress": 80}]
+        self.write()
+        result = self.move("done")
+        self.assertEqual(result["projects"][0]["tasks"][0]["progress"], 80)
+
+    def test_priority_zero_sorts_before_high(self):
+        items = [{**task("high"), "priority": 1}, {**task("urgent"), "priority": 0}]
+        for item in items:
+            item.pop("sort_order")
+        self.assertEqual([item["id"] for item in main.ordered_siblings(items, "doing", None)], ["urgent", "high"])
 
     def test_deleting_a_parent_deletes_children_and_ends_today_history(self):
         self.document["projects"][0]["tasks"].append(task("child", "doing", "t1"))
