@@ -1,16 +1,17 @@
 import { api, createStore } from "./api.mjs";
-import { el, icon, createMenu, openDialog, showError, submitDialog } from "./ui.mjs";
+import { el, icon, choiceField, createMenu, openDialog, showError, submitDialog } from "./ui.mjs";
 import { COLUMNS, stageName, moveQuestions, questionField, readChecks, transitionAllowed, transitionTargets, todayTaskIds, visibleTaskIds, fieldName } from "./workflow.mjs";
 import { createBoard, statusLabel } from "./board.mjs";
 import { createTaskDetail } from "./task-detail.mjs";
+import { createCheckTooltips } from "./check-tooltip.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
 function stored(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function remember(key, value) { try { localStorage.setItem(key, value); } catch { /* Storage preferences are optional; task data lives on the server. */ } }
 const store = createStore();
-let currentId = stored(KEYS.project), showBacklog = stored(KEYS.backlog) === "open", showArchived = stored(KEYS.archive) === "open";
-let folded = stored(KEYS.today) === "closed", mobileStatus = stored(KEYS.status) || "todo";
+let currentId = stored(KEYS.project), showBacklog = stored(KEYS.backlog) !== "closed", showArchived = stored(KEYS.archive) === "open";
+let folded = stored(KEYS.today) !== "open", mobileStatus = stored(KEYS.status) || "todo";
 if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "todo";
 let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null;
 const filters = { query: "", priority: "" };
@@ -30,11 +31,13 @@ function notify(error = null, retry = null) {
 }
 async function safe(action) { try { return await action(); } catch (error) { notify(error); return false; } }
 const menu = createMenu($("context-menu"));
-const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
-const detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onDelete: openDeleteTask, onHistory: showTaskHistory });
+createCheckTooltips();
+const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
+const detail = createTaskDetail({ store, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onDelete: openDeleteTask, onHistory: showTaskHistory });
 
 function applyFold() {
   $("today-content").hidden = folded;
+  $("today-panel").classList.toggle("is-folded", folded);
   $("fold-today").setAttribute("aria-expanded", String(!folded));
   $("fold-today").setAttribute("aria-label", folded ? "Expand today focus" : "Collapse today focus");
   $("fold-today").replaceChildren(icon("chevron"));
@@ -45,7 +48,6 @@ function render() {
   if (!project()) currentId = store.state.projects[0]?.id || null;
   const current = project();
   remember(KEYS.project, currentId || "");
-  $("project-title").textContent = current?.name || "Project board";
   document.title = current ? `${current.name} · Project board` : "Project board";
   const tasks = current?.tasks || [];
   const active = tasks.filter((task) => !["done", "archived"].includes(task.status));
@@ -60,7 +62,6 @@ function render() {
     tabs.append(tab);
   }
   tabs.scrollLeft = scroll;
-  $("new-task-button").disabled = !current || !store.workflow;
   $("project-menu-button").disabled = !current;
   $("toggle-backlog").setAttribute("aria-pressed", String(showBacklog));
   $("toggle-archive").setAttribute("aria-pressed", String(showArchived));
@@ -69,7 +70,7 @@ function render() {
   $("mobile-status").value = mobileStatus;
   $("today-panel").hidden = !current;
   $("today-count").textContent = planned.size;
-  $("today-subtitle").textContent = current?.plate?.closed ? "A small review, a fresh start when you need it." : "Today's tasks keep their status. Drag between columns to change it.";
+  $("today-subtitle").textContent = current?.plate?.closed ? "Finished · Start again when ready" : "Drag here to plan · Tasks keep their status";
   $("finish-today").hidden = !current || Boolean(current.plate?.closed);
   $("reopen-today").hidden = !current?.plate?.closed;
   board.render({ project: current, rules: store.workflow, filters, showBacklog, showArchived, mobileStatus });
@@ -173,6 +174,10 @@ async function openToday(id, options = {}) {
   }
   todayAction = { id, status, checks };
   $("today-form").reset(); showError("today-error");
+  $("today-entry-choices").replaceChildren(
+    choiceField("Fits today's capacity?", "fit", [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }], "yes"),
+    choiceField("Conflicts with another commitment?", "conflict", [{ id: "no", label: "No" }, { id: "yes", label: "Yes" }], "no"),
+  );
   $("today-form").elements.start.required = true;
   $("today-task-name").textContent = `A little room for “${task.title}”. ${status === task.status ? `It keeps its ${stageName(task.status)} status.` : `Confirming also moves it to ${stageName(status)}. Until then, nothing changes.`} These answers belong to this entry, not to the task's permanent notes.`;
   $("force-entry-label").hidden = !store.state.settings?.plate_force;
@@ -304,6 +309,7 @@ $("finish-form").addEventListener("submit", (event) => {
 $("reopen-today").addEventListener("click", () => safe(() => store.mutate(`/api/projects/${encodeURIComponent(currentId)}/plate/open`, { method: "POST" })));
 $("open-reviews").addEventListener("click", showReviews);
 $("fold-today").addEventListener("click", () => { folded = !folded; remember(KEYS.today, folded ? "closed" : "open"); applyFold(); });
+$("today-panel").querySelector(".focus-heading").addEventListener("click", () => $("fold-today").click());
 $("today-panel").addEventListener("dragover", () => { if (folded) { folded = false; remember(KEYS.today, "open"); applyFold(); } });
 
 function openSettings() {
@@ -326,7 +332,8 @@ $("backup-button").addEventListener("click", async () => {
   finally { $("backup-button").disabled = false; }
 });
 
-$("new-task-button").addEventListener("click", () => openCreate("task"));
+$("backlog-icon").append(icon("folder", 14));
+$("archive-icon").append(icon("archive", 14));
 $("new-project-button").addEventListener("click", () => openCreate("project"));
 $("open-settings").replaceChildren(icon("settings"));
 $("open-settings").addEventListener("click", openSettings);
@@ -364,6 +371,6 @@ for (const dialog of document.querySelectorAll("dialog:not(#task-detail)")) {
 store.subscribe(() => { menu.close(); notify(); render(); });
 async function boot() {
   try { await store.load(); }
-  catch (error) { $("board").setAttribute("aria-busy", "false"); $("new-task-button").disabled = true; notify(error, boot); }
+  catch (error) { $("board").setAttribute("aria-busy", "false"); notify(error, boot); }
 }
 boot();

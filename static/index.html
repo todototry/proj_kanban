@@ -10,30 +10,19 @@
 </head>
 <body>
   <div class="app">
-    <header class="workspace-header">
-      <div class="workspace-title">
-        <span class="eyebrow">YOUR WORKSPACE</span>
-        <h1 id="project-title">Project board</h1>
-        <p id="project-summary" class="workspace-subtitle">A little space to see what matters.</p>
-      </div>
-      <div class="header-actions">
-        <span class="local-note"><span class="local-dot"></span> Local workspace</span>
-        <button id="open-settings" type="button" class="icon-button" aria-label="Settings" title="Settings"></button>
-        <button id="new-task-button" type="button" class="button primary"><span aria-hidden="true">＋</span> New task</button>
-      </div>
-    </header>
-
     <nav class="project-nav" aria-label="Projects">
       <div id="project-tabs" class="project-tabs"></div>
       <button id="new-project-button" class="button quiet new-project" type="button">＋ New project</button>
       <button id="project-menu-button" class="icon-button" type="button" aria-label="Project actions" aria-haspopup="menu" aria-expanded="false" title="Project actions"></button>
+      <button id="open-settings" type="button" class="icon-button" aria-label="Settings" title="Settings"></button>
     </nav>
 
     <main class="main">
       <div class="board-toolbar">
+        <p id="project-summary" class="project-summary" aria-live="polite"></p>
         <div class="view-switches" aria-label="Board columns">
-          <button id="toggle-backlog" class="button quiet" type="button" aria-pressed="false">Backlog <span id="backlog-count" class="small-count">0</span></button>
-          <button id="toggle-archive" class="button quiet" type="button" aria-pressed="false">Archive <span id="archive-count" class="small-count">0</span></button>
+          <button id="toggle-backlog" class="button quiet column-switch" type="button" aria-label="Show or hide Backlog" title="Show or hide Backlog" aria-pressed="false"><span id="backlog-icon" aria-hidden="true"></span><span id="backlog-count" class="small-count">0</span></button>
+          <button id="toggle-archive" class="button quiet column-switch" type="button" aria-label="Show or hide Archive" title="Show or hide Archive" aria-pressed="false"><span id="archive-icon" aria-hidden="true"></span><span id="archive-count" class="small-count">0</span></button>
         </div>
         <div class="board-filters">
           <label class="search-box"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="Find a task…" aria-label="Find a task" autocomplete="off"></label>
@@ -60,7 +49,6 @@
         </div>
         <div id="today-content"><div id="today-list" class="focus-list" aria-label="Today's tasks"></div></div>
       </section>
-      <footer class="workspace-footer"><span>One step at a time.</span><span>Drag to move · Open a card for the details</span></footer>
     </main>
   </div>
 
@@ -68,9 +56,9 @@
 
   <dialog id="task-detail" class="task-dialog" aria-labelledby="detail-title">
     <div class="dialog-shell">
-      <header class="dialog-header"><div><span id="detail-stage" class="eyebrow"></span><h2 id="detail-title">Task details</h2></div><button id="detail-close" class="icon-button" type="button" aria-label="Save and close task"></button></header>
+      <header class="dialog-header"><h2 id="detail-title" class="sr-only">Task details</h2><button id="detail-history" class="icon-button" type="button" aria-label="Task history" title="Task history"></button><button id="detail-close" class="icon-button" type="button" aria-label="Save and close task" title="Save and close"></button></header>
       <form id="detail-form" class="detail-form"></form>
-      <footer class="detail-footer"><div class="save-feedback"><span id="save-status" role="status" aria-live="polite">Saved</span><button id="retry-save" class="text-button" type="button" hidden>Retry</button></div><div class="dialog-actions"><button id="detail-history" class="button quiet" type="button">History</button><button id="detail-done" class="button primary" type="button">Save & close</button></div></footer>
+      <footer class="detail-footer"><div class="save-feedback"><span id="save-status" role="status" aria-live="polite">Saved</span><button id="retry-save" class="text-button" type="button" hidden>Retry</button></div><div class="dialog-actions"><button id="detail-done" class="button primary" type="button">Save & close</button></div></footer>
     </div>
   </dialog>
 
@@ -85,7 +73,7 @@
   <dialog id="today-dialog" aria-labelledby="today-dialog-title" class="form-dialog">
     <form id="today-form" class="dialog-shell">
       <header class="dialog-header"><div><span class="eyebrow">MAKE A LITTLE ROOM</span><h2 id="today-dialog-title">Add to today</h2></div><button class="icon-button" type="button" data-dismiss="today-dialog" aria-label="Cancel adding to today">×</button></header>
-      <div class="dialog-body"><p id="today-task-name" class="dialog-note"></p><label>Does it fit today's capacity?<select name="fit"><option value="yes">Yes, there is room</option><option value="no">Not really</option></select></label><label>Does it conflict with another commitment?<select name="conflict"><option value="no">No conflict</option><option value="yes">Yes, there is a conflict</option></select></label><label>What is the main risk of starting now?<textarea name="start" rows="3" maxlength="200" required placeholder="A short note is enough."></textarea></label><label id="force-entry-label" class="checkbox-field" hidden><input name="force" type="checkbox"> Add anyway, even if it doesn't fit</label><p id="today-error" class="form-error" role="alert" hidden></p></div>
+        <div class="dialog-body"><p id="today-task-name" class="dialog-note"></p><div id="today-entry-choices"></div><label>What is the main risk of starting now?<textarea name="start" rows="2" maxlength="200" required placeholder="A short note is enough."></textarea></label><label id="force-entry-label" class="checkbox-field" hidden><input name="force" type="checkbox"> Add anyway, even if it doesn't fit</label><p id="today-error" class="form-error" role="alert" hidden></p></div>
       <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="today-dialog">Cancel</button><button class="button primary" type="submit">Add to today</button></footer>
     </form>
   </dialog>

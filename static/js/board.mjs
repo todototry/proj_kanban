@@ -1,5 +1,5 @@
 import { el, icon } from "./ui.mjs";
-import { COLUMNS, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, sortTasks, visibleTaskIds, todayTaskIds, transitionAllowed } from "./workflow.mjs";
+import { COLUMNS, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, sortTasks, visibleTaskIds, todayTaskIds, transitionAllowed } from "./workflow.mjs";
 
 export function statusLabel(status) {
   return el("span", { class: "status-label" }, [el("span", { class: `status-dot ${status}` }), stageName(status)]);
@@ -26,13 +26,17 @@ function cardView(task, { today = false, planned = false, rules }) {
   const priority = priorityOf(task);
   const kind = kindOf(task.stress_type);
   const card = el("article", {
-    class: "card", draggable: true, tabindex: "0", "data-task-id": task.id,
+    class: `card p${priority.id}`, draggable: true, tabindex: "0", "data-task-id": task.id,
     "data-parent-id": task.parent_id || "", "data-source": today ? "today" : "board",
     "aria-label": `${task.title}. ${stageName(task.status)}. ${priority.label} priority. Open task details.`,
     "aria-haspopup": "dialog",
   });
   const menu = el("button", { type: "button", class: "icon-button card-menu", "data-action": "menu", "aria-label": `Actions for ${task.title}`, "aria-haspopup": "menu", "aria-expanded": "false" }, [icon("more")]);
-  card.append(el("div", { class: "card-heading" }, [el("h3", { class: "card-title" }, [task.title]), menu]));
+  const todayButton = !today && !planned && !task.parent_id && task.status !== "archived" ? el("button", {
+    type: "button", class: "card-today", "data-action": "toggle-today", "aria-pressed": false,
+    "aria-label": `Add ${task.title} to today`, title: "Add to today",
+  }, [icon("sun", 14)]) : null;
+  card.append(el("div", { class: "card-heading" }, [todayButton, el("h3", { class: "card-title" }, [task.title]), menu]));
   if (task.block_reason && !today) card.append(el("p", { class: "card-note", title: task.block_reason }, [task.block_reason]));
   const meta = el("div", { class: "card-meta" }, [el("span", { class: `priority-mark p${priority.id}`, title: `${priority.label} priority` }, [el("span", { class: "priority-dot", "aria-hidden": "true" }), priority.label])]);
   if (today) meta.append(statusLabel(task.status));
@@ -43,22 +47,27 @@ function cardView(task, { today = false, planned = false, rules }) {
   const bottom = el("div", { class: "card-bottom" });
   const questions = questionsFor(task.status, rules);
   if (questions.length && !today) {
-    const filled = questions.filter((item) => String(task.checks?.[item.id] || "").trim()).length;
-    bottom.append(el("button", { type: "button", class: `check-summary${filled === questions.length ? " ready" : ""}`, "data-action": "checks", title: "View this stage's questions" }, [`${filled}/${questions.length} checks${filled === questions.length ? " ready" : ""}`]));
+    for (const item of questions) {
+      const preview = checkPreview(item, task.checks?.[item.id]);
+      bottom.append(el("button", { type: "button", class: `check-tag ${preview.filled ? "filled" : "empty"}`, "data-action": "checks", "data-check-id": item.id, "data-preview-label": item.label, "data-preview-hint": item.hint, "data-preview-value": preview.value, "aria-label": `${item.label}: ${preview.value}. ${item.hint}` }, [item.label, el("span", { class: "tag-value", "aria-hidden": "true" }, [preview.filled ? preview.value.length <= 12 ? preview.value : "…" : "—"])]));
+    }
   }
-  if (planned && !today) bottom.append(el("span", { class: "today-mark" }, [icon("sun", 11), "Today"]));
+  if (planned && !today) bottom.append(el(task.parent_id ? "span" : "button", { class: "today-mark", ...(!task.parent_id ? { type: "button", "data-action": "toggle-today", "aria-pressed": true, "aria-label": `Remove ${task.title} from today`, title: "Planned for today · Click to remove" } : {}) }, [icon("sun", 11), "Today"]));
   if (today) bottom.append(el("button", { type: "button", class: "check-summary", "data-action": "remove-today", "aria-label": `Remove ${task.title} from today` }, ["Remove from today"]));
   if (bottom.childNodes.length) card.append(bottom);
   return card;
 }
 
-export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError }) {
+export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onToday = () => {}, onDragStart = () => {} }) {
   let view = null;
   let drag = null;
   let suppressClickUntil = 0;
   const expanded = new Set();
 
   function render(next) {
+    const previousProject = view?.project?.id;
+    const scrolls = new Map([...board.querySelectorAll(".column")].map((column) => [column.dataset.status, column.querySelector(".cards")?.scrollTop || 0]));
+    const todayScroll = [todayList.scrollLeft, todayList.scrollTop];
     view = next;
     const { project, rules, filters, showBacklog, showArchived, mobileStatus } = next;
     const tasks = project?.tasks || [];
@@ -103,6 +112,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       if (!shown.length) cards.append(el("div", { class: "column-empty" }, [el("p", {}, [filtered ? "No matching tasks" : "A little breathing room"]), el("span", {}, [filtered ? "Try another search or priority." : "Drop a task here when it's ready."])]));
       section.append(cards);
       board.append(section);
+      if (previousProject === project.id) cards.scrollTop = scrolls.get(column.id) || 0;
     }
     todayList.replaceChildren();
     if (project.plate?.closed) {
@@ -118,6 +128,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
         ]));
       }
     }
+    if (previousProject === project.id) { todayList.scrollLeft = todayScroll[0]; todayList.scrollTop = todayScroll[1]; }
   }
 
   const click = (event) => {
@@ -129,9 +140,10 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     if (!card) return;
     const id = card.dataset.taskId;
     if (action?.dataset.action === "menu") onMenu(id, action);
+    else if (action?.dataset.action === "toggle-today") Promise.resolve(onToday(id, !todayTaskIds(view.project).has(id))).catch(onError);
     else if (action?.dataset.action === "children") { expanded.has(id) ? expanded.delete(id) : expanded.add(id); render(view); }
     else if (action?.dataset.action === "remove-today") Promise.resolve(onDrop({ id, removeToday: true, status: view.project.tasks.find((task) => task.id === id).status })).catch(onError);
-    else onOpen(id, { checks: action?.dataset.action === "checks" });
+    else onOpen(id, { checks: action?.dataset.action === "checks", checkId: action?.dataset.checkId });
   };
   for (const host of [board, todayList]) {
     host.addEventListener("click", click);
@@ -190,6 +202,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     event.dataTransfer.setData("text/plain", drag.id);
     event.dataTransfer.effectAllowed = "move";
     card.classList.add("is-dragging");
+    onDragStart();
   });
   document.querySelector(".main").addEventListener("dragover", (event) => {
     const plan = dropPlan(event);

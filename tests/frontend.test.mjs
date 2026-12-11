@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createStore } from "../static/js/api.mjs";
 import { createSaveSession } from "../static/js/task-detail.mjs";
 import { dropIntent, todayGroups } from "../static/js/board.mjs";
-import { COLUMNS, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, questionsFor, readChecks } from "../static/js/workflow.mjs";
+import { COLUMNS, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, questionsFor, checkPreview, readChecks } from "../static/js/workflow.mjs";
 
 const rules = {
   normal_flow: ["backlog", "todo", "doing", "done", "archived"],
@@ -11,6 +11,18 @@ const rules = {
   check_fields: Object.fromEntries(Object.entries(QUESTIONS).map(([stage, items]) => [stage, items.map((item) => item.id)])),
 };
 const draft = (title = "Original") => ({ title, description: "", checks: { ship: "First" } });
+
+test("check previews contain explanations and complete values, not history", () => {
+  const text = "Full scope\n" + "A long answer. ".repeat(100);
+  const preview = checkPreview(QUESTIONS.todo[1], text);
+  assert.equal(preview.filled, true);
+  assert.equal(preview.value, text.trim());
+  assert.ok(preview.tooltip.includes(text.trim()));
+  assert.ok(preview.tooltip.includes(QUESTIONS.todo[1].hint));
+  assert.equal(checkPreview(QUESTIONS.todo[0], "decided").value, "Decided work");
+  assert.equal(checkPreview(QUESTIONS.todo[1], "  ").filled, false);
+  assert.equal(checkPreview(QUESTIONS.todo[1], "").value, "Not answered");
+});
 
 test("normal delivery does not require a Blocked detour", () => {
   assert.equal(transitionAllowed("doing", "done", rules), true);

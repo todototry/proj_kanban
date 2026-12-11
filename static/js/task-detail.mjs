@@ -1,5 +1,5 @@
 import { el, icon, choiceField } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, questionsFor, questionField, readChecks, transitionTargets, formatDay } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, questionsFor, checkPreview, questionField, readChecks } from "./workflow.mjs";
 
 const clone = (value) => structuredClone(value);
 const keyOf = (value) => JSON.stringify(value);
@@ -59,7 +59,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onMove, onToday, onDelete, onHistory }) {
+export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -67,7 +67,10 @@ export function createTaskDetail({ store, onMove, onToday, onDelete, onHistory }
   const closeButton = document.getElementById("detail-close");
   const doneButton = document.getElementById("detail-done");
   closeButton.append(icon("x"));
+  document.getElementById("detail-history").append(icon("history"));
   let session = null, taskId = null, closing = false, baseChecks = {};
+  let editedChecks = new Set();
+  let selectCheck = () => {}, refreshChecks = () => {};
 
   const showStatus = (status, error) => {
     statusNode.dataset.status = status;
@@ -80,7 +83,7 @@ export function createTaskDetail({ store, onMove, onToday, onDelete, onHistory }
       title: fields.title.value.trim(), description: fields.description.value.trim(), block_reason: fields.block_reason.value.trim(),
       priority: Number(fields.priority.value), stress_type: fields.stress_type.value, stress_score: Number(fields.stress_score.value),
       started_at: fields.started_at.value || null, deadline: fields.deadline.value || null, ticket_url: fields.ticket_url.value.trim(),
-      checks: { ...baseChecks, ...readChecks(form) },
+      checks: { ...baseChecks, ...Object.fromEntries(Object.entries(readChecks(form)).filter(([id, value]) => id in baseChecks || value || editedChecks.has(id))) },
     };
   }
   async function commit() {
@@ -97,7 +100,7 @@ export function createTaskDetail({ store, onMove, onToday, onDelete, onHistory }
     closeButton.disabled = true;
     form.inert = true;
     form.setAttribute("aria-busy", "true");
-    const footerButtons = [...dialog.querySelectorAll(".detail-footer button")];
+    const footerButtons = [...dialog.querySelectorAll(".detail-footer button, #detail-history")];
     footerButtons.forEach((button) => { button.disabled = true; });
     try {
       if (!await commit()) return false;
@@ -115,28 +118,20 @@ export function createTaskDetail({ store, onMove, onToday, onDelete, onHistory }
   async function afterClose(action) { const id = taskId; if (await close({ restoreFocus: false })) await action(id); }
   async function history(field = null) { if (await commit()) onHistory(taskId, field); }
 
-  async function open(id, { checks = false } = {}) {
-    if (taskId === id && dialog.open) { form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus(); return; }
+  async function open(id, { checks = false, checkId = null } = {}) {
+    if (taskId === id && dialog.open) { if (checkId) selectCheck(checkId); else form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus(); return; }
     if (dialog.open && !await close({ restoreFocus: false })) return;
     const task = store.task(id);
     if (!task) return;
     taskId = id;
     const initial = taskPayload(task);
     baseChecks = initial.checks;
+    editedChecks = new Set();
     form.replaceChildren();
-    document.getElementById("detail-stage").textContent = stageName(task.status);
-    document.getElementById("detail-title").textContent = "Task details";
-    form.append(el("label", {}, [el("span", { class: "eyebrow" }, ["WHAT NEEDS TO HAPPEN"]), el("textarea", { class: "detail-title-input", name: "title", rows: 2, maxlength: 200, required: true, "aria-label": "Task title" }, [initial.title])]));
-    const targets = new Set(transitionTargets(task.status, store.workflow).map((target) => target.id));
-    const statuses = el("div", { class: "choice-options" });
-    for (const column of COLUMNS) {
-      const current = column.id === task.status;
-      const available = current || targets.has(column.id);
-      const button = el("button", { type: "button", class: "choice-button", "data-status": column.id, "aria-pressed": current, disabled: !available, title: current ? "Current status" : available ? `Review and confirm a move to ${column.name}` : `Not available from ${stageName(task.status)}. Use the next workflow step.` }, [column.name]);
-      if (!current && available) button.addEventListener("click", () => { afterClose((savedId) => onMove(savedId, column.id)); });
-      statuses.append(button);
-    }
-    form.append(el("fieldset", { class: "choice-field" }, [el("legend", { class: "choice-label" }, ["Status"]), statuses]));
+    form.append(el("div", { class: "detail-heading" }, [el("textarea", { class: "detail-title-input", name: "title", rows: 1, maxlength: 200, required: true, "aria-label": "Task title" }, [initial.title]), el("span", { class: "detail-status", "data-current-status": task.status }, [el("span", { class: `status-dot ${task.status}`, "aria-hidden": "true" }), stageName(task.status)])]));
+    const properties = el("section", { class: "detail-properties", "aria-label": "Task properties" });
+    const checkSection = el("section", { class: "detail-checks", "aria-label": "All task checks" });
+    form.append(el("div", { class: "detail-layout" }, [properties, checkSection]));
     const tools = el("div", { class: "detail-tools" });
     if (!task.parent_id && task.status !== "archived") {
       const planned = (store.state.projects.find((project) => project.tasks?.some((item) => item.id === id))?.plate?.entries || []).some((entry) => entry.active && entry.task_id === id);
@@ -147,33 +142,78 @@ export function createTaskDetail({ store, onMove, onToday, onDelete, onHistory }
     const remove = el("button", { type: "button", class: "button quiet danger-link" }, ["Delete task"]);
     remove.addEventListener("click", () => { afterClose(onDelete); });
     tools.append(remove);
-    form.append(tools);
+    properties.append(tools);
     const scoreInput = el("input", { type: "range", name: "stress_score", min: 0, max: 10, value: initial.stress_score, "aria-label": "Stress score" });
     const score = el("output", {}, [String(initial.stress_score)]);
     scoreInput.addEventListener("input", () => { score.value = scoreInput.value; });
-    form.append(el("div", { class: "detail-grid" }, [choiceField("Priority", "priority", PRIORITIES, initial.priority), choiceField("What is in the way?", "stress_type", KINDS, initial.stress_type), textField("Start date", "started_at", initial.started_at, { type: "date" }), textField("Due date", "deadline", initial.deadline, { type: "date" }), el("label", {}, ["Stress · 0 is light, 10 is heavy", el("span", { class: "range-field" }, [scoreInput, score])]), textField("Ticket link", "ticket_url", initial.ticket_url, { type: "url", maxlength: 500, placeholder: "https://…" })]));
-    form.append(el("label", {}, ["Obstacle note", el("textarea", { name: "block_reason", rows: 2, maxlength: 500, placeholder: "Only if something is in the way." }, [initial.block_reason])]));
+    properties.append(el("div", { class: "detail-grid" }, [choiceField("Priority", "priority", PRIORITIES, initial.priority), choiceField("Obstacle", "stress_type", KINDS, initial.stress_type), textField("Start date", "started_at", initial.started_at, { type: "date" }), textField("Due date", "deadline", initial.deadline, { type: "date" }), el("label", {}, ["Stress · 0–10", el("span", { class: "range-field" }, [scoreInput, score])]), textField("Ticket link", "ticket_url", initial.ticket_url, { type: "url", maxlength: 500, placeholder: "https://…" })]));
+    properties.append(el("label", {}, ["Obstacle note", el("textarea", { name: "block_reason", rows: 1, maxlength: 500, placeholder: "Only if something is in the way." }, [initial.block_reason])]));
+    properties.append(el("label", {}, ["Notes", el("textarea", { name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description])]));
     const current = questionsFor(task.status, store.workflow);
-    if (current.length) form.append(el("section", { class: "detail-section" }, [el("h3", {}, [`${stageName(task.status)} · a few useful questions`]), el("div", { class: "question-fields" }, current.map((item) => questionField(item, initial.checks[item.id] || "", { history })))]));
-    const other = el("section", { class: "detail-section" }, [el("h3", {}, ["Other stage notes"])]);
+    const previews = new Map();
+    const previewButton = (item, compact = false) => {
+      const button = el("button", { type: "button", class: compact ? "check-tag" : "check-row", "data-check-preview": item.id, "data-preview-label": item.label, "data-preview-hint": item.hint, "aria-expanded": "false", "aria-controls": "check-editor" }, compact ? [item.label, el("span", { class: "check-value" })] : [el("strong", {}, [item.label]), el("span", { class: "check-value" })]);
+      button.addEventListener("click", () => selectCheck(item.id));
+      previews.set(item.id, { button, item, compact });
+      return button;
+    };
+    checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), el("div", { class: "check-rows" }, current.map((item) => previewButton(item)))]));
+    const other = el("section", { class: "detail-section other-checks" }, [el("h3", {}, ["Other checks"])]);
     for (const column of COLUMNS) {
       if (column.id === task.status) continue;
       const items = questionsFor(column.id, store.workflow);
-      if (!items.some((item) => String(initial.checks[item.id] || "").trim())) continue;
-      other.append(el("details", {}, [el("summary", {}, [column.name]), el("div", { class: "question-fields" }, items.map((item) => questionField(item, initial.checks[item.id] || "", { history })))]));
+      if (!items.length) continue;
+      other.append(el("div", { class: "check-stage" }, [el("span", { class: "check-stage-name" }, [column.name]), el("div", { class: "check-tags" }, items.map((item) => previewButton(item, true)))]));
     }
-    if (other.childNodes.length > 1) form.append(other);
-    form.append(el("label", {}, ["Notes", el("textarea", { name: "description", rows: 5, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description])]));
-    if (task.updated_at) form.append(el("p", { class: "field-hint" }, [`Last updated ${formatDay(task.updated_at)}. Changes save automatically; Save & close records this editing session in History.`]));
+    if (other.childNodes.length > 1) checkSection.append(other);
+    const editor = el("section", { id: "check-editor", class: "check-editor", hidden: true, "aria-label": "Edit check and view history" });
+    checkSection.append(editor);
+    refreshChecks = () => {
+      const values = { ...baseChecks, ...readChecks(form) };
+      for (const { button, item, compact } of previews.values()) {
+        const preview = checkPreview(item, values[item.id]);
+        button.classList.toggle("filled", preview.filled);
+        button.classList.toggle("empty", !preview.filled);
+        button.dataset.previewValue = preview.value;
+        button.setAttribute("aria-label", `${item.label}: ${preview.value}. ${item.hint}. Click to edit`);
+        button.querySelector(".check-value").textContent = compact ? preview.filled ? "•" : "—" : preview.value;
+      }
+    };
+    selectCheck = (field) => {
+      const selected = previews.get(field);
+      if (!selected) return;
+      // Preserve the previous editor's draft before replacing its inputs.
+      baseChecks = readForm().checks;
+      for (const [key, { button }] of previews) button.setAttribute("aria-expanded", String(key === field));
+      const hide = el("button", { type: "button", class: "icon-button", "aria-label": "Close check editor" }, [icon("x", 14)]);
+      hide.addEventListener("click", () => {
+        baseChecks = readForm().checks;
+        editor.replaceChildren(); editor.hidden = true;
+        selected.button.setAttribute("aria-expanded", "false"); selected.button.focus();
+        refreshChecks();
+      });
+      const rows = [...(store.task(id)?.action_log || [])].filter((row) => row.field_name === field).sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
+      const historyList = el("div", { class: "check-history", "aria-label": `${selected.item.label} history` }, [el("h4", {}, ["Saved history"])]);
+      if (!rows.length) historyList.append(el("p", { class: "field-hint" }, ["No saved changes yet."]));
+      for (const row of rows) historyList.append(el("article", {}, [el("time", {}, [row.timestamp || ""]), el("div", {}, [row.origin_state || "—", " → ", row.new_state || "—"])]));
+      editor.replaceChildren(el("div", { class: "check-editor-head" }, [el("h3", {}, [`Edit ${selected.item.label}`]), hide]), questionField(selected.item, baseChecks[field] || ""), historyList);
+      editor.hidden = false;
+      refreshChecks();
+      editor.querySelector("[data-check]")?.focus({ preventScroll: true });
+      editor.scrollIntoView({ block: "nearest" });
+    };
+    refreshChecks();
     session = createSaveSession({ initial, persist: (payload) => store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: payload }), onStatus: showStatus });
     dialog.showModal();
-    form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus();
+    if (checkId || checks && current.length) selectCheck(checkId || current[0].id);
+    else form.querySelector('[name="title"]')?.focus();
   }
 
   form.addEventListener("submit", (event) => { event.preventDefault(); close(); });
-  form.addEventListener("input", (event) => { if (session && !event.isComposing) session.update(readForm()); });
-  form.addEventListener("compositionend", () => { if (session) session.update(readForm()); });
-  form.addEventListener("change", () => { if (session) { session.update(readForm(), { autosave: false }); session.save().catch(() => {}); } });
+  const markEdited = (event) => { if (event.target.dataset.check) editedChecks.add(event.target.dataset.check); };
+  form.addEventListener("input", (event) => { if (session && !event.isComposing) { markEdited(event); session.update(readForm()); refreshChecks(); } });
+  form.addEventListener("compositionend", (event) => { if (session) { markEdited(event); session.update(readForm()); refreshChecks(); } });
+  form.addEventListener("change", (event) => { if (session) { markEdited(event); session.update(readForm(), { autosave: false }); refreshChecks(); session.save().catch(() => {}); } });
   form.addEventListener("focusout", () => { if (session && !closing) { session.update(readForm(), { autosave: false }); session.save().catch(() => {}); } });
   form.addEventListener("keydown", (event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); close(); } });
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); close(); });

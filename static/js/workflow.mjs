@@ -61,6 +61,13 @@ export function questionsFor(status, rules) {
   return (QUESTIONS[status] || []).filter((item) => !rules || rules.check_fields?.[status]?.includes(item.id));
 }
 
+/** Preview is deliberately explanation + value only; history belongs to the editor. */
+export function checkPreview(item, raw = "") {
+  const text = String(raw ?? "").trim();
+  const value = item.options?.find(([id]) => id === text)?.[1] || text || "Not answered";
+  return { filled: Boolean(text), value, tooltip: `${item.label} · ${item.hint}\n${value}` };
+}
+
 export function moveQuestions(task, target, rules, settings = {}) {
   if (task.status === target || settings.gate_mode === "hover") return [];
   const normal = rules?.normal_flow || [];
@@ -72,7 +79,7 @@ export function moveQuestions(task, target, rules, settings = {}) {
 }
 
 export function questionField(item, value = "", { required = false, history = null } = {}) {
-  const head = el("span", { class: "question-head" }, [el("span", { class: "question-key" }, [item.label])]);
+  const head = el("span", { class: "question-head" }, [el("span", { class: "question-key" }, [item.label]), el("span", { class: "field-hint" }, [item.hint])]);
   if (history) {
     const button = el("button", { class: "field-history-button", type: "button", "aria-label": `${item.label} history` }, ["History"]);
     button.addEventListener("click", (event) => { event.preventDefault(); history(item.id); });
@@ -83,11 +90,11 @@ export function questionField(item, value = "", { required = false, history = nu
   if (item.options) {
     const options = item.options.map(([id, label]) => ({ id, label }));
     if (!required) options.push({ id: "", label: "Not answered" });
-    return choiceField(head, attrs.name, options, value, { inputAttrs: { "data-check": item.id, required }, hint: item.hint, groupLabel: item.label });
+    return choiceField(head, attrs.name, options, value, { inputAttrs: { "data-check": item.id, required }, groupLabel: item.label });
   }
   else if (item.type === "date") input = el("input", { ...attrs, type: "date", value });
   else input = el("textarea", { ...attrs, rows: 2, maxlength: 4000, placeholder: "A short answer is enough." }, [value]);
-  return el("label", {}, [head, el("span", { class: "field-hint" }, [item.hint]), input]);
+  return el("label", {}, [head, input]);
 }
 
 export function readChecks(form) {
