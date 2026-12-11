@@ -1,0 +1,134 @@
+import { el } from "./ui.mjs";
+
+export const COLUMNS = [
+  { id: "backlog", name: "Backlog" }, { id: "todo", name: "Input" },
+  { id: "doing", name: "In progress" }, { id: "blocked", name: "Blocked" },
+  { id: "done", name: "Deliver" }, { id: "archived", name: "Archived" },
+];
+export const PRIORITIES = [{ id: 1, label: "High" }, { id: 2, label: "Mid" }, { id: 3, label: "Low" }];
+export const KINDS = [
+  { id: "normal", label: "No special obstacle" }, { id: "challenge", label: "Challenge · I can push it" },
+  { id: "align", label: "Alignment · I need others" }, { id: "wait", label: "Waiting · approval or access" },
+];
+export const QUESTIONS = {
+  backlog: [
+    { id: "pain", label: "Pain", hint: "What goes wrong if nobody does it?" },
+    { id: "keep", label: "Keep", hint: "Why is this worth keeping?" },
+  ],
+  todo: [
+    { id: "class", label: "Decide", hint: "Is this an idea, a suggestion, or work we decided to do?", options: [["idea", "Idea"], ["suggestion", "Suggestion"], ["decided", "Decided work"]] },
+    { id: "scope", label: "Scope", hint: "What is inside this scope, and what is not?" },
+    { id: "finish", label: "Done", hint: "What counts as done for this task?" },
+    { id: "time", label: "Time", hint: "How much time can this get this week?" },
+    { id: "who", label: "Who", hint: "Who does it, and who else is needed?" },
+  ],
+  doing: [
+    { id: "ship", label: "Ship", hint: "What can you hand over when this step is done?" },
+    { id: "find", label: "Find", hint: "What have we learned so far?" },
+    { id: "risk", label: "Risk", hint: "Where is this most likely to stall?" },
+  ],
+  blocked: [
+    { id: "stuck", label: "Stuck", hint: "What is it stuck on?" },
+    { id: "wait", label: "Wait", hint: "Who or what is it waiting for?" },
+    { id: "when", label: "When", hint: "Which day will you look at it again?", type: "date" },
+  ],
+  done: [
+    { id: "check", label: "Check", hint: "Are all deliverables ready?", options: [["yes", "Yes"], ["no", "Not yet"]] },
+    { id: "sent", label: "Sent", hint: "Did it go out, and did they take it?" },
+    { id: "fit", label: "Fit", hint: "Did this solve the original problem?" },
+    { id: "next", label: "Next", hint: "What is the one follow-up?" },
+  ],
+};
+
+export const stageName = (status) => COLUMNS.find((column) => column.id === status)?.name || status;
+export const priorityOf = (task) => PRIORITIES.find((item) => item.id === Number(task.priority)) || PRIORITIES[1];
+export function kindOf(value) {
+  if (value === "challenge" || value === "挑战性") return "challenge";
+  if (value === "align") return "align";
+  if (["wait", "hindrance", "阻碍性"].includes(value)) return "wait";
+  return "normal";
+}
+export const stressOf = (task) => task.stress_score != null ? Number(task.stress_score) : task.control_score != null ? 10 - Number(task.control_score) : 5;
+export function transitionTargets(status, rules) {
+  const normal = rules?.normal_flow || [];
+  const next = normal[normal.indexOf(status) + 1];
+  const rank = (target) => status === "blocked" ? ["doing", "todo", "done"].indexOf(target) : target === next ? 0 : target === "blocked" ? 1 : 2;
+  return COLUMNS.filter((column) => rules?.transitions?.[status]?.includes(column.id)).sort((a, b) => rank(a.id) - rank(b.id));
+}
+export const transitionAllowed = (current, target, rules) => current === target || Boolean(rules?.transitions?.[current]?.includes(target));
+
+export function questionsFor(status, rules) {
+  return (QUESTIONS[status] || []).filter((item) => !rules || rules.check_fields?.[status]?.includes(item.id));
+}
+
+export function moveQuestions(task, target, rules, settings = {}) {
+  if (task.status === target || settings.gate_mode === "hover") return [];
+  const normal = rules?.normal_flow || [];
+  const returning = task.status === "blocked" && ["todo", "doing"].includes(target)
+    || normal.includes(task.status) && normal.includes(target) && normal.indexOf(target) < normal.indexOf(task.status);
+  if (returning) return [];
+  const groups = task.status === "backlog" ? ["backlog", target] : [target];
+  return groups.flatMap((status) => questionsFor(status, rules)).filter((item) => !String(task.checks?.[item.id] || "").trim());
+}
+
+export function questionField(item, value = "", { required = false, history = null } = {}) {
+  const head = el("span", { class: "question-head" }, [el("span", { class: "question-key" }, [item.label])]);
+  if (history) {
+    const button = el("button", { class: "field-history-button", type: "button", "aria-label": `${item.label} history` }, ["History"]);
+    button.addEventListener("click", (event) => { event.preventDefault(); history(item.id); });
+    head.append(button);
+  }
+  const attrs = { name: `check-${item.id}`, "data-check": item.id, required, "aria-label": `${item.label}: ${item.hint}` };
+  let input;
+  if (item.options) input = el("select", attrs, [el("option", { value: "" }, ["Choose an answer…"]), ...item.options.map(([key, label]) => el("option", { value: key, selected: key === value }, [label]))]);
+  else if (item.type === "date") input = el("input", { ...attrs, type: "date", value });
+  else input = el("textarea", { ...attrs, rows: 2, maxlength: 4000, placeholder: "A short answer is enough." }, [value]);
+  return el("label", {}, [head, el("span", { class: "field-hint" }, [item.hint]), input]);
+}
+
+export function readChecks(form) {
+  return Object.fromEntries([...form.querySelectorAll("[data-check]")].map((input) => [input.dataset.check, input.value.trim()]));
+}
+
+export function localDay(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+export function formatDay(value) {
+  if (!value) return "";
+  const [year, month, day] = String(value).slice(0, 10).split("-").map(Number);
+  if (!year || !month || !day) return String(value);
+  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(year, month - 1, day));
+}
+export const overdue = (task, today = localDay()) => Boolean(task.deadline && task.deadline < today && !["done", "archived"].includes(task.status));
+
+export function sortTasks(tasks, status) {
+  return [...tasks].sort((a, b) => {
+    const ao = Number.isInteger(a.sort_order), bo = Number.isInteger(b.sort_order);
+    if (ao || bo) return ao && bo ? a.sort_order - b.sort_order : ao ? -1 : 1;
+    if (["done", "archived"].includes(status)) return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+    return priorityOf(a).id - priorityOf(b).id || stressOf(b) - stressOf(a) || String(a.created_at || "").localeCompare(String(b.created_at || ""));
+  });
+}
+
+export function visibleTaskIds(tasks, { query = "", priority = "" } = {}) {
+  const term = query.trim().toLocaleLowerCase();
+  const visible = new Set();
+  for (const task of tasks) {
+    const text = [task.title, task.description, task.block_reason, task.ticket_url, ...Object.values(task.checks || {})].join(" ").toLocaleLowerCase();
+    if (term && !text.includes(term) || priority && priorityOf(task).id !== Number(priority)) continue;
+    visible.add(task.id);
+    if (task.parent_id) visible.add(task.parent_id);
+  }
+  return visible;
+}
+
+export function todayTaskIds(project) {
+  const roots = new Set((project?.tasks || []).filter((task) => !task.parent_id && task.status !== "archived").map((task) => task.id));
+  return new Set((project?.plate?.entries || []).filter((entry) => entry.active && roots.has(entry.task_id)).map((entry) => entry.task_id));
+}
+
+export function fieldName(key) {
+  const question = Object.values(QUESTIONS).flat().find((item) => item.id === key);
+  const names = { title: "Title", description: "Notes", priority: "Priority", stress_type: "Obstacle", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
+  return question?.label || names[key] || key;
+}

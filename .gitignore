@@ -5,6 +5,7 @@ data.json
 backups/
 *.tmp
 .DS_Store
+.env*
 
 # BEGIN AI-NATIVE-DEV SDLC OUTPUTS
 # Track only SDLC stage documents and run summaries/metadata.

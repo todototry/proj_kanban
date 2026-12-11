@@ -19,6 +19,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 ROOT = Path(__file__).resolve().parent
@@ -245,7 +246,7 @@ def migrate_state(data: dict) -> bool:
 
 
 def ensure_archive(current: str | None, new_status: str | None) -> None:
-    if new_status == "archived" and current != "done":
+    if new_status == "archived" and current not in ("done", "archived"):
         raise HTTPException(status_code=400, detail="Only a Deliver task can be archived")
 
 
@@ -332,6 +333,15 @@ CHOICES = {
     "check": {"yes", "no"},
 }
 FLOW = ("backlog", "todo", "doing", "blocked", "done", "archived")
+NORMAL_FLOW = ("backlog", "todo", "doing", "done", "archived")
+TRANSITIONS = {
+    "backlog": {"todo"},
+    "todo": {"backlog", "doing", "blocked"},
+    "doing": {"todo", "blocked", "done"},
+    "blocked": {"todo", "doing", "done"},
+    "done": {"doing", "archived"},
+    "archived": {"done"},
+}
 
 
 def clean_checks(value):
@@ -374,12 +384,15 @@ def ensure_stage(task: dict, new_status: str, enforce: bool = True) -> None:
     current = task.get("status") or "backlog"
     if current == new_status:
         return
-    if current not in FLOW or new_status not in FLOW:
-        raise HTTPException(status_code=400, detail="Move to the next column")
-    step = FLOW.index(new_status) - FLOW.index(current)
-    if step not in (1, -1):
-        raise HTTPException(status_code=400, detail="Move to the next column")
-    if step < 0 or not enforce:
+    if new_status not in TRANSITIONS.get(current, set()):
+        raise HTTPException(status_code=400, detail="This transition is not available; use the next workflow step")
+    returning = (
+        current == "blocked" and new_status in {"todo", "doing"}
+    ) or (
+        current in NORMAL_FLOW and new_status in NORMAL_FLOW
+        and NORMAL_FLOW.index(new_status) < NORMAL_FLOW.index(current)
+    )
+    if returning or not enforce:
         return
     checks = task.get("checks") if isinstance(task.get("checks"), dict) else {}
     if current == "backlog" and any(not str(checks.get(key) or "").strip() for key in CHECK_FIELDS["backlog"]):
@@ -387,6 +400,26 @@ def ensure_stage(task: dict, new_status: str, enforce: bool = True) -> None:
     needed = CHECK_FIELDS.get(new_status, ())
     if any(not str(checks.get(key) or "").strip() for key in needed):
         raise HTTPException(status_code=400, detail="Answer this column before entering it")
+
+
+def reconcile_plate(project: dict) -> None:
+    """Only existing, top-level, non-archived tasks can have active Today references."""
+    tasks = {task["id"]: task for task in project.get("tasks", [])}
+    for entry in plate_of(project)["entries"]:
+        task = tasks.get(entry.get("task_id"))
+        if entry.get("active") and (not task or parent_of(task) or task.get("status") == "archived"):
+            entry["active"] = False
+            entry["left_at"] = human_now()
+
+
+def apply_stage_answers(task: dict, answers: dict[str, str] | None) -> None:
+    if not answers:
+        return
+    checks = dict(task.get("checks") or {})
+    for key, value in answers.items():
+        log_change(task, key, checks.get(key, ""), value)
+        checks[key] = value
+    task["checks"] = checks
 
 
 def assign_place(
@@ -654,6 +687,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Project board", version="1.0.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -690,6 +724,16 @@ def health() -> dict:
 @app.get("/api/state")
 def get_state() -> dict:
     return read_state()
+
+
+@app.get("/api/workflow")
+def get_workflow() -> dict:
+    """The frontend uses the server's transition rules instead of a second copy."""
+    return {
+        "normal_flow": NORMAL_FLOW,
+        "transitions": {status: sorted(targets) for status, targets in TRANSITIONS.items()},
+        "check_fields": CHECK_FIELDS,
+    }
 
 
 @app.get("/api/stats")
@@ -797,10 +841,11 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
         task = _project["tasks"][index]
         status_changes = "status" in changes and changes["status"] != task.get("status")
         if status_changes:
-            ensure_stage(task, changes["status"], words_enforced(data))
+            proposed = {**task, "checks": {**(task.get("checks") or {}), **(changes.get("checks") or {})}}
+            ensure_stage(proposed, changes["status"], words_enforced(data))
             ensure_archive(task.get("status"), changes["status"])
             if parent_of(task):
-                raise HTTPException(status_code=400, detail="Drag a subtask to change its column")
+                raise HTTPException(status_code=400, detail="Use the move action to change a subtask's column")
         when = human_now()
         if record_log and isinstance(log_origin, dict) and isinstance(log_origin.get("checks"), dict):
             base_checks = log_origin["checks"]
@@ -830,6 +875,7 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
                     log_change(child, "status", child.get("status"), task["status"], when)
                 child["status"] = task["status"]
                 mark_updated(child, stamp)
+        reconcile_plate(_project)
 
     return update_state(mutate)
 
@@ -843,8 +889,18 @@ def delete_task(task_id: str) -> dict:
         for entry in plate_of(project)["entries"]:
             if entry.get("task_id") in gone:
                 entry["active"] = False
+                entry["left_at"] = human_now()
 
     return update_state(mutate)
+
+
+class StageAnswers(BaseModel):
+    checks: dict[str, str] | None = None
+
+    @field_validator("checks", mode="before")
+    @classmethod
+    def normalize_checks(cls, value):
+        return clean_checks(value)
 
 
 @app.post("/api/tasks/{task_id}/move")
@@ -853,10 +909,12 @@ def move_task(
     new_status: Status = Query(..., alias="new_status"),
     parent_id: str = Query(""),
     index: int = Query(0, ge=0),
+    body: StageAnswers | None = None,
 ) -> dict:
     def mutate(data: dict) -> None:
         project, _index = require_task(data, task_id)
         task = next(item for item in project["tasks"] if item["id"] == task_id)
+        apply_stage_answers(task, body.checks if body else None)
         assign_place(
             project["tasks"],
             task,
@@ -866,11 +924,12 @@ def move_task(
             now_iso(),
             words_enforced(data),
         )
+        reconcile_plate(project)
 
     return update_state(mutate)
 
 
-class PlateIn(BaseModel):
+class PlateIn(StageAnswers):
     fit: str = ""
     conflict: str = ""
     start: str = ""
@@ -878,7 +937,7 @@ class PlateIn(BaseModel):
     force: bool = False
 
 
-class PlateLeave(BaseModel):
+class PlateLeave(StageAnswers):
     new_status: Status | None = None
 
 
@@ -932,6 +991,7 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
         if opts["plate_check"] and plate_refused(body.fit, body.conflict, body.start):
             if not (body.force and opts["plate_force"]):
                 raise HTTPException(status_code=400, detail="Answer the plate check")
+        apply_stage_answers(task, body.checks)
         if target != task.get("status"):
             assign_place(project["tasks"], task, target, None, 10**9, now_iso(), words_enforced(data))
         plate["entries"].insert(0, {
@@ -944,6 +1004,7 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
             "forced": bool(body.force),
             "at": human_now(),
         })
+        reconcile_plate(project)
 
     return update_state(mutate)
 
@@ -956,11 +1017,13 @@ def leave_plate(task_id: str, body: PlateLeave) -> dict:
         entry = active_entry(project, task_id)
         if not entry:
             raise HTTPException(status_code=400, detail="This task is not on the plate")
+        apply_stage_answers(task, body.checks)
         target = body.new_status or task.get("status")
         if target != task.get("status"):
             assign_place(project["tasks"], task, target, None, 10**9, now_iso(), words_enforced(data))
         entry["active"] = False
         entry["left_at"] = human_now()
+        reconcile_plate(project)
 
     return update_state(mutate)
 
