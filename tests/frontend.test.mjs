@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createStore } from "../static/js/api.mjs";
 import { createSaveSession } from "../static/js/task-detail.mjs";
+import { historyRows } from "../static/js/history.mjs";
 import { dropIntent, todayGroups } from "../static/js/board.mjs";
 import { COLUMNS, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, questionsFor, checkPreview, readChecks } from "../static/js/workflow.mjs";
 
@@ -11,6 +12,19 @@ const rules = {
   check_fields: Object.fromEntries(Object.entries(QUESTIONS).map(([stage, items]) => [stage, items.map((item) => item.id)])),
 };
 const draft = (title = "Original") => ({ title, description: "", checks: { ship: "First" } });
+
+test("history filters by field, sorts newest first and leaves stored logs untouched", () => {
+  const log = [
+    { field_name: "ship", timestamp: "2026-12-11 09:00", origin_state: "", new_state: "First" },
+    { field_name: "risk", timestamp: "2026-12-11 11:00" },
+    { field_name: "ship", timestamp: "2026-12-11 10:00", origin_state: "First", new_state: "Next" },
+  ];
+  const before = structuredClone(log);
+  assert.deepEqual(historyRows(log, "ship").map((row) => row.new_state), ["Next", "First"]);
+  assert.equal(historyRows(log)[0].field_name, "risk");
+  assert.deepEqual(log, before);
+  assert.deepEqual(historyRows(undefined, "ship"), []);
+});
 
 test("check previews contain explanations and complete values, not history", () => {
   const text = "Full scope\n" + "A long answer. ".repeat(100);

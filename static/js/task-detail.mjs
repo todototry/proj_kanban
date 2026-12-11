@@ -1,5 +1,6 @@
 import { el, icon, choiceField } from "./ui.mjs";
 import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, questionsFor, checkPreview, questionField, readChecks } from "./workflow.mjs";
+import { historyRows, historyTable } from "./history.mjs";
 
 const clone = (value) => structuredClone(value);
 const keyOf = (value) => JSON.stringify(value);
@@ -70,7 +71,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
   document.getElementById("detail-history").append(icon("history"));
   let session = null, taskId = null, closing = false, baseChecks = {};
   let editedChecks = new Set();
-  let selectCheck = () => {}, refreshChecks = () => {};
+  let selectCheck = () => {}, refreshChecks = () => {}, refreshHistory = () => {};
 
   const showStatus = (status, error) => {
     statusNode.dataset.status = status;
@@ -151,59 +152,80 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     properties.append(el("label", {}, ["Notes", el("textarea", { name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description])]));
     const current = questionsFor(task.status, store.workflow);
     const previews = new Map();
-    const previewButton = (item, compact = false) => {
-      const button = el("button", { type: "button", class: compact ? "check-tag" : "check-row", "data-check-preview": item.id, "data-preview-label": item.label, "data-preview-hint": item.hint, "aria-expanded": "false", "aria-controls": "check-editor" }, compact ? [item.label, el("span", { class: "check-value" })] : [el("strong", {}, [item.label]), el("span", { class: "check-value" })]);
+    let selectedField = null;
+    const previewButton = (item, isCurrent = false) => {
+      const button = el("button", { type: "button", class: "check-tag", "data-check-preview": item.id, ...(isCurrent ? { title: `${item.hint} Click for history.` } : { "data-preview-label": item.label, "data-preview-hint": item.hint }), "aria-expanded": "false", "aria-controls": "check-editor" }, [item.label, isCurrent ? icon("history", 12) : el("span", { class: "check-value" })]);
       button.addEventListener("click", () => selectCheck(item.id));
-      previews.set(item.id, { button, item, compact });
+      previews.set(item.id, { button, item, isCurrent });
       return button;
     };
-    checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), el("div", { class: "check-rows" }, current.map((item) => previewButton(item)))]));
+    checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), el("div", { class: "check-rows" }, current.map((item) => {
+      const button = previewButton(item, true);
+      const field = questionField(item, initial.checks[item.id] || "");
+      field.querySelector(".question-head, .choice-label").classList.add("sr-only");
+      field.querySelector("textarea")?.setAttribute("rows", "1");
+      return el("div", { class: "current-check" }, [el("div", { class: "current-check-row" }, [button, field])]);
+    }))]));
     const other = el("section", { class: "detail-section other-checks" }, [el("h3", {}, ["Other checks"])]);
     for (const column of COLUMNS) {
       if (column.id === task.status) continue;
       const items = questionsFor(column.id, store.workflow);
       if (!items.length) continue;
-      other.append(el("div", { class: "check-stage" }, [el("span", { class: "check-stage-name" }, [column.name]), el("div", { class: "check-tags" }, items.map((item) => previewButton(item, true)))]));
+      other.append(el("div", { class: "check-stage" }, [el("span", { class: "check-stage-name" }, [column.name]), el("div", { class: "check-tags" }, items.map((item) => el("div", { class: "check-item" }, [previewButton(item)])))]));
     }
     if (other.childNodes.length > 1) checkSection.append(other);
     const editor = el("section", { id: "check-editor", class: "check-editor", hidden: true, "aria-label": "Edit check and view history" });
     checkSection.append(editor);
     refreshChecks = () => {
       const values = { ...baseChecks, ...readChecks(form) };
-      for (const { button, item, compact } of previews.values()) {
+      for (const { button, item, isCurrent } of previews.values()) {
         const preview = checkPreview(item, values[item.id]);
         button.classList.toggle("filled", preview.filled);
         button.classList.toggle("empty", !preview.filled);
         button.dataset.previewValue = preview.value;
-        button.setAttribute("aria-label", `${item.label}: ${preview.value}. ${item.hint}. Click to edit`);
-        button.querySelector(".check-value").textContent = compact ? preview.filled ? "•" : "—" : preview.value;
+        button.setAttribute("aria-label", `${item.label}: ${preview.value}. ${item.hint}. Click ${isCurrent ? "for history" : "to edit and view history"}`);
+        if (!isCurrent) button.querySelector(".check-value").textContent = preview.filled ? "•" : "—";
       }
+    };
+    const hideEditor = () => {
+      baseChecks = readForm().checks;
+      const selected = previews.get(selectedField);
+      selected?.button.setAttribute("aria-expanded", "false");
+      editor.replaceChildren(); editor.hidden = true; selectedField = null;
+      selected?.button.focus();
+      refreshChecks();
+    };
+    refreshHistory = () => {
+      const host = editor.querySelector(".check-history");
+      if (host) host.replaceChildren(historyTable(historyRows(store.task(id)?.action_log, selectedField), `${previews.get(selectedField).item.label} history`));
     };
     selectCheck = (field) => {
       const selected = previews.get(field);
       if (!selected) return;
+      if (selectedField === field) { hideEditor(); return; }
       // Preserve the previous editor's draft before replacing its inputs.
       baseChecks = readForm().checks;
+      selectedField = field;
       for (const [key, { button }] of previews) button.setAttribute("aria-expanded", String(key === field));
-      const hide = el("button", { type: "button", class: "icon-button", "aria-label": "Close check editor" }, [icon("x", 14)]);
-      hide.addEventListener("click", () => {
-        baseChecks = readForm().checks;
-        editor.replaceChildren(); editor.hidden = true;
-        selected.button.setAttribute("aria-expanded", "false"); selected.button.focus();
-        refreshChecks();
-      });
-      const rows = [...(store.task(id)?.action_log || [])].filter((row) => row.field_name === field).sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
-      const historyList = el("div", { class: "check-history", "aria-label": `${selected.item.label} history` }, [el("h4", {}, ["Saved history"])]);
-      if (!rows.length) historyList.append(el("p", { class: "field-hint" }, ["No saved changes yet."]));
-      for (const row of rows) historyList.append(el("article", {}, [el("time", {}, [row.timestamp || ""]), el("div", {}, [row.origin_state || "—", " → ", row.new_state || "—"])]));
-      editor.replaceChildren(el("div", { class: "check-editor-head" }, [el("h3", {}, [`Edit ${selected.item.label}`]), hide]), questionField(selected.item, baseChecks[field] || ""), historyList);
+      const historyList = el("div", { class: "check-history" });
+      editor.setAttribute("aria-label", `${selected.item.label} ${selected.isCurrent ? "history" : "edit and history"}`);
+      editor.replaceChildren(...(selected.isCurrent ? [] : [questionField(selected.item, baseChecks[field] || "")]), historyList);
+      // Keep the chip row intact; the Other panel spans the whole stage below it.
+      const host = selected.button.closest(selected.isCurrent ? ".current-check" : ".check-stage");
+      host.append(editor);
       editor.hidden = false;
+      refreshHistory();
       refreshChecks();
-      editor.querySelector("[data-check]")?.focus({ preventScroll: true });
+      if (!selected.isCurrent) editor.querySelector("[data-check]")?.focus({ preventScroll: true });
       editor.scrollIntoView({ block: "nearest" });
+      // Viewing history confirms the session's net changes, never individual keystrokes.
+      commit();
     };
     refreshChecks();
-    session = createSaveSession({ initial, persist: (payload) => store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: payload }), onStatus: showStatus });
+    session = createSaveSession({ initial, persist: async (payload) => {
+      await store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: payload });
+      if (taskId === id) refreshHistory();
+    }, onStatus: showStatus });
     dialog.showModal();
     if (checkId || checks && current.length) selectCheck(checkId || current[0].id);
     else form.querySelector('[name="title"]')?.focus();

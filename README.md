@@ -30,7 +30,9 @@ Open http://127.0.0.1:12345. Alternatively, use `just run`. Change the port with
 
 The first row contains project tabs, New project, the project menu, and Settings, without an extra app heading. The second combines project statistics, compact column switches, search, and priority filtering. Narrow screens wrap those controls. Today stays in a bottom tray at all window sizes, collapsed by default unless previously expanded; click its heading/chevron or drag a task to expand it.
 
-Task details use a compact two-column layout: properties beside all stage checks, including unanswered tags. Current checks are plain name/value rows; other stages use grouped chips. Hover shows **only explanation and full value** in a top-layer preview, also accessible on keyboard focus and dismissible with Escape. Click reveals a local editor and **only that tag's saved history**. Switching editors preserves all drafts; long content and history scroll locally rather than stretching the entire dialog. Small screens stack the two sections. Fixed-choice Today entry questions are buttons, not dropdowns.
+Task details use a compact two-column layout: properties beside all stage checks, including unanswered tags. Current checks show a field tag beside a directly editable answer (fixed choices remain buttons). Click the tag to toggle its history underneath. Other stages retain grouped chips: hover/focus previews the explanation and full value; click expands editing and history beneath the entire stage row, spanning the full checks width without rearranging sibling chips. Only one history panel opens at a time, and switching preserves all drafts. Every history table has **Timestamp / Field name / Original state / New state**, newest first, with an empty-state row when needed. Opening a check's history confirms the session's net changes and refreshes the table after saving; failed saves keep the draft and Retry feedback. Long content and history scroll locally rather than stretching the entire dialog. Small screens stack the two sections. Fixed-choice Today entry questions are buttons, not dropdowns.
+
+Expanded Current checks show only the history table; Other checks show the editing field and table, without extra “edit & history” or “Saved history” headings. Click the selected tag again to collapse.
 
 The normal path is **Backlog → Input → In progress → Deliver → Archived**.
 
@@ -60,6 +62,7 @@ Priority (High/Mid/Low), obstacle type (Normal/Challenge/Align/Wait), stress (0�
 | `static/js/board.mjs` | Cards, Today collection, drag previews |
 | `static/js/check-tooltip.mjs` | Shared top-layer check previews, hover/focus and dismissal |
 | `static/js/task-detail.mjs` | Draft sessions, autosave and explicit log commits |
+| `static/js/history.mjs` | Shared four-column task history tables and ordering |
 | `static/js/app.mjs` | Menus, forms and workspace coordination |
 | `static/js/ui.mjs` | Small DOM, icon, dialog and menu helpers |
 

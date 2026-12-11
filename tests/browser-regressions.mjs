@@ -4,6 +4,7 @@ import { createBoard } from "../static/js/board.mjs";
 import { createTaskDetail } from "../static/js/task-detail.mjs";
 import { createCheckTooltips } from "../static/js/check-tooltip.mjs";
 import { PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
+import { historyTable } from "../static/js/history.mjs";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -202,7 +203,15 @@ const store = {
     if (failSave) throw new Error("Simulated offline save");
     writes.push(structuredClone(body));
     const { record_log, log_origin, ...fields } = body;
-    Object.assign(this.task(path.split("/").at(-1)), fields);
+    const task = this.task(path.split("/").at(-1));
+    if (record_log) {
+      task.action_log ||= [];
+      for (const [field_name, new_state] of Object.entries(fields.checks || {})) {
+        const origin_state = log_origin.checks[field_name] || "";
+        if (origin_state !== new_state) task.action_log.push({ timestamp: "2026-12-11 12:00", field_name, origin_state, new_state });
+      }
+    }
+    Object.assign(task, fields);
     return this.state;
   },
 };
@@ -227,13 +236,16 @@ test("Task detail shows only its current status and saves a one-click choice", a
   assert(writes.every((body) => !("status" in body)), "Autosave must never change status");
 });
 
-test("Detail shows every check, including empty other stages, without opening editors", async () => {
+test("Current checks are directly editable while Other checks remain collapsed", async () => {
   writes = [];
   await detail.open("a");
   const form = document.getElementById("detail-form");
   equal(form.querySelectorAll("[data-check-preview]").length, Object.values(QUESTIONS).flat().length);
   assert(document.getElementById("check-editor").hidden, "Opening details must not open an editor or history");
-  equal(form.querySelectorAll("[data-check]").length, 0);
+  equal(form.querySelectorAll("[data-check]").length, 3);
+  equal(form.querySelector('[data-check="ship"]').value, "Keep this note");
+  assert(!form.querySelector('[data-check="pain"]'), "Other inputs stay hidden until clicked");
+  assert(!form.querySelector('[data-check-preview="ship"]').hasAttribute("data-preview-label"), "Current values do not need a hover preview");
   const pain = form.querySelector('[data-check-preview="pain"]');
   pain.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
   const tooltip = document.getElementById("check-tooltip");
@@ -246,7 +258,7 @@ test("Detail shows every check, including empty other stages, without opening ed
   equal(writes.length, 0);
 });
 
-test("Clicking a tag shows only its history and preserves drafts when switching editors", async () => {
+test("Tags expand four-column history in place and preserve drafts when switching", async () => {
   store.task("a").action_log = [
     { field_name: "ship", timestamp: "2026-12-11 10:00", origin_state: "Earlier", new_state: "Keep this note" },
     { field_name: "risk", timestamp: "2026-12-11 09:00", origin_state: "", new_state: "Unrelated history" },
@@ -254,16 +266,110 @@ test("Clicking a tag shows only its history and preserves drafts when switching 
   await detail.open("a", { checkId: "ship" });
   const form = document.getElementById("detail-form"), editor = document.getElementById("check-editor");
   assert(!editor.hidden && editor.textContent.includes("Earlier"), "Click must reveal the editor and its history");
+  assert(editor.closest(".current-check"), "Current history belongs directly beneath its input");
+  assert(!editor.querySelector("h3, h4, .check-editor-head, button"), "Current expansion shows only the table, without duplicate headings or close controls");
+  equal(editor.querySelector(".check-history").children.length, 1);
+  equal([...editor.querySelectorAll("th")].map((node) => node.textContent), ["Timestamp", "Field name", "Original state", "New state"]);
+  equal(editor.querySelectorAll('[data-check="ship"]').length, 0);
+  equal([...editor.querySelectorAll("tbody tr:first-child td")].map((node) => node.textContent), ["2026-12-11 10:00", "Ship", "Earlier", "Keep this note"]);
   assert(!editor.textContent.includes("Unrelated history"), "History must be filtered to the selected tag");
   const ship = form.querySelector('[data-check="ship"]');
   ship.value = "New draft"; ship.dispatchEvent(new Event("input", { bubbles: true }));
   form.querySelector('[data-check-preview="pain"]').click();
+  assert(editor.parentElement === form.querySelector('[data-check-preview="pain"]').closest(".check-stage"), "Other editing belongs beneath the entire selected stage row");
+  assert(!editor.querySelector("h3, h4, .check-editor-head"), "Other expansion has no redundant edit or history titles");
+  assert(!editor.textContent.includes("Saved history") && !editor.textContent.includes("edit & history"), "Other expansion contains only its field and history table");
   const pain = form.querySelector('[data-check="pain"]');
   pain.value = "Backlog context"; pain.dispatchEvent(new Event("input", { bubbles: true }));
   form.querySelector('[data-check-preview="ship"]').click();
   equal(form.querySelector('[data-check="ship"]').value, "New draft");
+  form.querySelector('[data-check-preview="ship"]').click();
+  assert(editor.hidden, "Clicking the selected tag again collapses history");
+  equal(form.querySelector('[data-check="ship"]').value, "New draft");
   assert(await detail.close(), "Switching editors must preserve both drafts");
   equal(store.task("a").checks.ship, "New draft"); equal(store.task("a").checks.pain, "Backlog context");
+});
+
+test("Other panels span the whole stage without rearranging any sibling tags", async () => {
+  await detail.open("a");
+  const form = document.getElementById("detail-form"), editor = document.getElementById("check-editor");
+  const positions = (tags) => {
+    const origin = tags.getBoundingClientRect();
+    return [...tags.querySelectorAll(".check-tag")].map((tag) => {
+      const rect = tag.getBoundingClientRect();
+      return [rect.left - origin.left, rect.top - origin.top, rect.width, rect.height];
+    });
+  };
+  for (const stage of form.querySelectorAll(".check-stage")) {
+    const tags = stage.querySelector(".check-tags"), before = positions(tags);
+    for (const tag of tags.querySelectorAll(".check-tag")) {
+      tag.click();
+      equal(positions(tags), before);
+      assert(editor.parentElement === stage, "Panel must be a sibling of the tag row, not inside it");
+      equal(getComputedStyle(editor).gridColumn, "1 / -1");
+      const panelRect = editor.getBoundingClientRect(), stageRect = stage.getBoundingClientRect();
+      assert(Math.abs(panelRect.width - stageRect.width) < 1, "Panel must span the full checks width, including the stage label column");
+      assert(panelRect.top >= tags.getBoundingClientRect().bottom, "Panel must appear below all tags in that stage");
+      tag.click();
+      assert(editor.hidden, "The same tag collapses the panel");
+      equal(positions(tags), before);
+    }
+  }
+  assert(await detail.close(), "Inspecting panels must close cleanly");
+});
+
+test("History tables handle empty, cleared and literal multiline states", () => {
+  const empty = historyTable([]);
+  equal(empty.querySelectorAll("th").length, 4);
+  equal(empty.querySelector("tbody td").colSpan, 4);
+  const table = historyTable([{ timestamp: "2026-12-11 12:00", field_name: "scope", origin_state: "<b>Literal</b>\nSecond line", new_state: "" }]);
+  equal(table.querySelectorAll("tbody td")[2].textContent, "<b>Literal</b>\nSecond line");
+  equal(table.querySelectorAll("tbody td")[3].textContent, "—");
+  assert(!table.querySelector("b"), "History must not interpret user text as HTML");
+});
+
+test("Opening Current history commits and refreshes the latest saved change", async () => {
+  await detail.open("a");
+  const form = document.getElementById("detail-form"), ship = form.querySelector('[data-check="ship"]');
+  const previous = ship.value;
+  ship.value = "Latest saved answer"; ship.dispatchEvent(new Event("input", { bubbles: true }));
+  const editor = document.getElementById("check-editor");
+  const refreshed = new Promise((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (editor.querySelector("tbody")?.textContent.includes("Latest saved answer")) { observer.disconnect(); resolve(); }
+    });
+    observer.observe(editor, { childList: true, subtree: true });
+  });
+  form.querySelector('[data-check-preview="ship"]').click();
+  await refreshed;
+  assert(detail.isOpen, "Saved history must refresh without closing task details");
+  assert(await detail.close(), "Save must finish successfully");
+  const log = store.task("a").action_log.filter((row) => row.field_name === "ship");
+  equal(log.at(-1).origin_state, previous);
+  equal(log.at(-1).new_state, "Latest saved answer");
+  await detail.open("a", { checkId: "ship" });
+  assert(document.getElementById("check-editor").textContent.includes("Latest saved answer"), "New saved history must be rendered");
+  assert(await detail.close(), "Viewing without edits must close");
+});
+
+test("Other fixed-choice and date inputs preserve Current edits and can be cleared", async () => {
+  await detail.open("b");
+  const form = document.getElementById("detail-form");
+  const scope = form.querySelector('[data-check="scope"]');
+  scope.value = "Current scope"; scope.dispatchEvent(new Event("input", { bubbles: true }));
+  form.querySelector('[data-check-preview="check"]').click();
+  clickChoice(form, "check-check", "yes");
+  form.querySelector('[data-check-preview="when"]').click();
+  const date = form.querySelector('[data-check="when"]');
+  equal(date.type, "date");
+  date.value = "2026-12-12"; date.dispatchEvent(new Event("change", { bubbles: true }));
+  form.querySelector('[data-check-preview="check"]').click();
+  equal(readChecks(form).check, "yes");
+  clickChoice(form, "check-check", "");
+  assert(await detail.close(), "All edits save together");
+  equal(store.task("b").checks.scope, "Current scope");
+  equal(store.task("b").checks.check, "");
+  equal(store.task("b").checks.when, "2026-12-12");
 });
 
 test("Task history is in the top-right, while Save & close stays in the footer", async () => {
@@ -326,7 +432,8 @@ test("Today stays accessible on mobile and short desktop windows", async () => {
           assert(doc.getElementById("task-detail").open, "The responsive task detail opens");
           const form = doc.getElementById("detail-form"), checks = form.querySelector(".detail-checks");
           equal(form.querySelectorAll("[data-check-preview]").length, 17);
-          assert(checks.scrollHeight <= checks.clientHeight + 1, "All check previews fit without a scrollbar even on a short desktop");
+          equal(getComputedStyle(checks).overflowY, "auto");
+          assert(checks.clientHeight > 0, "Direct inputs remain in a locally scrollable checks section");
           assert(form.scrollHeight <= form.clientHeight + 1, "The overall detail form does not scroll");
         }
         localStorage.setItem("proj_kanban_plate", "closed");

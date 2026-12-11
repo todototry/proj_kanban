@@ -4,6 +4,7 @@ import { COLUMNS, stageName, moveQuestions, questionField, readChecks, transitio
 import { createBoard, statusLabel } from "./board.mjs";
 import { createTaskDetail } from "./task-detail.mjs";
 import { createCheckTooltips } from "./check-tooltip.mjs";
+import { historyRows, historyTable } from "./history.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -264,13 +265,12 @@ $("confirm-form").addEventListener("submit", (event) => { event.preventDefault()
 function showTaskHistory(id, field = null) {
   const task = store.task(id);
   if (!task) return;
-  const rows = [...(task.action_log || [])].filter((row) => !field || row.field_name === field).sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
+  const rows = historyRows(task.action_log, field);
   $("history-eyebrow").textContent = task.title;
   $("history-title").textContent = field ? `${fieldName(field)} · history` : "Change history";
   const content = $("history-content");
   content.replaceChildren(el("p", { class: "dialog-note" }, ["Saved changes, newest first. Autosave keeps the data safe; finishing an editing session records its net changes here."]));
-  if (!rows.length) content.append(el("p", { class: "focus-empty" }, ["No saved changes yet."]));
-  else content.append(el("div", { class: "history-table-wrap" }, [el("table", { class: "history-table" }, [el("thead", {}, [el("tr", {}, ["Time", "Field", "Original", "New"].map((text) => el("th", { scope: "col" }, [text])))]), el("tbody", {}, rows.map((row) => el("tr", {}, [row.timestamp, fieldName(row.field_name), row.origin_state || "—", row.new_state || "—"].map((value) => el("td", {}, [value])))))])]));
+  content.append(historyTable(rows));
   if (!field && task.scope_shifts?.length) {
     content.append(el("h3", {}, ["Scope notes"]));
     for (const shift of task.scope_shifts) content.append(el("article", { class: "review" }, [el("h3", {}, [shift.at || "Scope change"]), reviewFields([["Change", shift.change], ["Trade-off", shift.trade], ["Approved by", shift.confirm]])]));

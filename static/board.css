@@ -207,25 +207,27 @@ dialog .detail-title-input { flex: 1; width: 100%; padding: 0; border: 0; backgr
 .detail-form .choice-button { min-height: 28px; padding: 4px 7px; font-size: 11px; }
 .task-dialog .detail-form input:not([type="radio"]):not([type="range"]):not([type="checkbox"]), .detail-form textarea:not(.detail-title-input) { padding: 6px 8px; font-size: 12px; }
 .detail-form .detail-tools .button { min-height: 26px; padding: 3px 6px; }
-.check-rows { display: flex; flex-direction: column; gap: 1px; }
-.check-row { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; padding: 4px 5px; text-align: left; border-radius: 4px; background: transparent; font-size: 12px; }
-.check-row strong { font-weight: 600; color: var(--accent-dark); }
+.check-rows { display: flex; flex-direction: column; gap: 6px; }
+.current-check { min-width: 0; }
+.current-check-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: start; gap: 8px; }
+.current-check-row > .check-tag { justify-content: space-between; margin-top: 4px; }
+.current-check-row > label { min-width: 0; }
+.current-check-row textarea { field-sizing: content; max-height: 120px; }
+.current-check > .check-editor { margin-top: 6px; }
 .check-value { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.check-row.empty .check-value { color: var(--faint); }
-.check-row.filled .check-value { color: var(--accent-dark); }
-.check-row:hover, .check-row[aria-expanded="true"] { background: var(--accent-soft); }
 .check-stage { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: start; gap: 6px; }
 .check-stage-name { padding-top: 3px; color: var(--muted); font-size: 11px; }
 .check-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.check-item { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.check-stage > .check-editor { grid-column: 1 / -1; min-width: 0; width: 100%; }
 .check-editor { padding: 8px; border: 1px solid #cdddc7; border-radius: 7px; background: #f8fbf6; }
-.check-editor-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.check-editor-head h3 { margin: 0; font-size: 12px; font-weight: 600; }
-.check-editor-head .icon-button { width: 24px; height: 24px; }
-.check-history { max-height: 96px; overflow: auto; margin-top: 8px; font-size: 11px; overflow-wrap: anywhere; }
-.check-history h4 { margin: 0 0 4px; font-weight: 500; color: var(--muted); }
-.check-history p { margin: 0; }
-.check-history article { border-top: 1px solid var(--line); padding: 5px 0; white-space: pre-wrap; }
-.check-history time { color: var(--muted); font-size: 10px; }
+.check-history { margin-top: 8px; font-size: 11px; overflow-wrap: anywhere; }
+.check-history:first-child { margin-top: 0; }
+.check-history .history-table-wrap { max-height: 180px; }
+.check-history .history-table { font-size: 11px; }
+.check-history .history-table th, .check-history .history-table td { padding: 6px 4px; }
+.check-history .history-table thead { position: sticky; top: 0; background: #f8fbf6; }
+.history-empty { color: var(--muted); }
 #today-entry-choices { display: flex; flex-direction: column; gap: 12px; }
 .choice-field { min-width: 0; margin: 0; padding: 0; border: 0; }
 .choice-label { width: 100%; margin-bottom: 8px; padding: 0; font-size: 12px; font-weight: 500; }
