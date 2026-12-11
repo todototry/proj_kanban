@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createStore } from "../static/js/api.mjs";
 import { createSaveSession } from "../static/js/task-detail.mjs";
-import { moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, questionsFor } from "../static/js/workflow.mjs";
+import { dropIntent, todayGroups } from "../static/js/board.mjs";
+import { COLUMNS, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, questionsFor, readChecks } from "../static/js/workflow.mjs";
 
 const rules = {
   normal_flow: ["backlog", "todo", "doing", "done", "archived"],
@@ -55,6 +56,110 @@ test("search includes notes and combines with priority filtering", () => {
 test("Today shows one reference per valid root and ignores archived/orphan entries", () => {
   const project = { tasks: [{ id: "root", status: "doing" }, { id: "kid", parent_id: "root", status: "doing" }, { id: "old", status: "archived" }], plate: { entries: ["root", "root", "kid", "old", "missing"].map((task_id) => ({ task_id, active: true })) } };
   assert.deepEqual([...todayTaskIds(project)], ["root"]);
+});
+
+const plannedProject = (tasks, ids = []) => ({ tasks, plate: { closed: false, entries: ids.map((task_id) => ({ task_id, active: true })) } });
+
+test("Today retains status columns, including empty ones, without changing task data", () => {
+  const project = plannedProject([{ id: "a", status: "doing", checks: { ship: "Keep" } }, { id: "b", status: "blocked" }], ["a", "b"]);
+  const before = structuredClone(project);
+  const groups = todayGroups(project);
+  assert.deepEqual(groups.map((group) => group.id), ["backlog", "todo", "doing", "blocked", "done"]);
+  assert.deepEqual(groups.find((group) => group.id === "doing").tasks, [project.tasks[0]]);
+  assert.equal(groups.find((group) => group.id === "todo").tasks.length, 0);
+  assert.deepEqual(project, before);
+});
+
+test("Today preserves entry order within each status and retains hidden-column references", () => {
+  const project = plannedProject([{ id: "a", status: "doing" }, { id: "b", status: "backlog" }, { id: "c", status: "doing" }], ["c", "b", "a", "c"]);
+  const groups = todayGroups(project, COLUMNS.filter((column) => !["backlog", "archived"].includes(column.id)));
+  assert.deepEqual(groups.find((group) => group.id === "doing").tasks.map((task) => task.id), ["c", "a"]);
+  assert.deepEqual(groups.find((group) => group.id === "backlog").tasks.map((task) => task.id), ["b"]);
+  assert.equal(groups.flatMap((group) => group.tasks).length, 3);
+});
+
+test("a board drop into Today keeps the original status by default", () => {
+  const task = { id: "a", status: "doing" }, project = plannedProject([task]);
+  const plan = dropIntent(task, { source: "board", destination: "today" }, project, rules);
+  assert.equal(plan.valid, true);
+  assert.equal(plan.addToday, true);
+  assert.equal(plan.status, "doing");
+  assert.equal(plan.removeToday, false);
+});
+
+test("moving inside Today changes status without ending or recreating membership", () => {
+  const task = { id: "a", status: "doing" }, project = plannedProject([task], ["a"]);
+  const plan = dropIntent(task, { source: "today", destination: "today", status: "done" }, project, rules);
+  assert.equal(plan.valid, true);
+  assert.equal(plan.status, "done");
+  assert.equal(plan.addToday, false);
+  assert.equal(plan.removeToday, false);
+});
+
+test("an unplanned task can enter a different Today column as one confirmed action", () => {
+  const task = { id: "a", status: "todo" }, project = plannedProject([task]);
+  const plan = dropIntent(task, { source: "board", destination: "today", status: "doing" }, project, rules);
+  assert.equal(plan.valid, true);
+  assert.equal(plan.addToday, true);
+  assert.equal(plan.status, "doing");
+});
+
+test("dropping a planned board task back into Today does not add another entry", () => {
+  const task = { id: "a", status: "doing" }, project = plannedProject([task], ["a"]);
+  const plan = dropIntent(task, { source: "board", destination: "today" }, project, rules);
+  assert.equal(plan.addToday, false);
+  assert.equal(plan.removeToday, false);
+});
+
+test("moving a board task between statuses preserves Today membership", () => {
+  const task = { id: "a", status: "doing" }, project = plannedProject([task], ["a"]);
+  const plan = dropIntent(task, { source: "board", destination: "board", status: "blocked" }, project, rules);
+  assert.equal(plan.valid, true);
+  assert.equal(plan.addToday, false);
+  assert.equal(plan.removeToday, false);
+});
+
+test("dropping a Today reference on the board removes it, with an optional status move", () => {
+  const task = { id: "a", status: "doing" }, project = plannedProject([task], ["a"]);
+  for (const status of ["doing", "done"]) {
+    const plan = dropIntent(task, { source: "today", destination: "board", status }, project, rules);
+    assert.equal(plan.valid, true);
+    assert.equal(plan.removeToday, true);
+    assert.equal(plan.status, status);
+  }
+});
+
+test("Today still refuses archived tasks, subtasks, closed entries and skipped stages", () => {
+  for (const [task, closed, status] of [
+    [{ id: "a", status: "archived" }, false, "done"],
+    [{ id: "a", status: "doing", parent_id: "parent" }, false, "doing"],
+    [{ id: "a", status: "doing" }, true, "doing"],
+    [{ id: "a", status: "todo" }, false, "done"],
+  ]) {
+    const project = plannedProject([task]); project.plate.closed = closed;
+    assert.equal(dropIntent(task, { source: "board", destination: "today", status }, project, rules).valid, false);
+  }
+});
+
+test("the optional Archived column is outside Today membership", () => {
+  const task = { id: "a", status: "done" }, project = plannedProject([task], ["a"]);
+  const plan = dropIntent(task, { source: "today", destination: "today", status: "archived" }, project, rules);
+  assert.equal(plan.valid, true);
+  assert.equal(plan.destination, "board");
+  assert.equal(plan.removeToday, true);
+  assert.equal(plan.addToday, false);
+});
+
+test("reading fixed-choice answers ignores unchecked radios, including an optional blank", () => {
+  const inputs = [
+    { dataset: { check: "class" }, type: "radio", value: "idea", checked: true },
+    { dataset: { check: "class" }, type: "radio", value: "suggestion", checked: false },
+    { dataset: { check: "class" }, type: "radio", value: "decided", checked: false },
+    { dataset: { check: "check" }, type: "radio", value: "yes", checked: false },
+    { dataset: { check: "check" }, type: "radio", value: "", checked: true },
+    { dataset: { check: "ship" }, type: "textarea", value: " Keep the note " },
+  ];
+  assert.deepEqual(readChecks({ querySelectorAll: () => inputs }), { class: "idea", check: "", ship: "Keep the note" });
 });
 
 test("manual order takes precedence over priority", () => {

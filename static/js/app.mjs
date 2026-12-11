@@ -69,7 +69,7 @@ function render() {
   $("mobile-status").value = mobileStatus;
   $("today-panel").hidden = !current;
   $("today-count").textContent = planned.size;
-  $("today-subtitle").textContent = current?.plate?.closed ? "A small review, a fresh start when you need it." : "Choose what deserves your attention today.";
+  $("today-subtitle").textContent = current?.plate?.closed ? "A small review, a fresh start when you need it." : "Today's tasks keep their status. Drag between columns to change it.";
   $("finish-today").hidden = !current || Boolean(current.plate?.closed);
   $("reopen-today").hidden = !current?.plate?.closed;
   board.render({ project: current, rules: store.workflow, filters, showBacklog, showArchived, mobileStatus });
@@ -145,32 +145,36 @@ $("move-form").addEventListener("submit", (event) => {
   const action = moveAction, checks = readChecks(event.currentTarget);
   submitDialog(event.currentTarget, "move-error", async () => {
     if (Object.values(checks).some((value) => !value)) throw new Error("Please answer the remaining questions before moving.");
+    // Capture the move, but don't write it before the Today entry is also confirmed.
+    if (action.addToday) return { ...action, checks };
     if (action.removeToday) await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/unplate`, { method: "POST", body: { new_status: action.status, checks } });
     else {
       const params = new URLSearchParams({ new_status: action.status, parent_id: action.parentId || "", index: String(action.index ?? rootsCount(action.status, action.id)) });
       await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/move?${params}`, { method: "POST", body: { checks } });
     }
     reveal(action.status);
-    return action.id;
-  }, (id) => { moveAction = null; focusCard(id); });
+    return { id: action.id };
+  }, (result) => { moveAction = null; if (result.addToday) safe(() => openToday(result.id, { status: result.status, checks: result.checks })); else focusCard(result.id); });
 });
 $("move-dialog").addEventListener("close", () => {
   if (!$("move-dialog").open) moveAction = null;
 });
 
-async function openToday(id) {
+async function openToday(id, options = {}) {
   const task = store.task(id);
   if (!task || todayTaskIds(project()).has(id)) return;
   if (task.parent_id || task.status === "archived") throw new Error("Only a top-level, non-archived task can enter today focus.");
   if (project().plate?.closed) throw new Error("Start today again before adding tasks.");
+  const status = options.status || task.status, checks = options.checks || {};
+  if (status === "archived" || !transitionAllowed(task.status, status, store.workflow)) throw new Error("That move is not available for today focus.");
   if (store.state.settings?.plate_check === false) {
-    await store.mutate(`/api/tasks/${encodeURIComponent(id)}/plate`, { method: "POST", body: {} });
-    folded = false; remember(KEYS.today, "open"); applyFold(); return;
+    await store.mutate(`/api/tasks/${encodeURIComponent(id)}/plate`, { method: "POST", body: { new_status: status, checks } });
+    folded = false; remember(KEYS.today, "open"); reveal(status); return;
   }
-  todayAction = id;
+  todayAction = { id, status, checks };
   $("today-form").reset(); showError("today-error");
   $("today-form").elements.start.required = true;
-  $("today-task-name").textContent = `A little room for “${task.title}”. These answers belong to this entry, not to the task's permanent notes.`;
+  $("today-task-name").textContent = `A little room for “${task.title}”. ${status === task.status ? `It keeps its ${stageName(task.status)} status.` : `Confirming also moves it to ${stageName(status)}. Until then, nothing changes.`} These answers belong to this entry, not to the task's permanent notes.`;
   $("force-entry-label").hidden = !store.state.settings?.plate_force;
   openDialog("today-dialog");
 }
@@ -182,20 +186,21 @@ $("today-form").elements.force.addEventListener("change", (event) => { $("today-
 $("today-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const fields = event.currentTarget.elements;
-  const id = todayAction, body = { fit: fields.fit.value, conflict: fields.conflict.value, start: fields.start.value.trim(), force: fields.force.checked && Boolean(store.state.settings?.plate_force) };
+  const action = todayAction, body = { fit: fields.fit.value, conflict: fields.conflict.value, start: fields.start.value.trim(), force: fields.force.checked && Boolean(store.state.settings?.plate_force), new_status: action.status, checks: action.checks };
   submitDialog(event.currentTarget, "today-error", async () => {
     if (!body.force && (body.fit !== "yes" || body.conflict !== "no" || !body.start)) throw new Error("Make room, resolve the conflict, and add a risk note first — or explicitly choose “add anyway” if it is allowed.");
-    await store.mutate(`/api/tasks/${encodeURIComponent(id)}/plate`, { method: "POST", body });
-    folded = false; remember(KEYS.today, "open"); applyFold();
+    await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/plate`, { method: "POST", body });
+    folded = false; remember(KEYS.today, "open"); reveal(action.status);
   });
 });
 
 async function handleDrop(plan) {
   const task = store.task(plan.id);
   if (!task) return;
-  if (plan.addToday) return openToday(task.id);
   if (plan.status !== task.status) return openMove(task.id, plan.status, plan);
+  if (plan.addToday) return openToday(task.id);
   if (plan.removeToday) return removeToday(task.id);
+  if (plan.destination === "today") return;
   const params = new URLSearchParams({ new_status: task.status, parent_id: plan.parentId || "", index: String(plan.index ?? rootsCount(task.status, task.id)) });
   await store.mutate(`/api/tasks/${encodeURIComponent(task.id)}/move?${params}`, { method: "POST", body: {} });
 }

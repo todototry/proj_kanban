@@ -5,6 +5,23 @@ export function statusLabel(status) {
   return el("span", { class: "status-label" }, [el("span", { class: `status-dot ${status}` }), stageName(status)]);
 }
 
+export function todayGroups(project, columns = COLUMNS.filter((column) => column.id !== "archived")) {
+  const byId = new Map((project?.tasks || []).map((task) => [task.id, task]));
+  const tasks = [...todayTaskIds(project)].map((id) => byId.get(id));
+  return COLUMNS.filter((column) => columns.some((item) => item.id === column.id) || tasks.some((task) => task.status === column.id))
+    .map((column) => ({ ...column, tasks: tasks.filter((task) => task.status === column.id) }));
+}
+
+/** Status and Today membership are independent, even when one drop changes both. */
+export function dropIntent(task, { source, destination, status = task.status }, project, rules) {
+  const toToday = destination === "today" && status !== "archived";
+  return {
+    id: task.id, status, destination: toToday ? "today" : "board", parentId: null,
+    addToday: toToday && !todayTaskIds(project).has(task.id), removeToday: source === "today" && !toToday,
+    valid: transitionAllowed(task.status, status, rules) && (!toToday || !task.parent_id && task.status !== "archived" && !project.plate?.closed),
+  };
+}
+
 function cardView(task, { today = false, planned = false, rules }) {
   const priority = priorityOf(task);
   const kind = kindOf(task.stress_type);
@@ -19,7 +36,7 @@ function cardView(task, { today = false, planned = false, rules }) {
   if (task.block_reason && !today) card.append(el("p", { class: "card-note", title: task.block_reason }, [task.block_reason]));
   const meta = el("div", { class: "card-meta" }, [el("span", { class: `priority-mark p${priority.id}`, title: `${priority.label} priority` }, [el("span", { class: "priority-dot", "aria-hidden": "true" }), priority.label])]);
   if (today) meta.append(statusLabel(task.status));
-  else if (kind !== "normal") meta.append(el("span", { class: "hold-mark" }, [{ challenge: "Challenge", align: "Needs alignment", wait: "Waiting" }[kind]]));
+  if (kind !== "normal") meta.append(el("span", { class: "hold-mark" }, [{ challenge: "Challenge", align: "Needs alignment", wait: "Waiting" }[kind]]));
   if (task.deadline) meta.append(el("span", { class: `due${overdue(task) ? " overdue" : ""}`, title: task.deadline }, [`${overdue(task) ? "Overdue · " : "Due "}${formatDay(task.deadline)}`]));
   if (task.ticket_url) meta.append(el("a", { class: "ticket-link", href: task.ticket_url, target: "_blank", rel: "noopener noreferrer", "aria-label": `Open ticket for ${task.title}` }, ["Ticket"]));
   card.append(meta);
@@ -63,7 +80,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       const all = tasks.filter((task) => task.status === column.id);
       const shown = all.filter((task) => visible.has(task.id));
       const add = el("button", { type: "button", class: "icon-button", "data-action": "add", "aria-label": "New task in Backlog", title: "New task" }, [icon("plus", 14)]);
-      const section = el("section", { class: "column", "data-status": column.id, "data-mobile-active": column.id === mobileStatus ? "true" : "false", "aria-label": column.name }, [el("div", { class: "column-head" }, [el("span", { class: `status-dot ${column.id}`, "aria-hidden": "true" }), el("h2", {}, [column.name]), el("span", { class: "small-count" }, [filtered ? `${shown.length}/${all.length}` : String(all.length)]), column.id === "backlog" ? add : null])]);
+      const section = el("section", { class: "column", "data-status": column.id, "data-drop-zone": "board", "data-mobile-active": column.id === mobileStatus ? "true" : "false", "aria-label": column.name }, [el("div", { class: "column-head" }, [el("span", { class: `status-dot ${column.id}`, "aria-hidden": "true" }), el("h2", {}, [column.name]), el("span", { class: "small-count" }, [filtered ? `${shown.length}/${all.length}` : String(all.length)]), column.id === "backlog" ? add : null])]);
       const cards = el("div", { class: "cards" });
       const housed = new Set();
       const roots = sortTasks(shown.filter((task) => !task.parent_id || !shown.some((item) => item.id === task.parent_id)), column.id);
@@ -91,12 +108,15 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     if (project.plate?.closed) {
       todayList.append(el("div", { class: "focus-empty" }, [el("p", {}, ["Today is wrapped up."]), el("span", {}, ["Your tasks are unchanged. Start again whenever you need."])]));
     } else {
-      // Entry order is the order of today's commitments, independent of board sorting.
-      for (const id of planned) {
-        const task = tasks.find((item) => item.id === id);
-        todayList.append(cardView(task, { today: true, planned: true, rules }));
+      const groups = todayGroups(project, columns);
+      todayList.style.setProperty("--columns", groups.length);
+      for (const group of groups) {
+        const cards = el("div", { class: "focus-cards" }, group.tasks.map((task) => cardView(task, { today: true, planned: true, rules })));
+        if (!group.tasks.length) cards.append(el("p", { class: "focus-column-empty" }, [group.id === "archived" ? "Archived tasks stay off today." : "No tasks for today"]));
+        todayList.append(el("section", { class: "focus-column", "data-status": group.id, "data-drop-zone": "today", "aria-label": `${group.name} · Today` }, [
+          el("div", { class: "column-head" }, [el("span", { class: `status-dot ${group.id}`, "aria-hidden": "true" }), el("h3", {}, [group.name]), el("span", { class: "small-count" }, [String(group.tasks.length)])]), cards,
+        ]));
       }
-      if (!planned.size) todayList.append(el("div", { class: "focus-empty" }, [el("p", {}, ["Pick a few things to move forward."]), el("span", {}, ["Drag a task here, or choose “Add to today” from its menu."])]));
     }
   }
 
@@ -124,21 +144,20 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
 
   function clearHints() {
     document.querySelectorAll(".is-over, .is-invalid, .is-nest, .is-before").forEach((node) => node.classList.remove("is-over", "is-invalid", "is-nest", "is-before"));
-    board.querySelectorAll(".drop-hint").forEach((node) => node.remove());
+    for (const host of [board, todayPanel]) host.querySelectorAll(".drop-hint").forEach((node) => node.remove());
   }
 
   function dropPlan(event) {
     if (!drag || !view?.project) return null;
     const task = view.project.tasks.find((item) => item.id === drag.id);
     if (!task) return null;
-    if (event.target.closest("#today-panel")) {
-      const valid = !task.parent_id && task.status !== "archived" && !view.project.plate?.closed;
-      return { id: task.id, addToday: true, status: task.status, valid, zone: todayPanel };
-    }
-    const zone = event.target.closest(".column");
-    if (!zone) return null;
-    const status = zone.dataset.status;
-    const plan = { id: task.id, status, parentId: null, removeToday: drag.source === "today", zone, valid: transitionAllowed(task.status, status, view.rules) };
+    const insideToday = todayPanel.contains(event.target);
+    const zone = event.target.closest("[data-drop-zone]");
+    if (!zone && !insideToday) return null;
+    const status = zone?.dataset.status || task.status;
+    const plan = { ...dropIntent(task, { source: drag.source, destination: insideToday ? "today" : "board", status }, view.project, view.rules), zone: zone || todayPanel };
+    // Today columns change status, never nesting or the main board's manual order.
+    if (insideToday) return plan;
     const roots = sortTasks(view.project.tasks.filter((item) => item.status === status && !item.parent_id && item.id !== task.id), status);
     plan.index = roots.length;
     const cards = [...zone.querySelectorAll('.card[data-source="board"]')].filter((node) => !node.dataset.parentId && node.dataset.taskId !== task.id);
@@ -178,11 +197,11 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     if (!plan) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = plan.valid ? "move" : "none";
-    if (plan.addToday) { if (plan.valid) todayPanel.classList.add("is-over"); return; }
     const task = view.project.tasks.find((item) => item.id === plan.id);
     const parent = view.project.tasks.find((item) => item.id === plan.parentId);
-    const text = !plan.valid ? plan.parentId ? "Move its subtasks out before nesting." : `Not available from ${stageName(task.status)}.` : plan.parentId ? `Make a subtask of “${parent.title}”${todayTaskIds(view.project).has(task.id) ? " · leaves today" : ""}` : plan.removeToday ? `Remove from today${task.status !== plan.status ? ` and move to ${stageName(plan.status)}` : ""}` : task.status !== plan.status ? `Move to ${stageName(plan.status)} · confirm next` : "Reorder in this column";
-    plan.zone.insertBefore(el("p", { class: `drop-hint${plan.valid ? "" : " invalid"}` }, [text]), plan.zone.querySelector(".cards"));
+    const text = !plan.valid ? plan.parentId ? "Move its subtasks out before nesting." : `Not available from ${stageName(task.status)}.` : plan.addToday ? `Add to today · ${task.status === plan.status ? `keep ${stageName(task.status)}` : `move to ${stageName(plan.status)} · confirm next`}` : plan.parentId ? `Make a subtask of “${parent.title}”${todayTaskIds(view.project).has(task.id) ? " · leaves today" : ""}` : plan.removeToday ? `Remove from today${task.status !== plan.status ? ` and move to ${stageName(plan.status)}` : ""}` : task.status !== plan.status ? `Move to ${stageName(plan.status)} · confirm next` : plan.destination === "today" ? `Keep in today · ${stageName(task.status)}` : "Reorder in this column";
+    const content = [...plan.zone.children].find((node) => node.matches(".cards, .focus-cards"));
+    plan.zone.insertBefore(el("p", { class: `drop-hint${plan.valid ? "" : " invalid"}` }, [text]), content || null);
     if (plan.valid && plan.nest) plan.nest.classList.add("is-nest");
     else plan.zone.classList.add(plan.valid ? "is-over" : "is-invalid");
     if (plan.valid && plan.before && !plan.parentId) plan.before.classList.add("is-before");

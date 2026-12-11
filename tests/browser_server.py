@@ -1,0 +1,61 @@
+"""Serve the board and DOM regressions with temporary data, never personal data.
+
+Run: .venv/bin/python tests/browser_server.py [--port 12346]
+Open /__tests__ for DOM regressions, or / for manual drag-and-drop checks.
+"""
+
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import uvicorn
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+
+import main
+
+
+def seed():
+    checks = {key: "A short answer" for keys in main.CHECK_FIELDS.values() for key in keys}
+    checks.update({"class": "decided", "check": "yes", "when": main.today_iso()})
+    tasks = [
+        {"id": task_id, "title": title, "status": status, "parent_id": None,
+         "priority": 2, "stress_type": "normal", "stress_score": 5,
+         "checks": dict(checks), "action_log": [], "sort_order": index}
+        for index, (task_id, title, status) in enumerate([
+            ("doing", "Native drag regression", "doing"),
+            ("todo", "Prepare a change", "todo"),
+            ("blocked", "Waiting for access", "blocked"),
+            ("backlog", "An idea for later", "backlog"),
+        ])
+    ]
+    return {"settings": dict(main.DEFAULT_SETTINGS), "projects": [
+        {"id": "browser", "name": "Isolated browser checks", "tasks": tasks,
+         "plate": {"closed": False, "entries": [], "reviews": []}},
+    ]}
+
+
+@main.app.get("/__tests__", response_class=HTMLResponse)
+def browser_tests():
+    html = main.INDEX.read_text(encoding="utf-8").replace(
+        '<script type="module" src="/static/js/app.mjs"></script>',
+        '<script type="module" src="/__tests__/browser-regressions.mjs"></script>',
+    )
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+main.app.mount("/__tests__", StaticFiles(directory=Path(__file__).parent), name="browser-tests")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=12346)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="kanban-browser-") as temporary:
+        main.DATA_PATH = Path(temporary) / "data.json"
+        main.DATA_PATH.write_text(json.dumps(seed()), encoding="utf-8")
+        uvicorn.run(main.app, host="127.0.0.1", port=args.port)

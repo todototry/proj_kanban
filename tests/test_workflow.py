@@ -163,6 +163,35 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(project["tasks"][0]["status"], "done")
         self.assertTrue(project["plate"]["entries"][0]["active"])
 
+    def test_enter_and_leave_today_preserve_every_task_field(self):
+        for status in ("backlog", "todo", "doing", "blocked", "done"):
+            with self.subTest(status=status):
+                original = task(status=status)
+                original["checks"] = {**answers("todo"), **answers("doing")}
+                self.document["projects"][0]["tasks"] = [original]
+                self.document["projects"][0]["plate"]["entries"] = []
+                self.write()
+                result = main.enter_plate("t1", main.PlateIn(fit="yes", conflict="no", start="Watch dependencies"))
+                self.assertEqual(result["projects"][0]["tasks"], [original])
+                result = main.leave_plate("t1", main.PlateLeave())
+                self.assertEqual(result["projects"][0]["tasks"], [original])
+
+    def test_moving_a_planned_task_preserves_the_same_today_entry(self):
+        self.active_today()
+        result = self.move("done", answers("done"))
+        project = result["projects"][0]
+        self.assertEqual(project["tasks"][0]["status"], "done")
+        self.assertEqual(len(project["plate"]["entries"]), 1)
+        self.assertEqual(project["plate"]["entries"][0]["id"], "e1")
+        self.assertTrue(project["plate"]["entries"][0]["active"])
+        self.assertNotIn("left_at", project["plate"]["entries"][0])
+
+    def test_invalid_combined_today_move_writes_neither_status_nor_entry(self):
+        before = main.DATA_PATH.read_bytes()
+        with self.assertRaises(HTTPException):
+            main.enter_plate("t1", main.PlateIn(fit="yes", conflict="no", start="Risk", new_status="done", checks={"check": "yes"}))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
     def test_leave_today_can_atomically_answer_and_move(self):
         self.active_today()
         result = main.leave_plate("t1", main.PlateLeave(new_status="done", checks=answers("done")))

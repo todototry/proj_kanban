@@ -1,4 +1,4 @@
-import { el, icon } from "./ui.mjs";
+import { el, icon, choiceField } from "./ui.mjs";
 import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, questionsFor, questionField, readChecks, transitionTargets, formatDay } from "./workflow.mjs";
 
 const clone = (value) => structuredClone(value);
@@ -55,9 +55,6 @@ export function createSaveSession({ initial, persist, onStatus = () => {}, idleM
   };
 }
 
-function selectField(label, name, options, value) {
-  return el("label", {}, [label, el("select", { name }, options.map((option) => el("option", { value: String(option.id), selected: String(option.id) === String(value) }, [option.label])))]);
-}
 function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
@@ -130,12 +127,17 @@ export function createTaskDetail({ store, onMove, onToday, onDelete, onHistory }
     document.getElementById("detail-stage").textContent = stageName(task.status);
     document.getElementById("detail-title").textContent = "Task details";
     form.append(el("label", {}, [el("span", { class: "eyebrow" }, ["WHAT NEEDS TO HAPPEN"]), el("textarea", { class: "detail-title-input", name: "title", rows: 2, maxlength: 200, required: true, "aria-label": "Task title" }, [initial.title])]));
-    const tools = el("div", { class: "detail-tools" });
-    for (const target of transitionTargets(task.status, store.workflow)) {
-      const button = el("button", { type: "button", class: "button secondary" }, [icon("arrow", 14), target.id === "blocked" ? "Mark blocked" : `Move to ${target.name}`]);
-      button.addEventListener("click", () => { afterClose((savedId) => onMove(savedId, target.id)); });
-      tools.append(button);
+    const targets = new Set(transitionTargets(task.status, store.workflow).map((target) => target.id));
+    const statuses = el("div", { class: "choice-options" });
+    for (const column of COLUMNS) {
+      const current = column.id === task.status;
+      const available = current || targets.has(column.id);
+      const button = el("button", { type: "button", class: "choice-button", "data-status": column.id, "aria-pressed": current, disabled: !available, title: current ? "Current status" : available ? `Review and confirm a move to ${column.name}` : `Not available from ${stageName(task.status)}. Use the next workflow step.` }, [column.name]);
+      if (!current && available) button.addEventListener("click", () => { afterClose((savedId) => onMove(savedId, column.id)); });
+      statuses.append(button);
     }
+    form.append(el("fieldset", { class: "choice-field" }, [el("legend", { class: "choice-label" }, ["Status"]), statuses]));
+    const tools = el("div", { class: "detail-tools" });
     if (!task.parent_id && task.status !== "archived") {
       const planned = (store.state.projects.find((project) => project.tasks?.some((item) => item.id === id))?.plate?.entries || []).some((entry) => entry.active && entry.task_id === id);
       const button = el("button", { type: "button", class: "button quiet" }, [icon("sun", 14), planned ? "Remove from today" : "Add to today"]);
@@ -149,7 +151,7 @@ export function createTaskDetail({ store, onMove, onToday, onDelete, onHistory }
     const scoreInput = el("input", { type: "range", name: "stress_score", min: 0, max: 10, value: initial.stress_score, "aria-label": "Stress score" });
     const score = el("output", {}, [String(initial.stress_score)]);
     scoreInput.addEventListener("input", () => { score.value = scoreInput.value; });
-    form.append(el("div", { class: "detail-grid" }, [selectField("Priority", "priority", PRIORITIES, initial.priority), selectField("What is in the way?", "stress_type", KINDS, initial.stress_type), textField("Start date", "started_at", initial.started_at, { type: "date" }), textField("Due date", "deadline", initial.deadline, { type: "date" }), el("label", {}, ["Stress · 0 is light, 10 is heavy", el("span", { class: "range-field" }, [scoreInput, score])]), textField("Ticket link", "ticket_url", initial.ticket_url, { type: "url", maxlength: 500, placeholder: "https://…" })]));
+    form.append(el("div", { class: "detail-grid" }, [choiceField("Priority", "priority", PRIORITIES, initial.priority), choiceField("What is in the way?", "stress_type", KINDS, initial.stress_type), textField("Start date", "started_at", initial.started_at, { type: "date" }), textField("Due date", "deadline", initial.deadline, { type: "date" }), el("label", {}, ["Stress · 0 is light, 10 is heavy", el("span", { class: "range-field" }, [scoreInput, score])]), textField("Ticket link", "ticket_url", initial.ticket_url, { type: "url", maxlength: 500, placeholder: "https://…" })]));
     form.append(el("label", {}, ["Obstacle note", el("textarea", { name: "block_reason", rows: 2, maxlength: 500, placeholder: "Only if something is in the way." }, [initial.block_reason])]));
     const current = questionsFor(task.status, store.workflow);
     if (current.length) form.append(el("section", { class: "detail-section" }, [el("h3", {}, [`${stageName(task.status)} · a few useful questions`]), el("div", { class: "question-fields" }, current.map((item) => questionField(item, initial.checks[item.id] || "", { history })))]));

@@ -1,14 +1,28 @@
 export function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(attrs)) {
-    if (value == null || value === false) continue;
+    // Enumerated attributes need "true"/"false", not a boolean attribute's empty value.
+    const stringBoolean = ["draggable", "contenteditable", "spellcheck"].includes(name) || name.startsWith("aria-");
+    if (value == null || value === false && !stringBoolean) continue;
     if (name === "class") node.className = value;
-    else node.setAttribute(name, value === true ? "" : String(value));
+    else node.setAttribute(name, value === true && !stringBoolean ? "" : String(value));
   }
   for (const child of children) {
     if (child != null && child !== false) node.append(child.nodeType ? child : document.createTextNode(String(child)));
   }
   return node;
+}
+
+/** Native single-choice controls, presented as buttons with keyboard support. */
+export function choiceField(label, name, options, value, { inputAttrs = {}, hint = null, groupLabel = null } = {}) {
+  return el("fieldset", { class: "choice-field", "aria-label": groupLabel }, [
+    el("legend", { class: "choice-label" }, [label]),
+    hint ? el("span", { class: "field-hint" }, [hint]) : null,
+    el("div", { class: "choice-options" }, options.map((option) => el("label", { class: "choice-option", title: option.hint }, [
+      el("input", { ...inputAttrs, type: "radio", class: "choice-input", name, value: String(option.id), checked: String(option.id) === String(value) }),
+      el("span", { class: "choice-button" }, [option.label]),
+    ]))),
+  ]);
 }
 
 const PATHS = {

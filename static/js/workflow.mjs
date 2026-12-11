@@ -1,4 +1,4 @@
-import { el } from "./ui.mjs";
+import { el, choiceField } from "./ui.mjs";
 
 export const COLUMNS = [
   { id: "backlog", name: "Backlog" }, { id: "todo", name: "Input" },
@@ -7,8 +7,8 @@ export const COLUMNS = [
 ];
 export const PRIORITIES = [{ id: 1, label: "High" }, { id: 2, label: "Mid" }, { id: 3, label: "Low" }];
 export const KINDS = [
-  { id: "normal", label: "No special obstacle" }, { id: "challenge", label: "Challenge · I can push it" },
-  { id: "align", label: "Alignment · I need others" }, { id: "wait", label: "Waiting · approval or access" },
+  { id: "normal", label: "Normal", hint: "No special obstacle" }, { id: "challenge", label: "Challenge", hint: "I can push it myself" },
+  { id: "align", label: "Align", hint: "I need other people" }, { id: "wait", label: "Wait", hint: "Waiting for approval or access" },
 ];
 export const QUESTIONS = {
   backlog: [
@@ -80,14 +80,18 @@ export function questionField(item, value = "", { required = false, history = nu
   }
   const attrs = { name: `check-${item.id}`, "data-check": item.id, required, "aria-label": `${item.label}: ${item.hint}` };
   let input;
-  if (item.options) input = el("select", attrs, [el("option", { value: "" }, ["Choose an answer…"]), ...item.options.map(([key, label]) => el("option", { value: key, selected: key === value }, [label]))]);
+  if (item.options) {
+    const options = item.options.map(([id, label]) => ({ id, label }));
+    if (!required) options.push({ id: "", label: "Not answered" });
+    return choiceField(head, attrs.name, options, value, { inputAttrs: { "data-check": item.id, required }, hint: item.hint, groupLabel: item.label });
+  }
   else if (item.type === "date") input = el("input", { ...attrs, type: "date", value });
   else input = el("textarea", { ...attrs, rows: 2, maxlength: 4000, placeholder: "A short answer is enough." }, [value]);
   return el("label", {}, [head, el("span", { class: "field-hint" }, [item.hint]), input]);
 }
 
 export function readChecks(form) {
-  return Object.fromEntries([...form.querySelectorAll("[data-check]")].map((input) => [input.dataset.check, input.value.trim()]));
+  return Object.fromEntries([...form.querySelectorAll("[data-check]")].filter((input) => input.type !== "radio" || input.checked).map((input) => [input.dataset.check, input.value.trim()]));
 }
 
 export function localDay(date = new Date()) {
