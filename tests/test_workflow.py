@@ -36,7 +36,9 @@ class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.original_path = main.DATA_PATH
+        self.original_backup_dir = main.BACKUP_DIR
         main.DATA_PATH = Path(self.temp.name) / "data.json"
+        main.BACKUP_DIR = Path(self.temp.name) / "backups"
         self.document = {
             "settings": copy.deepcopy(main.DEFAULT_SETTINGS),
             "projects": [{"id": "p1", "name": "Test", "tasks": [task()],
@@ -46,6 +48,7 @@ class WorkflowTests(unittest.TestCase):
 
     def tearDown(self):
         main.DATA_PATH = self.original_path
+        main.BACKUP_DIR = self.original_backup_dir
         self.temp.cleanup()
 
     def write(self):

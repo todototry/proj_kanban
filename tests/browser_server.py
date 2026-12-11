@@ -57,5 +57,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="kanban-browser-") as temporary:
         main.DATA_PATH = Path(temporary) / "data.json"
+        main.BACKUP_DIR = Path(temporary) / "backups"
         main.DATA_PATH.write_text(json.dumps(seed()), encoding="utf-8")
         uvicorn.run(main.app, host="127.0.0.1", port=args.port)

@@ -49,10 +49,13 @@ class SaveLogTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.original = main.DATA_PATH
+        self.original_backup_dir = main.BACKUP_DIR
         main.DATA_PATH = self.path
+        main.BACKUP_DIR = Path(self._tmp.name) / "backups"
 
     def tearDown(self):
         main.DATA_PATH = self.original
+        main.BACKUP_DIR = self.original_backup_dir
         self._tmp.cleanup()
 
     def patch(self, payload: dict) -> dict:

@@ -309,7 +309,11 @@ $("finish-form").addEventListener("submit", (event) => {
 $("reopen-today").addEventListener("click", () => safe(() => store.mutate(`/api/projects/${encodeURIComponent(currentId)}/plate/open`, { method: "POST" })));
 $("open-reviews").addEventListener("click", showReviews);
 $("fold-today").addEventListener("click", () => { folded = !folded; remember(KEYS.today, folded ? "closed" : "open"); applyFold(); });
-$("today-panel").querySelector(".focus-heading").addEventListener("click", () => $("fold-today").click());
+$("today-panel").querySelector(".focus-header").addEventListener("click", (event) => {
+  // Folding replaces the arrow icon before the click bubbles to the header.
+  if (event.composedPath().some((node) => node instanceof HTMLButtonElement)) return;
+  $("fold-today").click();
+});
 $("today-panel").addEventListener("dragover", () => { if (folded) { folded = false; remember(KEYS.today, "open"); applyFold(); } });
 
 function openSettings() {

@@ -134,6 +134,7 @@ def ensure_data_unlocked() -> None:
 
 def load_unlocked() -> dict:
     ensure_data_unlocked()
+    ensure_daily_backup_unlocked()
     try:
         data = json.loads(DATA_PATH.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
@@ -174,6 +175,38 @@ def save_unlocked(data: dict) -> None:
         except OSError:
             pass
         raise
+
+
+def write_backup_unlocked(target: Path) -> None:
+    """Publish a complete byte-for-byte snapshot while holding LOCK."""
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=BACKUP_DIR, prefix=".backup-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(DATA_PATH.read_bytes())
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, target)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def ensure_daily_backup_unlocked() -> None:
+    """The dated file is the durable marker, including after server restarts."""
+    target = BACKUP_DIR / f"daily-{today_iso()}.json"
+    if target.is_file():
+        return
+    try:
+        write_backup_unlocked(target)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Daily backup failed. Check backups/ permissions and disk space, then retry. Nothing was written to data.json.",
+        ) from exc
 
 
 def read_state() -> dict:
@@ -708,6 +741,9 @@ async def no_store(request, call_next):
 def index() -> HTMLResponse:
     if not INDEX.exists():
         raise HTTPException(status_code=500, detail="Missing static/index.html")
+    with LOCK:
+        ensure_data_unlocked()
+        ensure_daily_backup_unlocked()
     return HTMLResponse(INDEX.read_text(encoding="utf-8"), headers={"Cache-Control": "no-store"})
 
 
@@ -1092,14 +1128,12 @@ def patch_settings(body: SettingsIn) -> dict:
 def backup() -> dict:
     with LOCK:
         ensure_data_unlocked()
-        raw = DATA_PATH.read_text(encoding="utf-8")
-        BACKUP_DIR.mkdir(exist_ok=True)
         name = datetime.now().strftime("%Y%m%d-%H%M%S") + ".json"
         target = BACKUP_DIR / name
         if target.exists():
             name = datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".json"
             target = BACKUP_DIR / name
-        target.write_text(raw, encoding="utf-8")
+        write_backup_unlocked(target)
     return {"file": f"backups/{name}"}
 
 

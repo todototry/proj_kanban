@@ -132,9 +132,9 @@ button.today-mark:hover { background: #e2ecd9; }
 .empty-workspace h2 { font-size: 20px; font-weight: 550; margin: 12px 0 6px; }
 .empty-workspace p { color: var(--muted); margin: 0 0 18px; }
 .empty-workspace svg { color: #9dac91; width: 30px; height: 30px; }
-.focus-panel { position: relative; flex: none; min-height: 48px; margin-top: 4px; padding: 8px 0; background: #eeefe7; border: 1px solid #e4e7db; border-radius: 12px; box-shadow: 0 -3px 16px #34363006; }
-.focus-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px; }
-.focus-heading { cursor: pointer; }
+.focus-panel { position: relative; flex: none; min-height: 48px; margin-top: 4px; background: #eeefe7; border: 1px solid #e4e7db; border-radius: 12px; box-shadow: 0 -3px 16px #34363006; }
+.focus-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; cursor: pointer; }
+#today-content { padding-bottom: 8px; }
 .focus-panel.is-folded .focus-heading p, .focus-panel.is-folded .focus-actions > button:not(#fold-today) { display: none; }
 .focus-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .focus-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; background: #e7e9d9; color: #8b8c60; border-radius: 8px; }
