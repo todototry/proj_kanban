@@ -462,19 +462,21 @@ Settings 对话框：
 
 `scope_auto` 会存，默认 true。设置框里没有它，当前界面也不读它。
 
-## 14. 范围变更（服务端有，界面几乎不用）
+## 14. Scope changes
 
-`POST /api/tasks/{id}/scope`，正文：
+The current design is documented in [Scope changes and subtasks](scope-change.md). Cards show one amber pending-confirmation notice or a neutral history notice. Details keep basic properties on the left and Work agreement (Scope/Deliverable/Criteria), current checks and all direct subtasks on the right. Changes are reviewed inline; there is no separate action system or scope-child association.
+
+`POST /api/tasks/{id}/scope` retains the legacy payload:
 
 ```json
 { "change": "", "trade": "", "confirm": "" }
 ```
 
-`trade` 若非空，只能是 `delay`、`cut scope`、`add resource`。
+For the legacy payload, nonempty `trade` remains limited to `delay`, `cut scope`, or `add resource`. Legacy notes remain readable and do not prove approval.
 
-成功则在该任务 `scope_shifts` 最前追加一条，并给 Change / Trade / Confirm 各记一行动作日志（和上一条比）。卡片右上角因此出现 `▲`。
+New operations are `draft`, `wording`, and `confirm`, with `pending_id`, `expected_scope`, `change`, and `resolution`. Scope writes track one pending net change independently of autosave logs. Confirmation requires a nonempty current scope, change explanation and impact/coordination result; incomplete drafts may be saved and closed. Stale decisions return 409. Wording-only changes stay in ordinary history, not scope events.
 
-当前界面没有「Scope changed」按钮，改 Scope 词也不会调用这个接口。复现现有屏幕时，只要能显示已有的 `▲` 即可。若要做文档 `docs/today-plate.md` 里那套「改 Scope 就弹 Change / Trade / Confirm」，那是更早的需求，不是现在的界面。
+Confirmed changes retain before/after and timestamps in `scope_shifts`; `scope_initial` and `scope_reference` support comparison, with unknown legacy initial scope explicitly marked. Follow-up work uses the existing subtask endpoint and parent relationship. Child completion never confirms scope; delivery gates and parent/Today semantics remain unchanged.
 
 ## 15. 统计、备份、导出
 

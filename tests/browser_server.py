@@ -6,6 +6,7 @@ Open /__tests__ for DOM regressions, or / for manual drag-and-drop checks.
 
 import argparse
 import json
+import re
 import sys
 import tempfile
 from datetime import date, timedelta
@@ -14,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import uvicorn
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 import main
@@ -46,11 +47,24 @@ def seed():
 
 @main.app.get("/__tests__", response_class=HTMLResponse)
 def browser_tests():
-    html = main.INDEX.read_text(encoding="utf-8").replace(
-        '<script type="module" src="/static/js/app.mjs"></script>',
-        '<script type="module" src="/__tests__/browser-regressions.mjs"></script>',
+    version = (Path(__file__).parent / "browser-regressions.mjs").stat().st_mtime_ns
+    html = re.sub(
+        r'<script type="module" src="/static/js/app\.mjs\?v=[^"]+"></script>',
+        f'<script type="module" src="/__tests__/browser-regressions.mjs?v={version}"></script>',
+        main.ui_html(),
     )
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+@main.app.middleware("http")
+async def stale_module_regression(request, call_next):
+    # Deliberately cache a pre-upgrade dependency to exercise the failure that
+    # fresh-profile browser checks miss. This exists only on the isolated server.
+    if (request.url.path == "/static/js/workflow.mjs"
+            and request.headers.get("x-kanban-stale-regression") == "true"):
+        return Response("export const legacyCachedWorkflow = true;", media_type="text/javascript",
+                        headers={"Cache-Control": "public, max-age=3600"})
+    return await call_next(request)
 
 
 main.app.mount("/__tests__", StaticFiles(directory=Path(__file__).parent), name="browser-tests")

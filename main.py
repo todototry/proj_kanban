@@ -6,6 +6,7 @@ Gantt later can read started_at, estimate_hours, deadline, and updated_at.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import tempfile
 import threading
@@ -30,12 +31,13 @@ INDEX = ROOT / "static" / "index.html"
 LOCK = threading.Lock()
 
 Status = Literal["backlog", "todo", "doing", "blocked", "done", "archived"]
-Kind = Literal["normal", "challenge", "align", "wait"]
+Kind = Literal["normal", "challenge", "align", "wait", "at-risk"]
 KIND_ALIAS = {
     "normal": "normal",
     "challenge": "challenge",
     "align": "align",
     "wait": "wait",
+    "at-risk": "at-risk",
     "挑战性": "challenge",
     "阻碍性": "wait",
     "hindrance": "wait",
@@ -268,7 +270,7 @@ def migrate_task(task: dict) -> bool:
     elif raw == "挑战性":
         task["stress_type"] = "challenge"
         changed = True
-    elif raw not in ("normal", "challenge", "align", "wait"):
+    elif raw not in ("normal", "challenge", "align", "wait", "at-risk"):
         task["stress_type"] = "normal"
         changed = True
     if "stress_score" not in task:
@@ -481,10 +483,39 @@ def reconcile_plate(project: dict) -> None:
             active.add(task["id"])
 
 
+def track_scope(task: dict, value: str) -> None:
+    """Keep one pending net change, independently of autosave/log commits."""
+    old = (task.get("checks") or {}).get("scope", "")
+    if "scope_reference" not in task:
+        task["scope_reference"] = old
+        task.setdefault("scope_initial", None if old or task.get("scope_shifts") else value or None)
+    reference = task["scope_reference"]
+    if not reference and not old and value and not task.get("scope_shifts"):
+        task["scope_reference"] = value
+        task["scope_initial"] = value
+        return
+    if value == reference:
+        task.pop("scope_pending", None)
+    elif value != old:
+        pending = task.get("scope_pending")
+        ids = {shift["id"] for shift in task.get("scope_shifts", []) if "id" in shift}
+        if pending:
+            ids.add(pending["id"])
+        if not pending:
+            pending = {"before": reference, "at": now_iso(), "change": "", "resolution": "", "kind": None}
+            task["scope_pending"] = pending
+        # Rotate the revision token even for A -> B -> A edits; old decisions stay stale.
+        pending["id"] = new_id("scope", ids)
+        pending["after"] = value
+        pending["kind"] = None
+
+
 def apply_stage_answers(task: dict, answers: dict[str, str] | None) -> None:
     if not answers:
         return
     checks = dict(task.get("checks") or {})
+    if "scope" in answers:
+        track_scope(task, answers["scope"])
     for key, value in answers.items():
         log_change(task, key, checks.get(key, ""), value)
         checks[key] = value
@@ -605,7 +636,7 @@ def canon_kind(value):
         return None
     mapped = KIND_ALIAS.get(value)
     if mapped is None:
-        raise ValueError("stress_type must be normal, challenge, align, or wait")
+        raise ValueError("Attention must be normal, challenge, align, wait, or at-risk")
     return mapped
 
 
@@ -638,6 +669,12 @@ class TaskIn(BaseModel):
     started_at: str | None = None
     deadline: str | None = None
     ticket_url: str = ""
+    checks: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("checks", mode="before")
+    @classmethod
+    def initial_checks(cls, value):
+        return clean_checks(value) or {}
 
     @model_validator(mode="before")
     @classmethod
@@ -791,7 +828,9 @@ app.add_middleware(
 @app.middleware("http")
 async def no_store(request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith("/api"):
+    # The HTML and native modules must stay in sync across local upgrades.
+    # A cached pre-bandwidth app still looks for removed Today form elements.
+    if request.url.path.startswith(("/api", "/static/")):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -803,7 +842,25 @@ def index() -> HTMLResponse:
     with LOCK:
         ensure_data_unlocked()
         ensure_daily_backup_unlocked()
-    return HTMLResponse(INDEX.read_text(encoding="utf-8"), headers={"Cache-Control": "no-store"})
+    return HTMLResponse(ui_html(), headers={"Cache-Control": "no-store"})
+
+
+def ui_html() -> str:
+    """Version the entire native-module graph, not just its entry point."""
+    html = INDEX.read_text(encoding="utf-8")
+    assets = sorted((ROOT / "static" / "js").glob("*.mjs"))
+    digest = hashlib.sha256(html.encode("utf-8"))
+    for asset in [*assets, ROOT / "static" / "board.css"]:
+        digest.update(asset.name.encode("utf-8"))
+        digest.update(asset.read_bytes())
+    version = digest.hexdigest()[:16]
+    imports = {f"/static/js/{asset.name}": f"/static/js/{asset.name}?v={version}" for asset in assets}
+    # Existing tooltip imports have their own historical query string.
+    imports["/static/js/check-tooltip.mjs?v=compact-progress"] = imports["/static/js/check-tooltip.mjs"]
+    import_map = '<script type="importmap">' + json.dumps({"imports": imports}) + '</script>'
+    html = html.replace('<script type="module"', import_map + '\n  <script type="module"', 1)
+    html = html.replace('/static/js/app.mjs?v=today-bandwidth', imports["/static/js/app.mjs"])
+    return html.replace('/static/board.css"', f'/static/board.css?v={version}"')
 
 
 @app.get("/favicon.ico")
@@ -887,9 +944,9 @@ def create_task(body: TaskIn) -> dict:
         parent_id = body.parent_id
         if parent_id:
             parent = require_level_one(project["tasks"], parent_id)
-            if parent.get("status") != "todo":
-                raise HTTPException(status_code=400, detail="Subtasks are created in Input")
-            status = "todo"
+            if parent.get("status") not in ("todo", "doing", "blocked", "done"):
+                raise HTTPException(status_code=400, detail="Subtasks can be created in Define, In progress, Blocked or Deliver")
+            status = parent["status"]
         else:
             status = body.status
             ensure_archive(None, status)
@@ -915,9 +972,16 @@ def create_task(body: TaskIn) -> dict:
             "created_at": stamp,
             "updated_at": stamp,
             "action_log": [],
+            "checks": body.checks.copy(),
+            "scope_initial": body.checks.get("scope") or None,
+            "scope_reference": body.checks.get("scope", ""),
+            "scope_shifts": [],
         }
         log_change(task, "title", "", task["title"], human_now())
         log_change(task, "status", "", status, human_now())
+        for key, value in task["checks"].items():
+            if value:
+                log_change(task, key, "", value, human_now())
         if task["ticket_url"]:
             log_change(task, "ticket_url", "", task["ticket_url"], human_now())
         project["tasks"].append(task)
@@ -952,6 +1016,8 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
         else:
             base_checks = dict(task.get("checks") or {})
         if "checks" in changes and isinstance(changes["checks"], dict):
+            if "scope" in changes["checks"]:
+                track_scope(task, changes["checks"]["scope"])
             merged = dict(task.get("checks") or {})
             if record_log:
                 for key, value in changes["checks"].items():
@@ -1056,6 +1122,10 @@ class ScopeIn(BaseModel):
     change: str = ""
     trade: str = ""
     confirm: str = ""
+    operation: Literal["draft", "wording", "confirm"] | None = None
+    pending_id: str = ""
+    expected_scope: str = ""
+    resolution: str = ""
 
     @field_validator("trade")
     @classmethod
@@ -1220,6 +1290,27 @@ def add_scope_shift(task_id: str, body: ScopeIn) -> dict:
     def mutate(data: dict) -> None:
         _project, index = require_task(data, task_id)
         task = _project["tasks"][index]
+        if body.operation:
+            pending = task.get("scope_pending")
+            current = (task.get("checks") or {}).get("scope", "")
+            if not pending or pending["id"] != body.pending_id or current != body.expected_scope:
+                raise HTTPException(status_code=409, detail="Scope changed again. Review the current scope before confirming.")
+            if body.operation == "wording":
+                task["scope_reference"] = current
+                task.pop("scope_pending", None)
+            else:
+                change, resolution = body.change.strip(), body.resolution.strip()
+                if body.operation == "confirm" and not (current.strip() and change and resolution):
+                    raise HTTPException(status_code=400, detail="Add Scope, change explanation and coordination result before confirming.")
+                pending.update({"change": change, "resolution": resolution, "kind": "actual"})
+                if body.operation == "confirm":
+                    stamp = now_iso()
+                    task.setdefault("scope_shifts", []).insert(0, {**pending, "confirmed_at": stamp})
+                    log_change(task, "Scope confirmation", "", f"{change}\n{resolution}", human_now())
+                    task["scope_reference"] = current
+                    task.pop("scope_pending", None)
+            task["updated_at"] = now_iso()
+            return
         shifts = task.setdefault("scope_shifts", [])
         previous = shifts[0] if shifts else {}
         when = human_now()

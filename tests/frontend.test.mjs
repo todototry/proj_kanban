@@ -4,7 +4,27 @@ import { createStore } from "../static/js/api.mjs";
 import { createSaveSession } from "../static/js/task-detail.mjs";
 import { historyRows, historyValue } from "../static/js/history.mjs";
 import { dropIntent, todayGroups } from "../static/js/board.mjs";
-import { COLUMNS, PRIORITIES, priorityOf, progressState, progressSummary, progressOf, stressLevel, todayStress, todayRelated, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, questionsFor, checkPreview, readChecks } from "../static/js/workflow.mjs";
+import { COLUMNS, KINDS, kindOf, stageName, fieldName, PRIORITIES, priorityOf, progressState, progressSummary, progressOf, stressLevel, stressSummary, todayStress, todayRelated, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, questionsFor, checkPreview, readChecks } from "../static/js/workflow.mjs";
+
+test("attention choices have explanations and preserve At risk in task drafts", () => {
+  assert.deepEqual(KINDS.map((item) => item.id), ["normal", "challenge", "align", "wait", "at-risk"]);
+  assert.ok(KINDS.every((item) => item.hint.length > 30));
+  assert.equal(kindOf("at-risk"), "at-risk");
+  assert.equal(kindOf("hindrance"), "wait");
+  assert.equal(kindOf("挑战性"), "challenge");
+  assert.equal(fieldName("stress_type"), "Attention");
+  assert.equal(stageName("todo"), "Defining");
+  assert.equal(stageName("done"), "Delivering");
+});
+
+test("stage stress counts all four bands, including delivered tasks and legacy scores", () => {
+  const tasks = [0, 3, 4, 5, 6, 8, 9, 10].map((stress_score) => ({ stress_score, status: "done" }));
+  const before = structuredClone(tasks);
+  assert.deepEqual(stressSummary(tasks), { total: 8, high: 4, counts: [2, 2, 2, 2], percent: 50, average: "5.6" });
+  assert.deepEqual(tasks, before);
+  assert.deepEqual(stressSummary(), { total: 0, high: 0, counts: [0, 0, 0, 0], percent: null, average: null });
+  assert.equal(stressSummary([{ control_score: 2 }, {}]).high, 1);
+});
 
 const rules = {
   normal_flow: ["backlog", "todo", "doing", "done", "archived"],

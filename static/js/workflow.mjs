@@ -1,9 +1,9 @@
 import { el, choiceField } from "./ui.mjs";
 
 export const COLUMNS = [
-  { id: "backlog", name: "Backlog" }, { id: "todo", name: "Define" },
+  { id: "backlog", name: "Backlog" }, { id: "todo", name: "Defining" },
   { id: "doing", name: "In progress" }, { id: "blocked", name: "Blocked" },
-  { id: "done", name: "Deliver" }, { id: "archived", name: "Archived" },
+  { id: "done", name: "Delivering" }, { id: "archived", name: "Archived" },
 ];
 export const PRIORITIES = [{ id: 0, label: "Very high" }, { id: 1, label: "High" }, { id: 2, label: "Medium" }, { id: 3, label: "Low" }];
 export const STRESS_LEVELS = [
@@ -11,8 +11,11 @@ export const STRESS_LEVELS = [
   { id: "high", label: "High", max: 8 }, { id: "very-high", label: "Very high", max: 10 },
 ];
 export const KINDS = [
-  { id: "normal", label: "Normal", hint: "No special obstacle" }, { id: "challenge", label: "Challenge", hint: "I can push it myself" },
-  { id: "align", label: "Align", hint: "I need other people" }, { id: "wait", label: "Wait", hint: "Waiting for approval or access" },
+  { id: "normal", label: "Normal", hint: "Work is progressing normally; no special attention is needed." },
+  { id: "challenge", label: "Challenge", hint: "A technical or execution difficulty needs solving; delivery is not necessarily at risk." },
+  { id: "align", label: "Align", hint: "Scope, approach, responsibilities or a decision need alignment with others." },
+  { id: "wait", label: "Wait", hint: "Waiting for external input or a dependency; other work may still continue. This does not automatically mean Blocked." },
+  { id: "at-risk", label: "At risk", hint: "The task may miss its due date or acceptance goals, even if work can still continue. When choosing one attention label, prioritize this over the underlying cause." },
 ];
 export const QUESTIONS = {
   backlog: [
@@ -43,10 +46,12 @@ export const QUESTIONS = {
   ],
 };
 export const REQUIRED_CHECKS = { backlog: ["pain", "value"], todo: ["scope", "deliverable", "criteria"], doing: ["ship"], blocked: ["stuck", "when"], done: ["verify", "fit", "next"] };
+export const canAddSubtask = (task) => !task.parent_id && ["todo", "doing", "blocked", "done"].includes(task.status);
 
 export const stageName = (status) => COLUMNS.find((column) => column.id === status)?.name || status;
 export const priorityOf = (task) => PRIORITIES.find((item) => task.priority != null && item.id === Number(task.priority)) || PRIORITIES[2];
 export function kindOf(value) {
+  if (value === "at-risk") return "at-risk";
   if (value === "challenge" || value === "挑战性") return "challenge";
   if (value === "align") return "align";
   if (["wait", "hindrance", "阻碍性"].includes(value)) return "wait";
@@ -82,6 +87,10 @@ export function progressSummary({ actual, expected, difference }) {
 export function todayStress(project) {
   const ids = todayTaskIds(project);
   const tasks = (project?.tasks || []).filter((task) => ids.has(task.id) && !["done", "archived"].includes(task.status));
+  return stressSummary(tasks);
+}
+
+export function stressSummary(tasks = []) {
   const counts = STRESS_LEVELS.map((level) => tasks.filter((task) => stressLevel(stressOf(task)).id === level.id).length);
   const total = tasks.length, high = counts[2] + counts[3];
   return { total, high, counts, percent: total ? Math.round(high / total * 100) : null, average: total ? (tasks.reduce((sum, task) => sum + stressOf(task), 0) / total).toFixed(1) : null };
@@ -215,6 +224,6 @@ export function fieldName(key) {
   const legacy = { keep: "Value (formerly Keep)", finish: "Criteria (formerly Done)", time: "Time (legacy)", check: "Check (legacy)", sent: "Sent (legacy)", estimate_hours: "Estimated effort" };
   if (legacy[key]) return legacy[key];
   const question = Object.values(QUESTIONS).flat().find((item) => item.id === key);
-  const names = { title: "Title", description: "Notes", priority: "Priority", progress: "Progress", stress_type: "Obstacle", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
+  const names = { title: "Title", description: "Notes", priority: "Priority", progress: "Progress", stress_type: "Attention", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
   return question?.label || names[key] || key;
 }

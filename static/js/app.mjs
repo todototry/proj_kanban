@@ -1,10 +1,11 @@
 import { api, createStore } from "./api.mjs";
 import { el, icon, createMenu, openDialog, showError, submitDialog } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, STRESS_LEVELS, stageName, moveQuestions, questionField, readChecks, transitionAllowed, transitionTargets, todayTaskIds, todayRelated, todayStress, todayBandwidth, todayEntry, visibleTaskIds, fieldName } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, STRESS_LEVELS, stageName, moveQuestions, questionsFor, questionField, readChecks, transitionAllowed, transitionTargets, todayTaskIds, todayRelated, todayStress, todayBandwidth, todayEntry, visibleTaskIds, fieldName, canAddSubtask } from "./workflow.mjs";
 import { createBoard, statusLabel } from "./board.mjs";
 import { createTaskDetail } from "./task-detail.mjs";
 import { createCheckTooltips } from "./check-tooltip.mjs?v=compact-progress";
 import { historyRows, historyTable } from "./history.mjs";
+import { scopeSummary } from "./scope.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -34,7 +35,10 @@ function notify(error = null, retry = null) {
 async function safe(action) { try { return await action(); } catch (error) { notify(error); return false; } }
 const menu = createMenu($("context-menu"));
 createCheckTooltips();
-const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
+const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onQuickAdd: async (title, projectId) => {
+  await store.mutate("/api/tasks", { method: "POST", body: { project_id: projectId, title, status: "backlog" } });
+  if (currentId === projectId) { filters.query = ""; filters.priority = ""; $("search").value = ""; $("priority-filter").value = ""; reveal("backlog"); }
+}, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
 const detail = createTaskDetail({ store, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onDelete: openDeleteTask, onHistory: showTaskHistory });
 
 function applyFold() {
@@ -109,12 +113,14 @@ function openCreate(mode, options = {}) {
   $("create-form").reset();
   showError("create-error");
   const rename = mode === "rename", isProject = mode === "project" || rename, child = Boolean(options.parentId);
+  $("create-checks").hidden = isProject || child;
+  $("create-checks").replaceChildren(...(isProject || child ? [] : questionsFor("backlog", store.workflow).map((item) => questionField(item, "", { required: true }))));
   $("create-title").textContent = rename ? "Rename project" : isProject ? "New project" : child ? "New subtask" : "New task";
   $("create-field-label").firstChild.textContent = isProject ? "Project name" : "What needs to happen?";
   $("create-name").maxLength = isProject ? 80 : 200;
   $("create-name").value = rename ? project().name : "";
   $("create-submit").textContent = rename ? "Save name" : isProject ? "Create project" : child ? "Create subtask" : "Create task";
-  $("create-note").textContent = isProject ? "A space for a project, a theme, or your own rhythm." : child ? "It stays with its parent in Define." : "It starts in Backlog. Shape it when you're ready.";
+  $("create-note").textContent = isProject ? "A space for a project, a theme, or your own rhythm." : child ? `It stays with its parent in ${stageName(store.task(options.parentId).status)}.` : "It starts in Backlog. Shape it when you're ready.";
   openDialog("create-dialog");
   $("create-name").focus();
 }
@@ -130,11 +136,14 @@ $("create-form").addEventListener("submit", (event) => {
       filters.query = ""; $("search").value = ""; render();
     } else if (action.mode === "rename") await store.mutate(`/api/projects/${encodeURIComponent(action.projectId)}`, { method: "PATCH", body: { name } });
     else {
-      const next = await store.mutate("/api/tasks", { method: "POST", body: { project_id: action.projectId, title: name, status: action.parentId ? "todo" : "backlog", parent_id: action.parentId || null } });
+      const status = action.parentId ? store.task(action.parentId).status : "backlog";
+      const checks = action.parentId ? {} : readChecks(event.currentTarget);
+      if (!action.parentId && (!checks.pain || !checks.value)) throw new Error("Please answer Pain and Value.");
+      const next = await store.mutate("/api/tasks", { method: "POST", body: { project_id: action.projectId, title: name, status, parent_id: action.parentId || null, checks } });
       const createdId = next.projects.find((item) => item.id === action.projectId).tasks.at(-1).id;
       filters.query = ""; filters.priority = ""; $("search").value = ""; $("priority-filter").value = "";
       if (action.parentId) board.expand(action.parentId);
-      reveal(action.parentId ? "todo" : "backlog");
+      reveal(status);
       return createdId;
     }
   }, focusCard);
@@ -152,6 +161,9 @@ function openMove(id, status, options = {}) {
   $("move-context").replaceChildren();
   if (status === "done") {
     $("move-context").append(el("h3", {}, ["Delivery reference"]), reviewFields(["scope", "deliverable", "criteria", "pain", "value"].map((id) => [fieldName(id), task.checks?.[id] || "Not defined — explain this gap in Verify"])), el("p", { class: "field-hint" }, ["Verify delivery against these definitions; explain the actual outcome in Fit and the follow-up in Next."]));
+    if (scopeSummary(task).pending) $("move-context").append(el("p", { class: "scope-warning" }, ["Scope changed · Confirm needed. This reminder does not block delivery."]));
+    const unfinished = project().tasks.filter((child) => child.parent_id === id && !["done", "archived"].includes(child.status));
+    if (unfinished.length) $("move-context").append(el("p", { class: "field-hint" }, [`Unfinished subtasks: ${unfinished.map((child) => child.title).join(" · ")}. They follow the existing parent status rules; review their outcomes before delivering.`]));
   }
   const questions = moveQuestions(task, status, store.workflow, store.state.settings);
   $("move-fields").replaceChildren(...questions.map((item) => questionField(item, task.checks?.[item.id] || "", { required: true })));
@@ -250,9 +262,9 @@ function openTaskMenu(id, anchor) {
   for (const column of transitionTargets(task.status, store.workflow)) items.push(item(column.id === "blocked" ? "Mark blocked" : `Move to ${column.name}`, "arrow", () => openMove(id, column.id)));
   items.push({ separator: true });
   const children = project().tasks.filter((child) => child.parent_id === id);
-  if (!task.parent_id && task.status === "todo") items.push(item("Add a subtask", "plus", () => openCreate("task", { parentId: id })));
+  if (canAddSubtask(task)) items.push(item("Add a subtask", "plus", () => openCreate("task", { parentId: id })));
   if (task.parent_id) items.push(item("Make top-level task", "folder", () => handleDrop({ id, status: task.status, parentId: null, index: rootsCount(task.status, id) })));
-  if (!children.length && project().tasks.some((candidate) => !candidate.parent_id && candidate.id !== id && candidate.status === task.status)) items.push(item("Make a subtask…", "folder", () => openOrganize(id)));
+  if (canAddSubtask(task) && !children.length && project().tasks.some((candidate) => !candidate.parent_id && candidate.id !== id && candidate.status === task.status)) items.push(item("Make a subtask…", "folder", () => openOrganize(id)));
   items.push(item("View change history", "history", () => showTaskHistory(id)), item("Delete task…", "trash", () => openDeleteTask(id), { danger: true }));
   menu.open(anchor, items);
 }

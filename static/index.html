@@ -6,7 +6,16 @@
   <meta name="theme-color" content="#f8f7f4">
   <title>Project board</title>
   <link rel="stylesheet" href="/static/board.css">
-  <script type="module" src="/static/js/app.mjs"></script>
+  <script>
+    window.addEventListener("error", (event) => {
+      const board = document.getElementById("board"), message = document.getElementById("message");
+      if (board?.getAttribute("aria-busy") !== "true" || !message) return;
+      message.textContent = `The board could not load. Please refresh this page. ${event.message || "A script failed to load."}`;
+      message.hidden = false;
+      board.setAttribute("aria-busy", "false");
+    });
+  </script>
+  <script type="module" src="/static/js/app.mjs?v=today-bandwidth"></script>
 </head>
 <body>
   <div class="app">
@@ -30,7 +39,7 @@
             <option value="">All priorities</option><option value="0">Very high priority</option><option value="1">High priority</option><option value="2">Medium priority</option><option value="3">Low priority</option>
           </select>
           <select id="mobile-status" class="filter-select mobile-status" aria-label="Show status column">
-            <option value="backlog">Backlog</option><option value="todo" selected>Define</option><option value="doing">In progress</option><option value="blocked">Blocked</option><option value="done">Deliver</option><option value="archived">Archived</option>
+            <option value="backlog">Backlog</option><option value="todo" selected>Defining</option><option value="doing">In progress</option><option value="blocked">Blocked</option><option value="done">Delivering</option><option value="archived">Archived</option>
           </select>
         </div>
       </div>
@@ -91,7 +100,7 @@
   <dialog id="create-dialog" aria-labelledby="create-title" class="form-dialog">
     <form id="create-form" class="dialog-shell">
       <header class="dialog-header"><h2 id="create-title">New task</h2><button class="icon-button" type="button" data-dismiss="create-dialog" aria-label="Cancel">×</button></header>
-      <div class="dialog-body"><label id="create-field-label">What needs to happen?<textarea id="create-name" name="name" rows="2" maxlength="200" required></textarea></label><p id="create-note" class="dialog-note">It starts in Backlog. Shape it when you're ready.</p><p id="create-error" class="form-error" role="alert" hidden></p></div>
+      <div class="dialog-body"><label id="create-field-label">What needs to happen?<textarea id="create-name" name="name" rows="2" maxlength="200" required></textarea></label><div id="create-checks" class="question-fields" hidden></div><p id="create-note" class="dialog-note">It starts in Backlog. Shape it when you're ready.</p><p id="create-error" class="form-error" role="alert" hidden></p></div>
       <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="create-dialog">Cancel</button><button id="create-submit" class="button primary" type="submit">Create task</button></footer>
     </form>
   </dialog>

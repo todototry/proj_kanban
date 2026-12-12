@@ -6,8 +6,8 @@ import { historyRows } from "../static/js/history.mjs";
 const project = (tasks, entries) => ({ tasks, plate: { closed: false, entries } });
 const rules = { normal_flow: ["backlog", "todo", "doing", "done", "archived"], check_fields: Object.fromEntries(Object.entries(QUESTIONS).map(([key, items]) => [key, items.map((item) => item.id)])), required_checks: REQUIRED_CHECKS, exit_reviews: { doing: ["find", "risk"] } };
 
-test("single-word task tags and Define retain stable status IDs", () => {
-  assert.equal(COLUMNS.find((column) => column.id === "todo").name, "Define");
+test("single-word task tags and Defining retain stable status IDs", () => {
+  assert.equal(COLUMNS.find((column) => column.id === "todo").name, "Defining");
   assert.deepEqual(QUESTIONS.backlog.map((item) => item.label), ["Pain", "Value"]);
   assert.deepEqual(QUESTIONS.done.map((item) => item.label), ["Verify", "Fit", "Next"]);
   assert.ok(Object.values(QUESTIONS).flat().every((item) => !item.label.includes(" ")));

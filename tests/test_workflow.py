@@ -76,6 +76,52 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(moved["checks"], answers("done"))
         self.assertTrue(any(row["field_name"] == "status" for row in moved["action_log"]))
 
+    def test_creation_persists_initial_checks_and_history(self):
+        result = main.create_task(main.TaskIn(project_id="p1", title="Shaped idea", checks={"pain": "  Manual work  ", "value": "Save time"}))
+        created = result["projects"][0]["tasks"][-1]
+        self.assertEqual(created["checks"], {"pain": "Manual work", "value": "Save time"})
+        self.assertEqual(created["status"], "backlog")
+        self.assertTrue(any(row["field_name"] == "pain" for row in created["action_log"]))
+        quick = main.create_task(main.TaskIn(project_id="p1", title="Quick idea"))["projects"][0]["tasks"][-1]
+        self.assertEqual(quick["checks"], {})
+
+    def test_creation_validates_initial_checks(self):
+        for checks in ({"unknown": "no"}, {"pain": "x" * 4001}, {"class": "invalid"}):
+            with self.subTest(checks=list(checks)):
+                with self.assertRaises(ValidationError):
+                    main.TaskIn(project_id="p1", title="Idea", checks=checks)
+
+    def test_at_risk_attention_survives_creation_updates_and_reload(self):
+        created = main.create_task(main.TaskIn(project_id="p1", title="Risky task", stress_type="at-risk"))["projects"][0]["tasks"][-1]
+        self.assertEqual(created["stress_type"], "at-risk")
+        self.assertEqual(created["status"], "backlog")
+        result = main.patch_task("t1", main.TaskPatch(stress_type="at-risk"))
+        updated = next(item for item in result["projects"][0]["tasks"] if item["id"] == "t1")
+        self.assertEqual(updated["stress_type"], "at-risk")
+        self.assertEqual(updated["status"], "doing")
+        reloaded = main.read_state()["projects"][0]["tasks"]
+        self.assertTrue(all(item["stress_type"] == "at-risk" for item in reloaded))
+        self.assertEqual(main.TaskPatch(log_origin={"stress_type": "at-risk"}).log_origin["stress_type"], "at-risk")
+
+    def test_subtasks_inherit_each_supported_parent_status(self):
+        for status in ("todo", "doing", "blocked", "done"):
+            with self.subTest(status=status):
+                self.document["projects"][0]["tasks"] = [task(status=status)]
+                self.write()
+                result = main.create_task(main.TaskIn(project_id="p1", title="Child", parent_id="t1"))
+                child = result["projects"][0]["tasks"][-1]
+                self.assertEqual(child["status"], status)
+                self.assertEqual(child["parent_id"], "t1")
+                self.assertEqual(child["progress"], 100 if status == "done" else 0)
+
+    def test_subtasks_reject_backlog_archived_and_nested_parents(self):
+        for parent in (task(status="backlog"), task(status="archived"), task(parent_id="root")):
+            with self.subTest(parent=parent):
+                self.document["projects"][0]["tasks"] = [parent]
+                self.write()
+                with self.assertRaises(HTTPException):
+                    main.create_task(main.TaskIn(project_id="p1", title="Child", parent_id="t1"))
+
     def test_input_can_branch_to_blocked(self):
         self.document["projects"][0]["tasks"] = [task(status="todo")]
         self.write()
