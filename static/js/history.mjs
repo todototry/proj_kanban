@@ -14,6 +14,12 @@ export function historyRows(log = [], field = null) {
     .sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
 }
 
+export function agreementHistoryRows(log = []) {
+  const fields = new Set(["class", "who", "scope", "deliverable", "criteria", "finish", "Agreement alignment",
+    "Work agreement confirmation", "Scope confirmation", "Change", "Trade", "Confirm"]);
+  return historyRows(log).filter((row) => fields.has(row.field_name));
+}
+
 /** All task history uses the same four columns and literal, multiline values. */
 export function historyTable(rows, label = "Change history") {
   return el("div", { class: "history-table-wrap" }, [el("table", { class: "history-table", "aria-label": label }, [

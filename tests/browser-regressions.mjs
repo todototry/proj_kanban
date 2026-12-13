@@ -5,6 +5,7 @@ import { createTaskDetail } from "../static/js/task-detail.mjs";
 import { createCheckTooltips } from "../static/js/check-tooltip.mjs?v=compact-progress";
 import { KINDS, PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
 import { historyTable } from "../static/js/history.mjs";
+import { createProjectTabSorting } from "../static/js/project-tabs.mjs";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -44,6 +45,67 @@ function clickChoice(host, name, value) { host.querySelector(`input[name="${name
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test("project tabs drag without switching selection, clean up and support keyboard ordering", async () => {
+  const tabs = document.getElementById("project-tabs");
+  const moves = [], failures = [], clicks = [];
+  let failSave = false;
+  const buttons = ["a", "b", "c"].map((id) => el("button", { class: "project-tab", draggable: "true", "data-project-id": id, "aria-current": id === "b" ? "page" : null }, [id]));
+  tabs.replaceChildren(...buttons);
+  createProjectTabSorting({ tabs, onMove: async (id, index) => { if (failSave) throw new Error("Save failed"); moves.push({ id, index }); }, onError: (error) => failures.push(error) });
+  tabs.addEventListener("click", (event) => clicks.push(event.target.dataset.projectId));
+  const transfer = new DataTransfer(), rect = buttons[2].getBoundingClientRect();
+  buttons[0].dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+  buttons[2].dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.right - 1 }));
+  assert(buttons[2].classList.contains("tab-drop-after"), "Destination shows insertion edge");
+  buttons[2].dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+  buttons[0].dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: transfer }));
+  buttons[0].click();
+  await Promise.resolve();
+  equal(moves, [{ id: "a", index: 2 }]);
+  equal(clicks, []);
+  equal(tabs.querySelector('[aria-current="page"]').dataset.projectId, "b");
+  assert(!tabs.querySelector(".tab-drop-after, .tab-drop-before, .tab-dragging"), "Drag visuals clear");
+  buttons[2].dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, altKey: true, key: "ArrowLeft" }));
+  await Promise.resolve();
+  equal(moves.at(-1), { id: "c", index: 1 });
+  const unrelated = new DataTransfer();
+  const over = new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: unrelated });
+  buttons[1].dispatchEvent(over);
+  assert(!over.defaultPrevented, "Task drags are not accepted as project drags");
+  buttons[1].dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+  buttons[1].dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: transfer }));
+  equal(moves.length, 2);
+  equal(failures, []);
+  failSave = true;
+  buttons[2].dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, altKey: true, key: "ArrowLeft" }));
+  await Promise.resolve();
+  equal(failures.map((error) => error.message), ["Save failed"]);
+  equal([...tabs.children].map((tab) => tab.dataset.projectId), ["a", "b", "c"]);
+  equal(tabs.getAttribute("aria-busy"), "false");
+  failSave = false;
+  buttons[2].dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, altKey: true, key: "ArrowLeft" }));
+  await Promise.resolve();
+  equal(moves.length, 3);
+  tabs.replaceChildren();
+  // Board dragend also guards clicks briefly; don't leak that guard into other tests.
+  await pause(180);
+});
+test("global filters apply to board and Today and expand matching subtasks", () => {
+  const next = structuredClone(initial);
+  next.tasks[0].stress_score = 2;
+  next.tasks.push({ id: "child", parent_id: "a", title: "Clarify requirements", status: "doing", priority: 0, stress_type: "unclear", stress_score: 9, checks: {}, agreement_pending: { id: "revision" } });
+  next.plate.entries = [{ task_id: "child", active: true }];
+  board.render({ project: next, rules, filters: { query: "", priority: "", stress: "high-plus", attention: "unclear", scope: "pending" }, showBacklog: false, showArchived: false, mobileStatus: "doing" });
+  assert(card("a"), "A nonmatching parent stays as context");
+  assert(card("child"), "Matching child is visible");
+  assert(!card("child").closest(".children").hidden, "Matching children expand without a search term");
+  assert(!card("b"), "Nonmatching task stays hidden");
+  equal(zone("doing").querySelector(".small-count").textContent, "2/2");
+  equal(zone("doing", "today").querySelectorAll(".card").length, 1);
+  equal(card("child", "today").querySelector(".hold-mark").textContent, "Unclear");
+  equal(next.tasks[0].stress_score, 2);
+  render();
+});
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Drive the dwell callback synchronously: background WebViews throttle real timers,
 // and modal focus/scroll events should not race assertions about preview contents.
@@ -71,14 +133,22 @@ test("four stage headers show stress bars, ratios and hover details, including D
       const summary = zone(status, source).querySelector(".column-head .column-stress");
       assert(summary, `Missing stress summary: ${source}/${status}`);
       equal(summary.querySelectorAll(".stress-segment").length, 4);
+      const distribution = JSON.parse(summary.dataset.previewStress);
+      equal(distribution.rows.reduce((total, row) => total + row.count, 0), distribution.total);
+      if (!distribution.total) assert(distribution.rows.every((row) => row.percent === 0), "Empty distributions show zero shares");
       equal(summary.querySelector(".stress-ratio").textContent, status === "done" || status === "doing" ? "1/1" : source === "board" && status === "todo" ? "0/1" : "0/0");
     }
   }
   const summary = zone("done").querySelector(".column-stress");
   hoverPreview(summary, { clientX: 100, clientY: 20 });
   const tooltip = document.getElementById("check-tooltip");
-  assert(tooltip.textContent.includes("Very high (9–10): 1"), "Hover explains stress bands");
-  assert(tooltip.textContent.includes("High stress (6–10): 1/1"), "Hover explains numerator");
+  equal(tooltip.querySelectorAll(".stress-tooltip-row").length, 4);
+  assert(tooltip.textContent.includes("Total: 1"), "Hover shows total tasks");
+  const highest = tooltip.querySelector(".stress-tooltip-row.stress-very-high");
+  equal(highest.querySelector(".stress-tooltip-count").textContent, "1");
+  equal(highest.querySelector(".stress-tooltip-percent").textContent, "100%");
+  equal(highest.querySelector(".stress-segment").style.width, "100%");
+  assert(!tooltip.textContent.includes("9–10") && !tooltip.textContent.includes("Average"), "Main bar omits score explanations");
   assert(tooltip.style.visibility === "visible", "Top-edge headers keep their tooltip visible");
   tooltips.hide();
   board.render({ project: next, rules, filters: { query: "No match", priority: "" }, showBacklog: true, showArchived: true, mobileStatus: "todo" });
@@ -113,11 +183,12 @@ test("Scope notices share one card rule on the board and Today and open the agre
     const task = { id: "scope-card", title: "Scope card", status: "doing", checks: {}, scope_pending: { id: "pending" } };
     const pending = cardView(task, { today, rules });
     equal(pending.querySelectorAll(".card-scope").length, 1);
-    equal(pending.querySelector(".card-scope").textContent, "Scope changed · Confirm needed");
+    equal(pending.querySelector(".card-scope").textContent, "Work agreement · Awaiting alignment");
     assert(pending.querySelector(".card-scope.pending"), "Pending scope is amber");
-    const confirmed = cardView({ ...task, scope_pending: null, scope_shifts: [{ confirmed_at: "2026-12-12" }] }, { today, rules });
-    equal(confirmed.querySelector(".card-scope").textContent, "Scope changed");
-    assert(!confirmed.querySelector(".card-scope.pending"), "History alone is neutral");
+    const confirmed = cardView({ ...task, scope_pending: null, action_log: [{ field_name: "Scope confirmation", timestamp: "2026-12-12", new_state: "Reviewed" }] }, { today, rules });
+    assert(!confirmed.querySelector(".card-scope"), "Confirmed history does not add a card notice");
+    const changedAgain = cardView({ ...task, action_log: [{ field_name: "Agreement alignment", new_state: "Reviewed" }] }, { today, rules });
+    assert(changedAgain.querySelector(".card-scope.pending"), "New pending changes remain visible after earlier alignment");
   }
   const next = structuredClone(initial);
   next.tasks[0].scope_pending = { id: "pending" };
@@ -284,6 +355,8 @@ test("With a stale dependency cached, the real app loads and Today drops work", 
 
     drop(doc.querySelector('[data-drop-zone="today"][data-status="todo"]'));
     await wait(() => doc.getElementById("move-dialog").open);
+    equal(doc.getElementById("move-title").textContent, doc.querySelector('.card[data-task-id="backlog"] .card-title').textContent);
+    assert(doc.getElementById("move-note").hidden, "A regular move needs no waiting-for-confirmation note");
     doc.getElementById("move-form").requestSubmit();
     await wait(() => doc.getElementById("today-dialog").open);
     assert(doc.getElementById("message").hidden, "Status-change drop must open allocation without errors");
@@ -432,7 +505,7 @@ test("Cards expose every current check and route clicks to that specific editor"
   hoverPreview(scope);
   const tooltip = document.getElementById("check-tooltip");
   assert(!tooltip.hidden && tooltip.textContent.includes("Not answered") && tooltip.textContent.includes(QUESTIONS.todo[1].hint), "Hover visibly includes both explanation and full value");
-  equal(tooltip.querySelector("strong").textContent, QUESTIONS.todo[1].hint);
+  assert(tooltip.querySelector("strong").textContent.startsWith(QUESTIONS.todo[1].hint), "Preview retains the question and adds the requirement");
   equal(tooltip.children.length, 2);
   assert(tooltip.querySelector(".tooltip-question"), "The question, not the tag name, is emphasized");
   scope.click();
@@ -577,11 +650,13 @@ test("Question choices enforce required answers and read only the selected optio
   form.remove();
 });
 
-test("Optional question answers can still be cleared", () => {
+test("Decide has exactly three choices, even when saving a draft", () => {
   const form = el("form", {}, [questionField(QUESTIONS.todo[0], "idea")]);
   document.body.append(form);
-  clickChoice(form, "check-class", "");
-  equal(readChecks(form), { class: "" });
+  equal(form.querySelectorAll('input[name="check-class"]').length, 3);
+  assert(!form.querySelector('input[value=""]'), "Not answered is not a fourth decision");
+  clickChoice(form, "check-class", "suggestion");
+  equal(readChecks(form), { class: "suggestion" });
   form.remove();
 });
 
@@ -607,7 +682,7 @@ const store = {
 };
 const detail = createTaskDetail({ store, onToday() {}, onDelete() {}, onHistory: (id) => histories.push(id) });
 
-test("Attention has five hover explanations, saves At risk and previews its note on cards", async () => {
+test("Attention has six hover explanations, saves Unclear and At risk and previews its note on cards", async () => {
   const original = structuredClone(store.state);
   try {
     await detail.open("b");
@@ -615,12 +690,18 @@ test("Attention has five hover explanations, saves At risk and previews its note
     const group = form.querySelector('fieldset[aria-label="Attention"]');
     equal(group.querySelector("legend").textContent, "Attention");
     equal(form.querySelector("[data-current-status]").textContent, "Defining");
-    equal(group.querySelectorAll("input").length, 5);
+    equal(group.querySelectorAll("input").length, 6);
     for (const item of KINDS) {
       const option = group.querySelector(`input[value="${item.id}"]`).closest("label");
       hoverPreview(option);
       equal(document.getElementById("check-tooltip").textContent, item.hint);
     }
+    clickChoice(form, "stress_type", "unclear");
+    assert(await detail.close(), "Unclear must save and close");
+    equal(store.task("b").stress_type, "unclear");
+    equal(store.task("b").status, "todo");
+    await detail.open("b");
+    assert(form.querySelector('input[name="stress_type"][value="unclear"]').checked, "Unclear survives reopening");
     clickChoice(form, "stress_type", "at-risk");
     assert(await detail.close(), "At risk must save and close");
     equal(store.task("b").stress_type, "at-risk");
@@ -639,14 +720,15 @@ test("Attention has five hover explanations, saves At risk and previews its note
     Object.assign(store.task("b"), { status: "done" });
     await detail.open("b");
     equal(form.querySelector("[data-current-status]").textContent, "Delivering");
-    assert(form.textContent.includes("actual value in Fit"), "Delivering reminds us to confirm value and follow-up");
+    assert(!form.textContent.includes("actual value in Fit"), "Delivering guidance does not occupy a paragraph");
+    assert(form.querySelector('[data-check-preview="fit"]').dataset.previewHint.includes("actual" ) || form.querySelector('[data-check-preview="fit"]').dataset.previewHint.includes("Value"), "Guidance remains in hover previews");
   } finally { await detail.close(); store.state = original; tooltips.hide(); }
 });
 
 test("Missing current-stage required checks highlight and preview without blocking save or close", async () => {
   const original = structuredClone(store.state);
   try {
-    for (const [status, ids] of Object.entries({ backlog: ["pain", "value"], todo: ["scope", "deliverable", "criteria"], doing: ["ship"], blocked: ["stuck", "when"], done: ["verify", "fit", "next"] })) {
+    for (const [status, ids] of Object.entries({ backlog: ["pain", "value"], todo: ["scope", "deliverable", "criteria", "class", "who"], doing: ["ship"], blocked: ["stuck", "wait", "when"], done: ["verify", "fit", "next"] })) {
       Object.assign(store.task("b"), { status, checks: {} });
       await detail.open("b");
       const form = document.getElementById("detail-form");
@@ -655,7 +737,7 @@ test("Missing current-stage required checks highlight and preview without blocki
       const input = form.querySelector(`[data-check="${ids[0]}"]`);
       input.focus();
       input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-      assert(document.getElementById("check-tooltip").textContent.includes("必填"), "Focus opens required hint");
+      assert(document.getElementById("check-tooltip").textContent.includes("Required"), "Focus opens required hint");
       input.value = "A short answer";
       input.dispatchEvent(new Event("input", { bubbles: true }));
       assert(!input.closest("label").classList.contains("missing-required"), "Answer removes highlight immediately");
@@ -678,6 +760,74 @@ test("Missing current-stage required checks highlight and preview without blocki
   }
 });
 
+test("Defining uses one agreement editor and a five-tag summary; Who input is visibly required", async () => {
+  const original = structuredClone(store.state);
+  try {
+    Object.assign(store.task("b"), { status: "todo", checks: { class: "suggestion", scope: "Scope", deliverable: "Export" } });
+    await detail.open("b");
+    const form = document.getElementById("detail-form"), agreement = form.querySelector(".work-agreement");
+    equal([...agreement.querySelectorAll("[data-check-preview]")].map(b => b.dataset.checkPreview), ["class", "who", "scope", "deliverable", "criteria"]);
+    equal(form.querySelectorAll('[data-check="class"]').length, 3);
+    const who = form.querySelector('[data-check="who"]');
+    equal(who.tagName, "INPUT");
+    assert(who.closest("label").classList.contains("missing-required"), "Who field uses the same missing style as other text fields");
+    equal(getComputedStyle(who).borderTopColor, "rgb(189, 120, 94)");
+    equal(who.getAttribute("aria-required"), "true");
+    equal(who.getAttribute("aria-invalid"), "true");
+    assert(who.closest(".current-check").querySelector(".required-star"), "Who tag explicitly marks required");
+    equal(form.querySelectorAll("[data-definition-check]").length, 5);
+    assert(!form.querySelector(".defining-checks [data-check]"), "Summary never duplicates editable fields");
+    form.querySelector('[data-definition-check="who"]').click();
+    assert(document.activeElement === who, "Summary focuses the existing Who input");
+    who.value = "Alex"; who.dispatchEvent(new Event("input", { bubbles: true }));
+    assert(!who.closest("label").classList.contains("missing-required"), "Typing removes the red input state immediately");
+    assert(form.querySelector('[data-definition-check="who"]').classList.contains("filled"), "Summary updates from the same value");
+    const node = cardView(store.task("b"), { rules });
+    assert(node.querySelector('[data-check-id="class"]').classList.contains("decision-suggestion"), "Decision tag has semantic color");
+    assert(!node.textContent.includes("3/5") && !node.textContent.includes("Missing:"), "Cards omit readiness text");
+    assert(await detail.close(), "Incomplete drafts still save");
+    Object.assign(store.task("b"), { status: "doing", checks: {} });
+    await detail.open("b");
+    assert(!form.querySelector(".defining-checks"), "Other states use ordinary current editors");
+    assert(!form.querySelector('[data-check="who"]').closest("label").classList.contains("missing-required"), "Prior agreement gaps are not current required errors");
+    assert(!form.querySelector(".agreement-gap") && !form.textContent.includes("Previous agreement incomplete"), "No extra agreement-gap reminder in any status");
+  } finally { await detail.close(); store.state = original; tooltips.hide(); }
+});
+
+test("Untouched legacy scope drafts can be recorded as alignment without editing again", async () => {
+  const original = structuredClone(store.state), mutate = store.mutate;
+  let migrations = 0, confirmations = 0;
+  try {
+    Object.assign(store.task("b"), { checks: { scope: "Expanded", deliverable: "Export", criteria: "Pass" }, scope_reference: "Original",
+      scope_pending: { id: "legacy", before: "Original", after: "Expanded", kind: "actual", change: "Expand", resolution: "Owner agrees" } });
+    store.mutate = async function(path, options) {
+      const task = this.task("b");
+      if (path.endsWith("/agreement")) {
+        equal(options.body.pending_id, "migrated");
+        equal(options.body.expected_agreement, { class: "", who: "", scope: "Expanded", deliverable: "Export", criteria: "Pass" });
+        equal(options.body.operation, "align"); equal(options.body.note, "Expand\nOwner agrees");
+        confirmations++;
+        task.agreement_reference = { ...task.checks };
+        delete task.agreement_pending; delete task.scope_pending;
+        task.agreement_note = "";
+        return this.state;
+      }
+      migrations++;
+      task.agreement_pending = { id: "migrated", before: { ...task.checks, scope: "Original" }, after: { ...task.checks } };
+      return this.state;
+    };
+    await detail.open("b");
+    assert(document.querySelector(".agreement-alignment").hidden, "Alignment does not auto-expand");
+    document.querySelector(".agreement-realign-button").click();
+    equal(document.querySelectorAll(".agreement-alignment textarea").length, 1);
+    document.querySelector(".agreement-alignment .button.primary").click();
+    const end = Date.now() + 3000;
+    while (!document.querySelector(".agreement-alignment").hidden) { assert(Date.now() < end, "Legacy alignment timed out"); await pause(10); }
+    equal(migrations, 1); equal(confirmations, 1);
+    assert(document.querySelector(".scope-management").hidden, "No empty management block remains after confirmation");
+  } finally { await detail.close(); store.state = original; store.mutate = mutate; }
+});
+
 test("Task detail shows only its current status and saves a one-click choice", async () => {
   writes = [];
   await detail.open("b");
@@ -697,15 +847,42 @@ test("Task detail shows only its current status and saves a one-click choice", a
   assert(writes.every((body) => !("status" in body)), "Autosave must never change status");
 });
 
-test("Detail groups obstacles, pairs task properties and keeps the save footer compact", async () => {
+test("A reverted agreement edit can be recorded without a missing-pending UI error", async () => {
+  const original = structuredClone(store.state), mutate = store.mutate;
+  let recorded = 0;
+  try {
+    const checks = { scope: "Original", deliverable: "Export", criteria: "Pass" };
+    Object.assign(store.task("b"), { checks: { ...checks, scope: "Expanded" }, agreement_reference: checks,
+      agreement_pending: { id: "pending", before: checks, after: { ...checks, scope: "Expanded" } } });
+    store.mutate = async function(path, options) {
+      if (path.endsWith("/agreement")) { equal(options.body.pending_id, ""); equal(options.body.operation, "align"); recorded++; return this.state; }
+      Object.assign(this.task("b"), options.body);
+      delete this.task("b").agreement_pending;
+      return this.state;
+    };
+    await detail.open("b");
+    document.querySelector(".agreement-realign-button").click();
+    const scope = document.querySelector('[data-check="scope"]');
+    scope.value = "Original"; scope.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector(".agreement-alignment .button.primary").click();
+    const end = Date.now() + 3000;
+    while (!document.querySelector(".agreement-alignment").hidden) { assert(Date.now() < end, "Reverted alignment timed out"); await pause(10); }
+    equal(recorded, 1);
+    assert(document.querySelector(".agreement-alignment .field-error").hidden, "No missing-pending error is displayed");
+  } finally { await detail.close(); store.state = original; store.mutate = mutate; }
+});
+
+test("Detail groups attention, pairs task properties and keeps the save footer compact", async () => {
   await detail.open("b");
   const form = document.getElementById("detail-form");
   const grid = form.querySelector(".detail-grid");
   const obstacle = form.elements.stress_type[0].closest("fieldset");
   const note = form.elements.block_reason.closest("label");
   assert(obstacle.nextElementSibling === note, "Obstacle note immediately follows Obstacle");
-  assert(note.parentElement === grid, "Obstacle note stays with task properties");
-  equal(getComputedStyle(note).gridColumn, "1 / -1");
+  const attention = form.querySelector(".detail-attention-group");
+  assert(note.parentElement === attention && attention.parentElement === grid, "Attention and its note share a group inside task properties");
+  equal(getComputedStyle(attention).gridColumn, "1 / -1");
+  equal(getComputedStyle(attention).borderTopColor, "rgb(203, 215, 197)");
   const stress = form.querySelector(".stress-field").getBoundingClientRect();
   const progress = form.querySelector(".completion-field").getBoundingClientRect();
   const effort = form.elements.estimate_hours.closest("label").getBoundingClientRect();
@@ -722,6 +899,11 @@ test("Detail groups obstacles, pairs task properties and keeps the save footer c
   equal(tooltip.textContent, "Total work hours, not calendar duration or today's allocation.");
   assert(tooltip.matches(":popover-open"), "Effort hint escapes the modal clipping");
   assert(tooltip.getBoundingClientRect().bottom < form.elements.estimate_hours.getBoundingClientRect().top, "Effort hint does not cover the hours input");
+  tooltips.hide();
+  const stressTitle = form.querySelector(".stress-field > [data-tooltip]");
+  hoverPreview(stressTitle);
+  assert(tooltip.textContent.includes("Low: 0–3") && tooltip.textContent.includes("Very high: 9–10"), "Stress label explains score bands in task details");
+  assert(!tooltip.classList.contains("stress-tooltip"), "Score hint does not inherit the distribution layout");
   tooltips.hide();
   assert(document.querySelector(".detail-footer").getBoundingClientRect().height <= 44, "Save footer remains slim");
   assert(await detail.close(), "Inspecting layout closes normally");
@@ -763,8 +945,14 @@ test("Current checks are directly editable while Other checks remain collapsed",
   const form = document.getElementById("detail-form");
   equal(form.querySelectorAll("[data-check-preview]").length, Object.values(QUESTIONS).flat().length);
   assert(document.getElementById("check-editor").hidden, "Opening details must not open an editor or history");
-  equal(form.querySelectorAll("[data-check]").length, 6);
-  assert(!form.querySelector(".work-agreement").open, "Work agreement starts compact outside Define");
+  equal(form.querySelectorAll("[data-check]").length, 10);
+  assert(form.querySelector(".work-agreement").matches("section"), "Work agreement is always expanded, not collapsible");
+  equal([...form.querySelector(".detail-checks").children].filter((node) => node.matches(".detail-section")).map((node) => node.querySelector("h3").textContent), ["Work agreement", "Current checks", "Other checks", "Subtasks"]);
+  assert(!form.querySelector(".agreement-preview, .scope-reference, .subtask-create button"), "Redundant summaries and Add button are absent");
+  assert([...form.querySelectorAll(".required-check-hint")].every(node => node.hidden), "Complete or non-required fields do not show error paragraphs");
+  assert(getComputedStyle(form.querySelector(".work-agreement")).borderTopWidth === "2px", "Agreement has a distinct border");
+  equal(form.querySelector('[data-check-preview="ship"]').dataset.requirement, "required");
+  equal(form.querySelector('[data-check-preview="find"]').dataset.requirement, "review");
   for (const id of ["scope", "deliverable", "criteria"]) equal(form.querySelectorAll(`[data-check="${id}"]`).length, 1);
   equal(form.querySelector('[data-check="ship"]').value, "Keep this note");
   assert(!form.querySelector('[data-check="pain"]'), "Other inputs stay hidden until clicked");
@@ -774,7 +962,7 @@ test("Current checks are directly editable while Other checks remain collapsed",
   hoverPreview(pain);
   const tooltip = document.getElementById("check-tooltip");
   assert(!tooltip.hidden && tooltip.textContent.includes("Not answered") && tooltip.textContent.includes(QUESTIONS.backlog[0].hint), "Hover must explain empty checks above the modal");
-  equal(tooltip.querySelector("strong").textContent, QUESTIONS.backlog[0].hint);
+  assert(tooltip.querySelector("strong").textContent.startsWith(QUESTIONS.backlog[0].hint), "Preview includes question and requirement");
   equal(tooltip.children.length, 2);
   assert(tooltip.matches(":popover-open"), "The preview must be in the top layer, not behind task details");
   assert(document.getElementById("check-editor").hidden, "Hover must never open history or editing");
@@ -791,11 +979,11 @@ test("Current tag text, history icon and keyboard show question plus the live an
   const tooltip = document.getElementById("check-tooltip");
   hoverPreview(tag);
   assert(!tooltip.hidden, "Hovering the tag text shows the question after resting");
-  equal(tooltip.querySelector("strong").textContent, QUESTIONS.doing[0].hint);
+  assert(tooltip.querySelector("strong").textContent.startsWith(QUESTIONS.doing[0].hint), "Preview includes question and requirement");
   equal(tooltip.querySelector(".tooltip-value").textContent, "Keep this note");
   tag.querySelector("svg").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
   equal(tooltip.children.length, 2);
-  equal(tooltip.querySelector("strong").textContent, QUESTIONS.doing[0].hint);
+  assert(tooltip.querySelector("strong").textContent.startsWith(QUESTIONS.doing[0].hint), "Icon hover retains question and requirement");
   equal(writes.length, 0);
   tooltips.hide();
   tag.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
@@ -904,7 +1092,7 @@ test("Opening Current history commits and refreshes the latest saved change", as
   assert(await detail.close(), "Viewing without edits must close");
 });
 
-test("Other fixed-choice and date inputs preserve Current edits and can be cleared", async () => {
+test("Agreement choices and other date inputs preserve Current edits", async () => {
   await detail.open("a");
   const form = document.getElementById("detail-form");
   const ship = form.querySelector('[data-check="ship"]');
@@ -917,10 +1105,10 @@ test("Other fixed-choice and date inputs preserve Current edits and can be clear
   date.value = "2026-12-12"; date.dispatchEvent(new Event("change", { bubbles: true }));
   form.querySelector('[data-check-preview="class"]').click();
   equal(readChecks(form).class, "idea");
-  clickChoice(form, "check-class", "");
+  clickChoice(form, "check-class", "suggestion");
   assert(await detail.close(), "All edits save together");
   equal(store.task("a").checks.ship, "Current deliverable");
-  equal(store.task("a").checks.class, "");
+  equal(store.task("a").checks.class, "suggestion");
   equal(store.task("a").checks.when, "2026-12-12");
 });
 
@@ -1057,16 +1245,41 @@ test("Real API: child Today replacement, editing, pressure statistics and priori
     form.elements.progress.value = "65";
     form.elements.progress.dispatchEvent(new win.Event("input", { bubbles: true }));
     form.querySelector('input[name="priority"][value="0"]').closest("label").click();
+    form.querySelector('input[name="stress_type"][value="unclear"]').closest("label").click();
     doc.getElementById("detail-done").click();
     await waitFor(doc, () => !doc.getElementById("task-detail").open);
     state = await request("/api/state");
     const savedChild = state.projects.find((item) => item.id === projectId).tasks.find((item) => item.id === childId);
     equal([savedChild.progress, savedChild.priority, savedChild.parent_id], [65, 0, parentId]);
+    equal(savedChild.stress_type, "unclear");
     assert(savedChild.action_log.some((row) => row.field_name === "progress" && row.new_state === "65"), "Progress persists in session history");
     equal(childCard().querySelector('[role="progressbar"]').getAttribute("aria-valuenow"), "65");
     doc.getElementById("priority-filter").value = "0";
     doc.getElementById("priority-filter").dispatchEvent(new win.Event("change", { bubbles: true }));
     assert(childCard() && !childCard().closest(".children").hidden, "Very high filtering expands matching child context");
+    const selectFilter = (id, value) => {
+      doc.getElementById(id).value = value;
+      doc.getElementById(id).dispatchEvent(new win.Event("change", { bubbles: true }));
+    };
+    selectFilter("stress-filter", "high-plus");
+    selectFilter("attention-filter", "unclear");
+    assert(!doc.getElementById("status-filter"), "Status is not a global filter");
+    assert(childCard() && !childCard().closest(".children").hidden, "Combined filters retain the matching child");
+    equal(doc.querySelectorAll('#today-list .card').length, 1);
+    selectFilter("attention-filter", "align");
+    equal(doc.querySelectorAll('#board .card, #today-list .card').length, 0);
+    assert(doc.getElementById("today-stress").textContent.includes("High stress 1/1"), "Filters do not disguise the full stress workload");
+    assert(!doc.getElementById("clear-filters").hidden, "Active filters expose a reset button");
+    selectFilter("attention-filter", "unclear");
+    selectFilter("scope-filter", "pending");
+    equal(doc.querySelectorAll('#board .card, #today-list .card').length, 0);
+    selectFilter("scope-filter", "none");
+    assert(childCard(), "Scope state combines with the other filters");
+    equal(doc.querySelectorAll('#today-list .card').length, 1);
+    doc.getElementById("clear-filters").click();
+    for (const id of ["priority-filter", "stress-filter", "attention-filter", "scope-filter", "search"]) equal(doc.getElementById(id).value, "");
+    assert(doc.getElementById("clear-filters").hidden, "Reset hides the button");
+    assert(childCard(), "Reset restores task visibility");
   } finally {
     frame?.remove();
     if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
@@ -1152,7 +1365,7 @@ test("Real UI: bandwidth stays mandatory, settings persist, delivery references 
   }
 });
 
-test("Real UI: scope changes, drafts, confirmation, wording and shared subtasks stay in parent details", async () => {
+test("Real UI: agreement reflection, deferral, persistent history and shared subtasks", async () => {
   const previousProject = localStorage.getItem("proj_kanban_project");
   const request = async (path, method = "GET", body) => {
     const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -1179,37 +1392,80 @@ test("Real UI: scope changes, drafts, confirmation, wording and shared subtasks 
     await wait(parentCard); parentCard().click();
     await wait(() => doc.getElementById("task-detail").open);
     for (const field of ["scope", "deliverable", "criteria"]) equal(doc.querySelectorAll(`[data-check="${field}"]`).length, 1);
-    assert(doc.querySelector(".work-agreement").open, "Define expands work agreement");
+    assert(doc.querySelector(".work-agreement").matches("section"), "Work agreement is always visible");
     edit('[data-check="scope"]', "Expanded");
-    assert(!doc.querySelector(".scope-change").hidden, "Change UI appears inline immediately");
-    clickText(".scope-controls button", "Actual scope change");
-    edit('[name="scope_explanation"]', "Add batch exports");
+    edit('[data-check="deliverable"]', "Batch export");
+    edit('[data-check="criteria"]', "All regressions pass");
+    doc.querySelector('[data-check="criteria"]').dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(() => !doc.querySelector(".agreement-realign-button").hidden);
+    assert(doc.querySelector(".agreement-alignment").hidden, "Saved change offers an entry without interrupting typing");
+    assert(!doc.querySelector('[name="scope_explanation"], [name="scope_resolution"], .scope-change'), "Old confirmation UI is removed");
+    doc.querySelector(".agreement-realign-button").click();
+    assert(!doc.querySelector(".alignment-prompts, .scope-before"), "Prompts and change summary no longer sit above the note");
+    equal(doc.querySelectorAll(".agreement-alignment textarea").length, 1);
+    const alignmentInput = doc.querySelector('[name="agreement_note"]');
+    equal(alignmentInput.placeholder.split("\n").length, 4);
+    assert(alignmentInput.matches(":placeholder-shown"), "Empty note shows shadow prompts even after Re-align focuses it");
+    alignmentInput.click();
+    equal(alignmentInput.value, "Goal-changed: \nCost-changed: \nConsensus-aligned: \nNext Actions: ");
+    equal(alignmentInput.selectionStart, "Goal-changed: ".length);
+    alignmentInput.click();
+    equal(alignmentInput.value.split("\n").length, 4);
+    edit('[name="agreement_note"]', "");
+    assert(alignmentInput.matches(":placeholder-shown"), "Clearing the note restores shadow prompts without reinserting the template");
+    alignmentInput.click();
+    equal(alignmentInput.value.split("\n").length, 4);
+    const note = "Goal: batch exports\nCost: one day\nConsensus: owner still reviewing\nNext: ask owner";
+    edit('[name="agreement_note"]', note);
+    alignmentInput.click();
+    equal(alignmentInput.value, note);
+    clickText(".scope-controls button", "Later");
+    assert(doc.querySelector(".agreement-alignment").hidden, "Later keeps reflection collapsed");
     doc.getElementById("detail-done").click();
     await wait(() => !doc.getElementById("task-detail").open);
     assert(parentCard().querySelector(".card-scope.pending"), "Incomplete draft leaves card amber");
     state = await request("/api/state");
     let saved = state.projects.find((p) => p.id === projectId).tasks[0];
-    equal(saved.scope_shifts.length, 0); equal(saved.scope_pending.change, "Add batch exports");
+    equal(saved.action_log.filter((row) => row.field_name === "Agreement alignment").length, 0); equal(saved.agreement_note, note);
+    assert(saved.agreement_pending, "Deferral keeps the pending alignment marker");
     parentCard().querySelector(".card-scope").click();
     await wait(() => doc.getElementById("task-detail").open);
-    equal(doc.querySelector('[name="scope_explanation"]').value, "Add batch exports");
-    clickText(".scope-change button", "Confirm change");
-    await wait(() => !doc.querySelector(".scope-change .field-error").hidden);
-    assert(doc.querySelector(".scope-change .field-error").textContent.includes("coordination"), "Confirmation validates required notes, not normal saves");
-    edit('[name="scope_resolution"]', "Owner agrees; acceptance changes, no delay");
-    clickText(".scope-change button", "Confirm change");
-    await wait(() => doc.querySelector(".scope-change").hidden);
-    assert(doc.querySelector(".scope-history").textContent.includes("Original → Expanded"), "History keeps before and after");
-    edit('[name="subtask_title"]', "Confirm acceptance criteria");
+    equal(doc.querySelector('[name="agreement_note"]').value, note);
     const originalFetch = frame.contentWindow.fetch;
+    frame.contentWindow.fetch = (path, options) => path.endsWith("/agreement") && options?.method === "POST" ? Promise.reject(new Error("Simulated alignment failure")) : originalFetch(path, options);
+    clickText(".scope-controls button", "Record alignment");
+    await wait(() => !doc.querySelector(".agreement-alignment .field-error").hidden);
+    equal(doc.querySelector('[name="agreement_note"]').value, note);
+    frame.contentWindow.fetch = originalFetch;
+    clickText(".scope-controls button", "Record alignment");
+    clickText(".scope-controls button", "Record alignment");
+    await wait(() => doc.querySelector(".agreement-alignment").hidden);
+    assert(doc.querySelector(".scope-history").hidden, "Agreement history starts collapsed");
+    doc.querySelector(".agreement-history-button").click();
+    await wait(() => !doc.querySelector(".scope-history").hidden);
+    assert(doc.querySelector(".agreement-header").contains(doc.querySelector(".agreement-history-button")), "History sits beside the agreement title");
+    const history = doc.querySelector(".scope-history");
+    assert(history.textContent.includes(note), "Reflection remains in history even with unresolved consensus");
+    equal(history.querySelectorAll(".history-table").length, 1);
+    assert(!history.querySelector(".scope-history-row, .alignment-related"), "History is one filtered action-log table, not duplicate lists");
+    const fieldTable = history.querySelector('.history-table[aria-label="Work agreement history"]');
+    equal([...fieldTable.querySelectorAll("tbody tr")].filter((row) => row.textContent.includes(note)).length, 1);
+    assert(!fieldTable.textContent.includes("Scope parent"), "Unrelated title changes stay out of agreement history");
+    for (const [before, after] of [["Original", "Expanded"], ["Export", "Batch export"], ["Pass", "All regressions pass"]])
+      assert([...fieldTable.querySelectorAll("tbody tr")].some((row) => row.textContent.includes(before) && row.textContent.includes(after)), "History uses action-log before/after rows");
+    state = await request("/api/state");
+    equal(state.projects.find((p) => p.id === projectId).tasks[0].action_log.filter((row) => row.field_name === "Agreement alignment").length, 1);
+    edit('[name="subtask_title"]', "Confirm acceptance criteria");
     frame.contentWindow.fetch = (path, options) => path === "/api/tasks" && options?.method === "POST" ? Promise.reject(new Error("Simulated subtask failure")) : originalFetch(path, options);
-    doc.querySelector(".subtask-create button").click();
+    const enterChild = () => doc.querySelector('[name="subtask_title"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    assert(!doc.querySelector(".subtask-create button"), "Enter-only subtask creation has no Add button");
+    enterChild();
     await wait(() => !doc.querySelector(".detail-subtasks .field-error").hidden);
     equal(doc.querySelector('[name="subtask_title"]').value, "Confirm acceptance criteria");
     assert(doc.getElementById("task-detail").open, "Failed child creation preserves the parent detail and title");
     frame.contentWindow.fetch = originalFetch;
-    doc.querySelector(".subtask-create button").click();
-    doc.querySelector(".subtask-create button").click();
+    enterChild();
+    enterChild();
     await wait(() => doc.querySelector(".detail-child"));
     equal(doc.querySelectorAll(".detail-child").length, 1);
     state = await request("/api/state");
@@ -1217,21 +1473,32 @@ test("Real UI: scope changes, drafts, confirmation, wording and shared subtasks 
     saved = tasks.find((task) => task.id === id);
     const child = tasks.find((task) => task.parent_id === id);
     assert(child && !child.scope_change_id, "New action is an ordinary subtask without scope linkage");
-    equal(saved.scope_shifts.length, 1); assert(!saved.scope_pending, "Subtask does not reopen scope confirmation");
+    equal(saved.action_log.filter((row) => row.field_name === "Agreement alignment").length, 1); assert(!saved.agreement_pending, "Subtask does not reopen agreement alignment");
     doc.querySelector(".detail-child").click();
     await wait(() => doc.querySelector(".detail-parent"));
     equal(doc.querySelector('.detail-title-input').value, child.title);
     doc.querySelector(".detail-parent").click();
     await wait(() => doc.querySelector('.detail-title-input').value === "Scope parent");
     edit('[data-check="scope"]', "Expanded, clearer wording");
-    clickText(".scope-controls button", "Wording only");
-    await wait(() => doc.querySelector(".scope-change").hidden);
+    doc.querySelector('[data-check="scope"]').dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(() => !doc.querySelector(".agreement-realign-button").hidden);
+    doc.querySelector(".agreement-realign-button").click();
+    equal(doc.querySelector('[name="agreement_note"]').value, "");
+    doc.querySelector('[name="agreement_note"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    assert(doc.querySelector('[name="agreement_note"]').value.startsWith("Goal-changed:"), "Keyboard users can insert the same template");
+    clickText(".scope-controls button", "Record alignment");
+    await wait(() => doc.querySelector(".agreement-alignment").hidden);
+    doc.querySelector(".agreement-history-button").click();
+    await wait(() => !doc.querySelector(".scope-history").hidden);
+    assert(doc.querySelector(".scope-history").textContent.includes(note), "Reopening retains the earlier reflection");
+    assert(doc.querySelector(".scope-history").textContent.includes("Reviewed without a note."), "An optional empty note records alignment");
     doc.getElementById("detail-done").click(); await wait(() => !doc.getElementById("task-detail").open);
-    assert(parentCard().querySelector(".card-scope:not(.pending)"), "Confirmed history is neutral even with unfinished child");
+    assert(!parentCard().querySelector(".card-scope"), "Confirmed history stays off the card even with unfinished child");
     state = await request("/api/state"); saved = state.projects.find((p) => p.id === projectId).tasks.find((task) => task.id === id);
-    equal(saved.scope_shifts.length, 1);
+    equal(saved.action_log.filter((row) => row.field_name === "Agreement alignment").length, 2);
+    assert(!("agreement_shifts" in saved) && !("scope_shifts" in saved), "New history is stored only in action_log");
     equal(saved.scope_initial, "Original");
-    await request(`/api/tasks/${id}/move?new_status=doing`, "POST", { checks: { ship: "Export" } });
+    await request(`/api/tasks/${id}/move?new_status=doing`, "POST", { checks: { class: "decided", who: "Alex", ship: "Export" } });
     await request(`/api/tasks/${id}`, "PATCH", { checks: { scope: "Another scope update", find: "Reviewed findings", risk: "Reviewed risks" } });
     const reloaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
     frame.contentWindow.location.reload(); await reloaded;
@@ -1243,7 +1510,7 @@ test("Real UI: scope changes, drafts, confirmation, wording and shared subtasks 
     assert(move, "Normal delivery remains available"); move.click();
     await wait(() => deliveryDoc.getElementById("move-dialog").open);
     const context = deliveryDoc.getElementById("move-context");
-    assert(context.textContent.includes("Scope changed · Confirm needed"), "Delivery shows the pending scope reminder");
+    assert(context.textContent.includes("Work agreement · Awaiting alignment"), "Delivery shows the pending alignment reminder");
     assert(context.textContent.includes(child.title), "Delivery shows unfinished child titles");
     for (const input of deliveryDoc.getElementById("move-form").querySelectorAll("[data-check]")) input.value = "Reviewed; follow-up recorded";
     deliveryDoc.getElementById("move-form").requestSubmit();
@@ -1268,4 +1535,51 @@ async function run() {
   document.title = `${summary.passed}/${summary.total} browser regressions`;
   return summary;
 }
+test("Real UI: project tab order persists across reload without switching projects", async () => {
+  assert(location.pathname === "/__tests__", "Use the isolated browser test server");
+  const previous = localStorage.getItem("proj_kanban_project"), created = [];
+  let frame;
+  const request = async (path, method = "GET", body) => {
+    const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    assert(response.ok, `Request failed: ${path}`);
+    return response.json();
+  };
+  try {
+    for (const name of ["Sortable A", "Sortable B"]) {
+      const state = await request("/api/projects", "POST", { name });
+      created.push(state.projects.at(-1).id);
+    }
+    localStorage.setItem("proj_kanban_project", "browser");
+    frame = el("iframe", { src: "/", title: "Project ordering integration", style: "width:1100px;height:700px" });
+    const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame); await loaded;
+    const wait = async (predicate) => {
+      const deadline = Date.now() + 5000;
+      while (!predicate()) { assert(Date.now() < deadline, "Timed out waiting for project tabs"); await pause(20); }
+    };
+    const tabs = () => frame.contentDocument.getElementById("project-tabs");
+    await wait(() => tabs().children.length >= 3);
+    const win = frame.contentWindow, source = tabs().querySelector(`[data-project-id="${created[1]}"]`), target = tabs().querySelector('[data-project-id="browser"]');
+    assert(source.draggable, "Project tabs are natively draggable");
+    const transfer = new win.DataTransfer(), rect = target.getBoundingClientRect();
+    source.dispatchEvent(new win.DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    target.dispatchEvent(new win.DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.left + 1 }));
+    target.dispatchEvent(new win.DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    source.dispatchEvent(new win.DragEvent("dragend", { bubbles: true, dataTransfer: transfer }));
+    await wait(() => tabs().firstElementChild.dataset.projectId === created[1] && tabs().getAttribute("aria-busy") === "false");
+    equal(tabs().querySelector('[aria-current="page"]').dataset.projectId, "browser");
+    equal((await request("/api/state")).projects[0].id, created[1]);
+    const reloaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    frame.contentWindow.location.reload(); await reloaded;
+    await wait(() => tabs().children.length >= 3);
+    equal(tabs().firstElementChild.dataset.projectId, created[1]);
+    equal(tabs().querySelector('[aria-current="page"]').dataset.projectId, "browser");
+    assert(frame.contentDocument.getElementById("message").hidden, "Reordering shows no errors");
+  } finally {
+    frame?.remove();
+    for (const id of created) await request(`/api/projects/${id}`, "DELETE");
+    if (previous == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", previous);
+  }
+});
+
 window.browserTestsDone = run();

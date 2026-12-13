@@ -1,14 +1,13 @@
 import { el, icon } from "./ui.mjs";
 import { scopeSummary } from "./scope.mjs";
-import { COLUMNS, KINDS, STRESS_LEVELS, stressSummary, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, sortTasks, visibleTaskIds, todayTaskIds, todayEntry, transitionAllowed, progressState, progressSummary, canAddSubtask } from "./workflow.mjs";
+import { COLUMNS, KINDS, STRESS_LEVELS, stressSummary, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, checkState, sortTasks, visibleTaskIds, hasTaskFilters, todayTaskIds, todayEntry, transitionAllowed, progressState, progressSummary, canAddSubtask } from "./workflow.mjs";
 
-export function columnStress(tasks, status, { today = false } = {}) {
+export function columnStress(tasks, status) {
   if (!["todo", "doing", "blocked", "done"].includes(status)) return null;
   const stress = stressSummary(tasks);
-  const ranges = ["0–3", "4–5", "6–8", "9–10"];
-  const hint = STRESS_LEVELS.map((level, index) => `${level.label} (${ranges[index]}): ${stress.counts[index]}`).join("\n");
-  const value = `High stress (6–10): ${stress.high}/${stress.total}${stress.total ? ` · ${stress.percent}%\nAverage: ${stress.average}/10` : " · No tasks"}\n${today ? "Today tasks in this stage only." : "All tasks in this stage, including subtasks; search and priority filters do not change this summary."}`;
-  return el("span", { class: "column-stress", tabindex: "0", role: "img", "aria-label": `${stageName(status)} · ${hint}\n${value}`, "data-preview-label": `${stageName(status)} · Stress distribution`, "data-preview-hint": hint, "data-preview-value": value }, [
+  const rows = STRESS_LEVELS.map((level, index) => ({ id: level.id, label: level.label, count: stress.counts[index], percent: stress.total ? Math.round(stress.counts[index] / stress.total * 100) : 0 }));
+  const hint = rows.map((row) => `${row.label}: ${row.count} · ${row.percent}%`).join("\n");
+  return el("span", { class: "column-stress", tabindex: "0", role: "img", "aria-label": `${stageName(status)} · Stress distribution\nTotal: ${stress.total}\n${hint}`, "data-preview-label": `${stageName(status)} · Stress distribution`, "data-preview-stress": JSON.stringify({ total: stress.total, rows }) }, [
     el("span", { class: "stress-distribution", "aria-hidden": "true" }, STRESS_LEVELS.map((level, index) => el("span", { class: `stress-segment stress-${level.id}`, style: `width:${stress.total ? stress.counts[index] / stress.total * 100 : 0}%` }))),
     el("span", { class: "stress-ratio", "aria-hidden": "true" }, [`${stress.high}/${stress.total}`]),
   ]);
@@ -55,7 +54,7 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   const addSubtask = canAddSubtask(task) ? el("button", { type: "button", class: "icon-button card-add-subtask", "data-action": "add-subtask", "aria-label": "Add a subtask", title: "Add a subtask" }, [icon("plus", 14)]) : null;
   card.append(el("div", { class: "card-heading" }, [todayButton, el("h3", { class: "card-title" }, [task.title]), el("div", { class: "card-actions" }, [addSubtask, menu])]));
   const scope = scopeSummary(task);
-  if (scope.visible) card.append(el("button", { type: "button", class: `card-scope${scope.pending ? " pending" : ""}`, "data-action": "scope", "aria-label": `${scope.label}. Open scope details.` }, [scope.label]));
+  if (scope.pending) card.append(el("button", { type: "button", class: "card-scope pending", "data-action": "scope", "aria-label": `${scope.label}. Open work agreement.` }, [scope.label]));
   if (today && task.parent_id) card.prepend(el("div", { class: "card-parent", title: parent?.title || "Parent task" }, [`↳ ${parent?.title || "Parent task"}`]));
   const meta = el("div", { class: "card-meta" });
   const attention = KINDS.find((item) => item.id === kind);
@@ -68,8 +67,10 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   const questions = questionsFor(task.status, rules);
   if (questions.length) {
     for (const item of questions) {
-      const preview = checkPreview(item, task.checks?.[item.id]);
-      bottom.append(el("button", { type: "button", class: `check-tag ${preview.filled ? "filled" : "empty"}`, "data-action": "checks", "data-check-id": item.id, "data-preview-label": item.label, "data-preview-hint": item.hint, "data-preview-value": preview.value, "aria-label": `${item.label}: ${preview.value}. ${item.hint}` }, [item.label, el("span", { class: "tag-value", "aria-hidden": "true" }, [preview.filled ? preview.value.length <= 12 ? preview.value : "…" : "—"])]));
+        const preview = checkPreview(item, task.checks?.[item.id]);
+        const state = checkState(item, task.checks?.[item.id], task.status, rules);
+        const decision = item.id === "class" && preview.filled ? ` decision-${task.checks.class}` : "";
+        bottom.append(el("button", { type: "button", class: `check-tag ${preview.filled ? "filled" : "empty"}${decision}${state.attention ? " check-attention" : ""}`, "data-requirement": state.requirement.kind, "data-action": "checks", "data-check-id": item.id, "data-preview-label": item.label, "data-preview-hint": `${item.hint}\n${state.message || state.requirement.hint}`, "data-preview-value": preview.value, "aria-label": `${item.label}: ${preview.value}. ${state.message || state.requirement.hint}. ${item.hint}` }, [item.label, state.requirement.kind === "required" ? el("span", { class: "required-star", "aria-hidden": "true" }, ["*"]) : null, el("span", { class: "tag-value", "aria-hidden": "true" }, [preview.filled ? item.id === "class" || preview.value.length <= 12 ? preview.value : "…" : "—"])]));
     }
   }
   if (bottom.childNodes.length) card.append(bottom);
@@ -102,7 +103,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     const tasks = project?.tasks || [];
     const planned = todayTaskIds(project);
     const visible = visibleTaskIds(tasks, filters);
-    const filtered = Boolean(filters.query.trim() || filters.priority);
+    const filtered = hasTaskFilters(filters);
     board.replaceChildren();
     board.setAttribute("aria-busy", "false");
     if (!project) {
@@ -139,7 +140,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       }
       // Keep legacy/orphaned tasks visible without rewriting the user's data.
       for (const task of shown) if (!housed.has(task.id)) cards.append(cardView(task, { rules, planned: planned.has(task.id) }));
-      if (!shown.length) cards.append(el("div", { class: "column-empty" }, [el("p", {}, [filtered ? "No matching tasks" : "A little breathing room"]), el("span", {}, [filtered ? "Try another search or priority." : "Drop a task here when it's ready."])]));
+      if (!shown.length) cards.append(el("div", { class: "column-empty" }, [el("p", {}, [filtered ? "No matching tasks" : "A little breathing room"]), el("span", {}, [filtered ? "Try another search or clear the filters." : "Drop a task here when it's ready."])]));
       if (column.id === "backlog") {
         const input = el("input", { name: "title", type: "text", maxlength: 200, required: true, autocomplete: "off", placeholder: "+ Add a task · Enter", "aria-label": "Quick task title", value: quickDrafts.get(project.id) || "", disabled: quickPending.has(project.id) });
         const form = el("form", { class: "quick-task-form", "aria-label": "Quick create a Backlog task" }, [input]);
@@ -174,10 +175,11 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       const groups = todayGroups(project, columns);
       todayList.style.setProperty("--columns", groups.length);
       for (const group of groups) {
-        const cards = el("div", { class: "focus-cards" }, group.tasks.map((task) => cardView(task, { today: true, planned: true, rules, parent: tasks.find((item) => item.id === task.parent_id), bandwidth: todayEntry(project, task.id)?.bandwidth })));
-        if (!group.tasks.length) cards.append(el("p", { class: "focus-column-empty" }, [group.id === "archived" ? "Archived tasks stay off today." : "No tasks for today"]));
+        const shown = group.tasks.filter((task) => visible.has(task.id));
+        const cards = el("div", { class: "focus-cards" }, shown.map((task) => cardView(task, { today: true, planned: true, rules, parent: tasks.find((item) => item.id === task.parent_id), bandwidth: todayEntry(project, task.id)?.bandwidth })));
+        if (!shown.length) cards.append(el("p", { class: "focus-column-empty" }, [filtered ? "No matching tasks for today" : group.id === "archived" ? "Archived tasks stay off today." : "No tasks for today"]));
         todayList.append(el("section", { class: "focus-column", "data-status": group.id, "data-drop-zone": "today", "aria-label": `${group.name} · Today` }, [
-          el("div", { class: "column-head" }, [el("span", { class: `status-dot ${group.id}`, "aria-hidden": "true" }), el("h3", {}, [group.name]), el("span", { class: "small-count" }, [String(group.tasks.length)]), columnStress(group.tasks, group.id, { today: true })]), cards,
+          el("div", { class: "column-head" }, [el("span", { class: `status-dot ${group.id}`, "aria-hidden": "true" }), el("h3", {}, [group.name]), el("span", { class: "small-count" }, [filtered ? `${shown.length}/${group.tasks.length}` : String(group.tasks.length)]), columnStress(group.tasks, group.id, { today: true })]), cards,
         ]));
       }
     }

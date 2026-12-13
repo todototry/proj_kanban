@@ -64,12 +64,25 @@ export function createCheckTooltips(doc = document) {
     const isCheck = node.matches(".check-tag");
     const summary = node.dataset.previewSummary;
     const text = node.dataset.tooltip;
-    const key = JSON.stringify([isCheck, node.dataset.previewLabel, node.dataset.previewHint, node.dataset.previewValue, summary, text]);
+    const stress = node.dataset.previewStress;
+    const key = JSON.stringify([isCheck, node.dataset.previewLabel, node.dataset.previewHint, node.dataset.previewValue, summary, text, stress]);
     if (node === anchor && key === contentKey) { pointer = point; position(); return; }
     hide(); anchor = node; pointer = point;
     contentKey = key;
     tooltip.classList.toggle("progress-tooltip", summary != null);
-    if (summary != null) tooltip.replaceChildren(summary);
+    tooltip.classList.toggle("stress-tooltip", stress != null);
+    if (stress != null) {
+      const distribution = JSON.parse(stress);
+      tooltip.replaceChildren(
+        el("div", { class: "stress-tooltip-heading" }, [el("strong", {}, [node.dataset.previewLabel]), el("span", {}, [`Total: ${distribution.total}`])]),
+        ...distribution.rows.map((row) => el("div", { class: `stress-tooltip-row stress-${row.id}` }, [
+          el("span", {}, [row.label]),
+          el("span", { class: "stress-tooltip-track", "aria-hidden": "true" }, [el("span", { class: "stress-segment", style: `width:${row.percent}%` })]),
+          el("span", { class: "stress-tooltip-count" }, [String(row.count)]),
+          el("span", { class: "stress-tooltip-percent" }, [`${row.percent}%`]),
+        ])),
+      );
+    } else if (summary != null) tooltip.replaceChildren(summary);
     else if (!node.hasAttribute("data-preview-label")) tooltip.replaceChildren(text);
     else tooltip.replaceChildren(
       ...(isCheck ? [el("strong", { class: "tooltip-question" }, [node.dataset.previewHint])] : [el("strong", {}, [node.dataset.previewLabel]), el("p", { class: "tooltip-hint" }, [node.dataset.previewHint])]),
@@ -81,7 +94,7 @@ export function createCheckTooltips(doc = document) {
     if (tooltip.showPopover) tooltip.showPopover(); else (node.closest("dialog") || doc.body).append(tooltip);
     position();
     observer = new win.MutationObserver(() => { if (!anchor?.isConnected || anchor.closest("dialog") && !anchor.closest("dialog").open) hide(); else show(anchor, pointer); });
-    observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-preview-value", "data-preview-summary", "data-tooltip"] });
+    observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-preview-value", "data-preview-summary", "data-preview-stress", "data-tooltip"] });
   }
   const previewAt = (target) => {
     if (!(target instanceof win.Element)) return null;

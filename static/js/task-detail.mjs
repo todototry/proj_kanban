@@ -1,8 +1,8 @@
 import { el, icon, choiceField } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, REQUIRED_CHECKS, stageName, priorityOf, kindOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, questionField, readChecks, canAddSubtask } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, checkRequirement, checkState, questionField, readChecks, canAddSubtask } from "./workflow.mjs";
 import { historyRows, historyTable } from "./history.mjs";
 import { createScopePanel } from "./scope-panel.mjs";
-import { scopeSummary } from "./scope.mjs";
+import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from "./scope.mjs";
 
 const clone = (value) => structuredClone(value);
 const keyOf = (value) => JSON.stringify(value);
@@ -91,7 +91,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       progress: Number(fields.progress.value),
       started_at: fields.started_at.value || null, deadline: fields.deadline.value || null, estimate_hours: fields.estimate_hours.value === "" ? null : Number(fields.estimate_hours.value), ticket_url: fields.ticket_url.value.trim(),
       checks: { ...baseChecks, ...Object.fromEntries(Object.entries(readChecks(form)).filter(([id, value]) => id in baseChecks || value || editedChecks.has(id))) },
-      scope_notes: scopePanel?.getNotes() || { actual: false, change: "", resolution: "" },
+      agreement_note: scopePanel?.getNote() || "",
     };
   }
   async function commit() {
@@ -129,13 +129,13 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
 
   async function open(id, { checks = false, checkId = null, scope = false } = {}) {
     if (creatingChild || decidingScope) return;
-    if (taskId === id && dialog.open) { if (scope) { agreement.open = true; scopePanel?.focus(); } else if (checkId) selectCheck(checkId); else form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus(); return; }
+    if (taskId === id && dialog.open) { if (scope) { scopePanel?.focus(); } else if (checkId) selectCheck(checkId); else form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus(); return; }
     if (dialog.open && !await close({ restoreFocus: false })) return;
     const task = store.task(id);
     if (!task) return;
     taskId = id;
     const initial = taskPayload(task);
-    initial.scope_notes = { actual: task.scope_pending?.kind === "actual", change: task.scope_pending?.change || "", resolution: task.scope_pending?.resolution || "" };
+    initial.agreement_note = alignmentNote(task);
     baseChecks = initial.checks;
     editedChecks = new Set();
     scopePanel = null;
@@ -162,7 +162,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     properties.append(tools);
     const scoreInput = el("input", { type: "range", name: "stress_score", min: 0, max: 10, value: initial.stress_score, "aria-label": "Stress score" });
     const score = el("output");
-    const stressField = el("label", { class: "stress-field" }, ["Stress", el("span", { class: "range-field" }, [scoreInput, score])]);
+    const stressField = el("label", { class: "stress-field" }, [el("span", { tabindex: "0", "data-tooltip": "Stress score (0–10)\nLow: 0–3\nMedium: 4–5\nHigh: 6–8\nVery high: 9–10" }, ["Stress"]), el("span", { class: "range-field" }, [scoreInput, score])]);
     const refreshStress = () => { const level = stressLevel(scoreInput.value); stressField.dataset.level = level.id; score.value = `${scoreInput.value}/10 · ${level.label}`; };
     scoreInput.addEventListener("input", refreshStress);
     refreshStress();
@@ -182,7 +182,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     ]);
     const grid = el("div", { class: "detail-grid" }, [
       choiceField("Priority", "priority", PRIORITIES, initial.priority),
-      choiceField("Attention", "stress_type", KINDS, initial.stress_type, { groupLabel: "Attention" }), attentionNote,
+      el("section", { class: "detail-attention-group", "aria-label": "Task attention" }, [choiceField("Attention", "stress_type", KINDS, initial.stress_type, { groupLabel: "Attention" }), attentionNote]),
       textField("Start date", "started_at", initial.started_at, { type: "date" }),
       textField("Due date", "deadline", initial.deadline, { type: "date" }),
       stressField, progressField,
@@ -192,14 +192,16 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     properties.append(grid);
     refreshProgress();
     properties.append(el("label", {}, ["Notes", el("textarea", { name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description])]));
-    const agreementIds = new Set(["scope", "deliverable", "criteria"]);
+    const agreementIds = new Set(AGREEMENT_FIELDS);
     const current = questionsFor(task.status, store.workflow).filter((item) => !agreementIds.has(item.id));
-    const required = new Set((store.workflow?.required_checks || REQUIRED_CHECKS)[task.status] || []);
     const currentFields = new Map();
     const previews = new Map();
+    const agreementQuestions = AGREEMENT_FIELDS.map((id) => QUESTIONS.todo.find((item) => item.id === id));
+    const summaryTags = new Map();
     let selectedField = null;
     const previewButton = (item, isCurrent = false) => {
-      const button = el("button", { type: "button", class: "check-tag", "data-check-preview": item.id, "data-preview-label": item.label, "data-preview-hint": item.hint, "aria-expanded": "false", "aria-controls": "check-editor" }, [item.label, isCurrent ? icon("history", 12) : el("span", { class: "check-value" })]);
+      const requirement = checkRequirement(item.id, task.status, store.workflow);
+      const button = el("button", { type: "button", class: "check-tag", "data-requirement": requirement.kind, "data-check-preview": item.id, "data-preview-label": item.label, "data-preview-hint": `${item.hint}\n${requirement.hint}`, "aria-expanded": "false", "aria-controls": "check-editor" }, [item.label, requirement.kind === "required" ? el("span", { class: "required-star", "aria-hidden": "true" }, ["*"]) : null, isCurrent ? icon("history", 12) : el("span", { class: "check-value" })]);
       button.addEventListener("click", () => selectCheck(item.id));
       previews.set(item.id, { button, item, isCurrent });
       return button;
@@ -209,37 +211,58 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       const field = questionField(item, initial.checks[item.id] || "");
       field.querySelector(".question-head, .choice-label").classList.add("sr-only");
       field.querySelector("textarea")?.setAttribute("rows", "1");
-      if (required.has(item.id)) {
-        const hint = el("span", { id: `required-${item.id}`, class: "required-check-hint", hidden: true }, ["Required · 必填"]);
-        field.append(hint);
-        currentFields.set(item.id, { field, hint });
-        for (const input of field.querySelectorAll("[data-check]")) input.setAttribute("aria-describedby", hint.id);
+      const hint = el("span", { id: `required-${item.id}`, class: "required-check-hint", hidden: true });
+      field.append(hint);
+      currentFields.set(item.id, { field, hint, item });
+      for (const input of field.querySelectorAll("[data-check]")) {
+        input.setAttribute("aria-describedby", hint.id);
+        input.setAttribute("aria-required", String(checkRequirement(item.id, task.status, store.workflow).kind === "required"));
       }
       return el("div", { class: "current-check" }, [el("div", { class: "current-check-row" }, [button, field])]);
     };
-    agreement = el("details", { class: "work-agreement detail-section", open: task.status === "todo" || scope || Boolean(task.scope_pending) || checkId && agreementIds.has(checkId) });
-    agreement.append(el("summary", {}, ["Work agreement", el("span", { class: "agreement-notice" }), el("span", { class: "agreement-preview" })]), el("div", { class: "agreement-fields check-rows" }, QUESTIONS.todo.filter((item) => agreementIds.has(item.id)).map(editableCheck)));
-    scopePanel = createScopePanel({ task, readScope: () => readForm().checks.scope || "", onEdit: () => {
-      if (session) { session.update(readForm(), { autosave: false }); session.save().catch(() => {}); }
-    }, onOperation: async (operation, notes) => {
+    agreement = el("section", { class: "work-agreement detail-section", "aria-label": "Work agreement" });
+    const agreementHeader = el("div", { class: "agreement-header" }, [el("h3", {}, ["Work agreement"]), el("span", { class: "agreement-notice", "data-tooltip": "Review changed fields below. Drafts remain editable and do not block status changes." })]);
+    agreement.append(agreementHeader, el("div", { class: "agreement-fields check-rows" }, agreementQuestions.map(editableCheck)));
+    scopePanel = createScopePanel({ task, readAgreement: () => readForm().checks, onHistoryOpen: commit, onOperation: async (note) => {
       decidingScope = true;
       form.inert = true;
       form.setAttribute("aria-busy", "true");
       try {
-        if (!await commit()) throw new Error("Save the task before confirming the change.");
-        const saved = store.task(id), pending = saved.scope_pending;
-        if (!pending) throw new Error("There is no pending scope change.");
-        await store.mutate(`/api/tasks/${encodeURIComponent(id)}/scope`, { method: "POST", body: { operation, pending_id: pending.id, expected_scope: saved.checks.scope, change: notes.change, resolution: notes.resolution } });
+        if (!await commit()) throw new Error("Save the task before recording alignment.");
+        let saved = store.task(id);
+        // An untouched legacy scope draft may not have needed any session save.
+        if (!saved.agreement_pending && saved.scope_pending) {
+          await store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: { checks: agreementValues(saved.checks) } });
+          saved = store.task(id);
+        }
+        const pending = saved.agreement_pending;
+        await store.mutate(`/api/tasks/${encodeURIComponent(id)}/agreement`, { method: "POST", body: { operation: "align", pending_id: pending?.id || "", expected_agreement: agreementValues(saved.checks), note } });
         refreshChecks();
       } finally { decidingScope = false; form.inert = false; form.setAttribute("aria-busy", "false"); }
     } });
     agreement.append(scopePanel.node);
+    agreementHeader.append(scopePanel.realignButton, scopePanel.historyButton);
     checkSection.append(agreement);
-    checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), task.status === "doing" ? el("p", { class: "field-hint" }, ["Find and Risk are optional while working; review them before moving to Blocked or Delivering."]) : task.status === "done" ? el("p", { class: "field-hint" }, ["Confirm receipt and acceptance in Verify, actual value in Fit, and follow-up ownership in Next before archiving. Use subtasks for follow-up work."]) : null, el("div", { class: "check-rows" }, current.map(editableCheck))]));
+    if (task.status === "todo") {
+      const summary = el("section", { class: "detail-section defining-checks" }, [el("h3", {}, ["Current checks"])]);
+      const tags = el("div", { class: "check-tags" });
+      for (const item of agreementQuestions) {
+        const button = el("button", { type: "button", class: "check-tag", "data-definition-check": item.id }, [item.label, checkRequirement(item.id, task.status, store.workflow).kind === "required" ? el("span", { class: "required-star", "aria-hidden": "true" }, ["*"]) : null, el("span", { class: "check-value", "aria-hidden": "true" })]);
+        button.addEventListener("click", () => {
+          const field = currentFields.get(item.id).field;
+          field.querySelector("[data-check]")?.focus();
+          field.scrollIntoView({ block: "nearest" });
+        });
+        summaryTags.set(item.id, button);
+        tags.append(button);
+      }
+      summary.append(tags);
+      checkSection.append(summary);
+    }
+    if (current.length) checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), el("div", { class: "check-rows" }, current.map(editableCheck))]));
     const subtasks = el("section", { class: "detail-section detail-subtasks" });
     const childList = el("div", { class: "subtask-list" });
     const childInput = el("input", { name: "subtask_title", maxlength: 200, placeholder: "New subtask title", "aria-label": "New subtask title" });
-    const childAdd = el("button", { type: "button", class: "button quiet" }, [icon("plus", 12), "Add"]);
     const childError = el("p", { class: "field-error", role: "alert", hidden: true });
     const refreshChildren = () => {
       const parentProject = store.state.projects.find((project) => project.tasks.some((candidate) => candidate.id === id));
@@ -249,26 +272,23 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
         button.addEventListener("click", () => open(child.id));
         return button;
       }));
-      if (!children.length) childList.append(el("p", { class: "field-hint" }, ["No subtasks yet."]));
     };
     const addChild = async () => {
       if (creatingChild) return;
       const title = childInput.value.trim();
       if (!title) { childInput.focus(); return; }
-      creatingChild = true; childAdd.disabled = true; childInput.disabled = true; childError.hidden = true;
+      creatingChild = true; childInput.disabled = true; childError.hidden = true;
       try {
         if (!await commit()) throw new Error("Save the parent task before adding a subtask.");
         const parentProject = store.state.projects.find((project) => project.tasks.some((candidate) => candidate.id === id));
         await store.mutate("/api/tasks", { method: "POST", body: { project_id: parentProject.id, parent_id: id, title } });
         childInput.value = ""; refreshChildren();
       } catch (error) { childError.textContent = error.message; childError.hidden = false; }
-      finally { creatingChild = false; childAdd.disabled = false; childInput.disabled = false; if (taskId === id) childInput.focus(); }
+      finally { creatingChild = false; childInput.disabled = false; if (taskId === id) childInput.focus(); }
     };
-    childAdd.addEventListener("click", addChild);
     childInput.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); addChild(); } });
     subtasks.append(el("h3", {}, ["Subtasks"]), childList);
-    if (canAddSubtask(task)) subtasks.append(el("div", { class: "subtask-create" }, [childInput, childAdd]), childError);
-    if (!task.parent_id) checkSection.append(subtasks);
+    if (canAddSubtask(task)) subtasks.append(el("div", { class: "subtask-create" }, [childInput]), childError);
     refreshChildren();
     const other = el("section", { class: "detail-section other-checks" }, [el("h3", {}, ["Other checks"])]);
     for (const column of COLUMNS) {
@@ -278,33 +298,62 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       other.append(el("div", { class: "check-stage" }, [el("span", { class: "check-stage-name" }, [column.name]), el("div", { class: "check-tags" }, items.map((item) => el("div", { class: "check-item" }, [previewButton(item)])))]));
     }
     if (other.childNodes.length > 1) checkSection.append(other);
+    if (!task.parent_id) checkSection.append(subtasks);
     const editor = el("section", { id: "check-editor", class: "check-editor", hidden: true, "aria-label": "Edit check and view history" });
     checkSection.append(editor);
+    const applyFeedback = (field, hint, item, values) => {
+      const state = checkState(item, values[item.id], task.status, store.workflow);
+      field.classList.toggle("missing-required", state.attention);
+      hint.textContent = state.message;
+      hint.hidden = !state.attention;
+      for (const input of field.querySelectorAll("[data-check]")) {
+        // Advisory only: never set native `required` or block save/close.
+        input.setAttribute("aria-required", String(state.requirement.kind === "required"));
+        input.setAttribute("aria-invalid", String(state.attention));
+        input.setAttribute("aria-describedby", hint.id);
+        if (state.attention) input.dataset.tooltip = `${state.message} Saving and closing are not blocked.`;
+        else input.removeAttribute("data-tooltip");
+      }
+    };
     refreshChecks = () => {
       const values = { ...baseChecks, ...readChecks(form) };
-      for (const [id, { field, hint }] of currentFields) {
-        const missing = !String(values[id] || "").trim();
-        field.classList.toggle("missing-required", missing);
-        hint.hidden = !missing;
-        for (const input of field.querySelectorAll("[data-check]")) {
-          // Advisory only: never set native `required` or block save/close.
-          if (missing) input.dataset.tooltip = "Required · 必填（不影响保存和关闭）";
-          else input.removeAttribute("data-tooltip");
+      for (const { field, hint, item } of currentFields.values()) {
+        applyFeedback(field, hint, item, values);
+      }
+      const selected = previews.get(selectedField);
+      if (selected && !selected.isCurrent && !editor.hidden) {
+        const field = editor.querySelector(":scope > label, :scope > fieldset");
+        if (field) {
+          let hint = field.querySelector(".required-check-hint");
+          if (!hint) { hint = el("span", { id: `required-editor-${selectedField}`, class: "required-check-hint", hidden: true }); field.append(hint); }
+          applyFeedback(field, hint, selected.item, values);
         }
       }
       for (const { button, item, isCurrent } of previews.values()) {
         const preview = checkPreview(item, values[item.id]);
         button.classList.toggle("filled", preview.filled);
         button.classList.toggle("empty", !preview.filled);
+        const state = checkState(item, values[item.id], task.status, store.workflow);
+        button.classList.toggle("check-attention", state.attention);
+        button.dataset.previewHint = `${item.hint}\n${state.message || state.requirement.hint}`;
         button.dataset.previewValue = preview.value;
-        button.setAttribute("aria-label", `${item.label}: ${preview.value}. ${item.hint}. Click ${isCurrent ? "for history" : "to edit and view history"}`);
+        button.setAttribute("aria-label", `${item.label}: ${preview.value}. ${button.dataset.previewHint}. Click ${isCurrent ? "for history" : "to edit and view history"}`);
         if (!isCurrent) button.querySelector(".check-value").textContent = preview.filled ? "•" : "—";
       }
-      agreement.querySelector(".agreement-preview").textContent = ["scope", "deliverable", "criteria"].map((key) => `${key[0].toUpperCase()}${key.slice(1)}: ${values[key] || "Not answered"}`).join(" · ");
-      const summary = scopeSummary(store.task(id));
+      for (const [id, button] of summaryTags) {
+        const item = agreementQuestions.find((item) => item.id === id);
+        const state = checkState(item, values[id], task.status, store.workflow);
+        button.classList.toggle("filled", state.filled);
+        button.classList.toggle("empty", !state.filled);
+        button.classList.toggle("check-attention", state.attention);
+        button.querySelector(".check-value").textContent = state.filled ? "✓" : "—";
+        button.setAttribute("aria-label", `${item.label}: ${state.message || (state.filled ? "Defined" : "Not answered")}. Go to field.`);
+      }
+      const summary = agreementState(store.task(id));
       const notice = agreement.querySelector(".agreement-notice");
-      notice.textContent = summary.visible ? ` · ${summary.label}` : "";
-      notice.classList.toggle("pending", summary.pending);
+      const hasDraft = Boolean(scopePanel.getNote().trim());
+      notice.textContent = summary.pending ? "Awaiting alignment" : hasDraft ? "Alignment draft" : "";
+      notice.classList.toggle("pending", summary.pending || hasDraft);
       scopePanel.refresh(store.task(id));
     };
     const hideEditor = () => {
@@ -322,7 +371,6 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     selectCheck = (field) => {
       const selected = previews.get(field);
       if (!selected) return;
-      if (agreementIds.has(field)) agreement.open = true;
       if (selectedField === field) { hideEditor(); return; }
       // Preserve the previous editor's draft before replacing its inputs.
       baseChecks = readForm().checks;
@@ -331,6 +379,8 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       const historyList = el("div", { class: "check-history" });
       editor.setAttribute("aria-label", `${selected.item.label} ${selected.isCurrent ? "history" : "edit and history"}`);
       editor.replaceChildren(...(selected.isCurrent ? [] : [questionField(selected.item, baseChecks[field] || "")]), historyList);
+      editor.querySelector(".question-head, .choice-label")?.classList.add("sr-only");
+      editor.querySelector("[data-check]")?.setAttribute("data-tooltip", selected.button.dataset.previewHint);
       // Keep the chip row intact; the Other panel spans the whole stage below it.
       const host = selected.button.closest(selected.isCurrent ? ".current-check" : ".check-stage");
       host.append(editor);
@@ -344,15 +394,12 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     };
     refreshChecks();
     session = createSaveSession({ initial, persist: async (payload) => {
-      const { scope_notes: notes, ...taskFields } = payload;
-      await store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: taskFields });
-      const pending = store.task(id).scope_pending;
-      if (pending && notes.actual) await store.mutate(`/api/tasks/${encodeURIComponent(id)}/scope`, { method: "POST", body: { operation: "draft", pending_id: pending.id, expected_scope: taskFields.checks.scope || "", change: notes.change, resolution: notes.resolution } });
+      await store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: payload });
       if (taskId === id) refreshHistory();
       if (taskId === id) refreshChecks();
     }, onStatus: showStatus });
     dialog.showModal();
-    if (scope) { agreement.open = true; scopePanel.focus(); }
+    if (scope) { scopePanel.focus(); }
     else if (checkId || checks && current.length) selectCheck(checkId || current[0].id);
     else form.querySelector('[name="title"]')?.focus();
   }

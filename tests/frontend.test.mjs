@@ -4,12 +4,13 @@ import { createStore } from "../static/js/api.mjs";
 import { createSaveSession } from "../static/js/task-detail.mjs";
 import { historyRows, historyValue } from "../static/js/history.mjs";
 import { dropIntent, todayGroups } from "../static/js/board.mjs";
-import { COLUMNS, KINDS, kindOf, stageName, fieldName, PRIORITIES, priorityOf, progressState, progressSummary, progressOf, stressLevel, stressSummary, todayStress, todayRelated, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, questionsFor, checkPreview, readChecks } from "../static/js/workflow.mjs";
+import { COLUMNS, KINDS, kindOf, stageName, fieldName, PRIORITIES, priorityOf, progressState, progressSummary, progressOf, stressLevel, stressSummary, todayStress, todayRelated, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, REQUIRED_CHECKS, questionsFor, checkPreview, checkValueState, checkState, readChecks } from "../static/js/workflow.mjs";
 
 test("attention choices have explanations and preserve At risk in task drafts", () => {
-  assert.deepEqual(KINDS.map((item) => item.id), ["normal", "challenge", "align", "wait", "at-risk"]);
+  assert.deepEqual(KINDS.map((item) => item.id), ["normal", "challenge", "unclear", "align", "wait", "at-risk"]);
   assert.ok(KINDS.every((item) => item.hint.length > 30));
   assert.equal(kindOf("at-risk"), "at-risk");
+  assert.equal(kindOf("unclear"), "unclear");
   assert.equal(kindOf("hindrance"), "wait");
   assert.equal(kindOf("挑战性"), "challenge");
   assert.equal(fieldName("stress_type"), "Attention");
@@ -77,7 +78,35 @@ test("menus put the normal next step and blocked resumption first", () => {
 
 test("leaving Backlog asks both its own and Define's missing required questions", () => {
   const missing = moveQuestions({ status: "backlog", checks: { pain: "Existing", scope: "Existing" } }, "todo", rules);
-  assert.deepEqual(missing.map((item) => item.id), ["value", "deliverable", "criteria"]);
+  assert.deepEqual(missing.map((item) => item.id), ["value", "class", "deliverable", "criteria", "who"]);
+});
+
+test("all stages share required, optional and invalid check detection", () => {
+  for (const [status, ids] of Object.entries(REQUIRED_CHECKS)) {
+    for (const item of QUESTIONS[status]) {
+      const state = checkState(item, "  ", status);
+      assert.equal(state.attention, ids.includes(item.id), `${status}/${item.id}`);
+      assert.equal(state.missing, ids.includes(item.id));
+      assert.equal(checkState(item, item.options?.[0][0] || (item.type === "date" ? "2026-12-13" : "Defined"), status).attention, false);
+    }
+  }
+  assert.equal(checkState(QUESTIONS.todo[4], "", "doing").attention, false);
+  assert.equal(checkState(QUESTIONS.todo[4], "", "archived").attention, false);
+  assert.equal(checkState(QUESTIONS.doing[1], "", "doing").requirement.kind, "review");
+});
+
+test("checks reject unknown decisions and impossible dates, not honest no-risk answers", () => {
+  assert.equal(checkValueState(QUESTIONS.todo[0], "unknown").filled, false);
+  assert.equal(checkPreview(QUESTIONS.todo[0], "unknown").filled, false);
+  const followup = QUESTIONS.blocked[2];
+  for (const value of ["2026-02-30", "2026-13-01", "0000-01-01", "tomorrow"]) assert.equal(checkValueState(followup, value).valid, false);
+  assert.equal(checkValueState(followup, "2028-02-29").filled, true);
+  assert.equal(checkState(QUESTIONS.doing[2], "No known risks", "doing").filled, true);
+});
+
+test("Defining cannot advance with missing agreement fields; Blocked requires Dependency", () => {
+  assert.deepEqual(moveQuestions({ status: "todo", checks: { class: "invalid", scope: "Scope", deliverable: "Output", criteria: "Pass", ship: "Ship" } }, "doing", rules).map(x => x.id), ["class", "who"]);
+  assert.deepEqual(moveQuestions({ status: "doing", checks: { stuck: "Stuck", when: "2026-12-13" } }, "blocked", rules).map(x => x.id), ["find", "risk", "wait"]);
 });
 
 test("optional stage guidance does not change allowed transitions", () => {
@@ -97,6 +126,32 @@ test("searching for a child retains its parent as context", () => {
 test("search includes notes and combines with priority filtering", () => {
   const tasks = [{ id: "a", title: "One", description: "Access", priority: 1 }, { id: "b", title: "Two", description: "Access", priority: 3 }];
   assert.deepEqual([...visibleTaskIds(tasks, { query: "ACCESS", priority: "1" })], ["a"]);
+});
+
+test("global filters combine stress, attention, priority and search across statuses", () => {
+  const tasks = [
+    { id: "a", title: "Clarify access", priority: 0, stress_score: 8, stress_type: "unclear", status: "todo" },
+    { id: "b", title: "Clarify access", priority: 0, stress_score: 9, stress_type: "unclear", status: "doing" },
+    { id: "c", title: "Clarify access", priority: 0, stress_score: 5, stress_type: "align", status: "todo" },
+  ];
+  const before = structuredClone(tasks);
+  assert.deepEqual([...visibleTaskIds(tasks, { query: "ACCESS", priority: "0", stress: "high-plus", attention: "unclear" })], ["a", "b"]);
+  assert.deepEqual([...visibleTaskIds(tasks, { stress: "very-high" })], ["b"]);
+  assert.deepEqual([...visibleTaskIds(tasks, { stress: "high" })], ["a"]);
+  assert.deepEqual([...visibleTaskIds(tasks, { attention: "wait" })], []);
+  assert.deepEqual([...visibleTaskIds(tasks)], ["a", "b", "c"]);
+  assert.deepEqual(tasks, before);
+});
+
+test("stress filters use the existing bands, legacy values and parent context", () => {
+  const tasks = [0, 3, 4, 5, 6, 8, 9, 10].map((stress_score) => ({ id: String(stress_score), stress_score }));
+  for (const [stress, ids] of [["low", ["0", "3"]], ["medium", ["4", "5"]], ["high", ["6", "8"]], ["very-high", ["9", "10"]], ["high-plus", ["6", "8", "9", "10"]]]) {
+    assert.deepEqual([...visibleTaskIds(tasks, { stress })], ids);
+  }
+  const family = [{ id: "parent", stress_score: 1 }, { id: "child", parent_id: "parent", control_score: 2, stress_type: "unclear" }, { id: "legacy", stress_type: "hindrance" }, { id: "default" }];
+  assert.deepEqual([...visibleTaskIds(family, { stress: "high-plus", attention: "unclear" })].sort(), ["child", "parent"]);
+  assert.deepEqual([...visibleTaskIds(family, { attention: "wait" })], ["legacy"]);
+  assert.deepEqual([...visibleTaskIds(family, { stress: "medium", attention: "normal" })], ["default"]);
 });
 
 test("Today shows one reference per valid root and ignores archived/orphan entries", () => {

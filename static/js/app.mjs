@@ -1,11 +1,12 @@
 import { api, createStore } from "./api.mjs";
 import { el, icon, createMenu, openDialog, showError, submitDialog } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, STRESS_LEVELS, stageName, moveQuestions, questionsFor, questionField, readChecks, transitionAllowed, transitionTargets, todayTaskIds, todayRelated, todayStress, todayBandwidth, todayEntry, visibleTaskIds, fieldName, canAddSubtask } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, KINDS, STRESS_LEVELS, QUESTIONS, hasTaskFilters, stageName, moveQuestions, questionsFor, questionField, readChecks, transitionAllowed, transitionTargets, todayTaskIds, todayRelated, todayStress, todayBandwidth, todayEntry, visibleTaskIds, fieldName, canAddSubtask } from "./workflow.mjs";
 import { createBoard, statusLabel } from "./board.mjs";
 import { createTaskDetail } from "./task-detail.mjs";
 import { createCheckTooltips } from "./check-tooltip.mjs?v=compact-progress";
 import { historyRows, historyTable } from "./history.mjs";
 import { scopeSummary } from "./scope.mjs";
+import { createProjectTabSorting } from "./project-tabs.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -16,8 +17,17 @@ let currentId = stored(KEYS.project), showBacklog = stored(KEYS.backlog) !== "cl
 let folded = stored(KEYS.today) !== "open", mobileStatus = stored(KEYS.status) || "todo";
 if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "todo";
 let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null;
-const filters = { query: "", priority: "" };
+const filters = { query: "", priority: "", stress: "", attention: "", scope: "" };
 $('priority-filter').replaceChildren(el("option", { value: "" }, ["All priorities"]), ...PRIORITIES.map((item) => el("option", { value: item.id }, [`${item.label} priority`])));
+$("stress-filter").replaceChildren(el("option", { value: "" }, ["All stress levels"]), el("option", { value: "high-plus" }, ["High stress · 6–10"]), ...STRESS_LEVELS.map((item, index) => el("option", { value: item.id }, [`${item.label} · ${["0–3", "4–5", "6–8", "9–10"][index]}`])));
+$("attention-filter").replaceChildren(el("option", { value: "" }, ["All attention"]), ...KINDS.map((item) => el("option", { value: item.id, title: item.hint }, [item.label])));
+$("scope-filter").replaceChildren(...[
+  ["", "All scope states"], ["pending", "Awaiting alignment"], ["recorded", "Alignment recorded"],
+  ["history", "Changes / history"], ["none", "No changes / history"],
+].map(([value, label]) => el("option", { value }, [label])));
+function clearFilters() {
+  for (const key of Object.keys(filters)) { filters[key] = ""; $(key === "query" ? "search" : `${key}-filter`).value = ""; }
+}
 const project = () => store.project(currentId);
 
 function notify(error = null, retry = null) {
@@ -37,7 +47,7 @@ const menu = createMenu($("context-menu"));
 createCheckTooltips();
 const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onQuickAdd: async (title, projectId) => {
   await store.mutate("/api/tasks", { method: "POST", body: { project_id: projectId, title, status: "backlog" } });
-  if (currentId === projectId) { filters.query = ""; filters.priority = ""; $("search").value = ""; $("priority-filter").value = ""; reveal("backlog"); }
+  if (currentId === projectId) { clearFilters(); reveal("backlog"); }
 }, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
 const detail = createTaskDetail({ store, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onDelete: openDeleteTask, onHistory: showTaskHistory });
 
@@ -60,11 +70,12 @@ function render() {
   const blocked = tasks.filter((task) => task.status === "blocked").length;
   const planned = todayTaskIds(current);
   const matches = visibleTaskIds(tasks, filters).size;
-  $("project-summary").textContent = current ? `${active.length} open task${active.length === 1 ? "" : "s"} · ${blocked} blocked · ${planned.size} for today${filters.query || filters.priority ? ` · ${matches} match${matches === 1 ? "" : "es"}` : ""}` : "A little space to see what matters.";
+  $("clear-filters").hidden = !hasTaskFilters(filters);
+  $("project-summary").textContent = current ? `${active.length} open task${active.length === 1 ? "" : "s"} · ${blocked} blocked · ${planned.size} for today${hasTaskFilters(filters) ? ` · ${matches} shown (including parent context)` : ""}` : "A little space to see what matters.";
   const tabs = $("project-tabs"), scroll = tabs.scrollLeft;
   tabs.replaceChildren();
   for (const item of store.state.projects) {
-    const tab = el("button", { type: "button", class: "project-tab", "data-project-id": item.id, "aria-current": item.id === currentId ? "page" : null, title: item.name }, [icon("folder", 14), el("span", {}, [item.name])]);
+    const tab = el("button", { type: "button", class: "project-tab", draggable: "true", "data-project-id": item.id, "aria-current": item.id === currentId ? "page" : null, title: `${item.name} · Drag to reorder (Alt + ← / →)` }, [icon("folder", 14), el("span", {}, [item.name])]);
     tabs.append(tab);
   }
   tabs.scrollLeft = scroll;
@@ -133,7 +144,7 @@ $("create-form").addEventListener("submit", (event) => {
     if (action.mode === "project") {
       const next = await store.mutate("/api/projects", { method: "POST", body: { name } });
       currentId = next.projects.at(-1).id;
-      filters.query = ""; $("search").value = ""; render();
+      clearFilters(); render();
     } else if (action.mode === "rename") await store.mutate(`/api/projects/${encodeURIComponent(action.projectId)}`, { method: "PATCH", body: { name } });
     else {
       const status = action.parentId ? store.task(action.parentId).status : "backlog";
@@ -141,7 +152,7 @@ $("create-form").addEventListener("submit", (event) => {
       if (!action.parentId && (!checks.pain || !checks.value)) throw new Error("Please answer Pain and Value.");
       const next = await store.mutate("/api/tasks", { method: "POST", body: { project_id: action.projectId, title: name, status, parent_id: action.parentId || null, checks } });
       const createdId = next.projects.find((item) => item.id === action.projectId).tasks.at(-1).id;
-      filters.query = ""; filters.priority = ""; $("search").value = ""; $("priority-filter").value = "";
+      clearFilters();
       if (action.parentId) board.expand(action.parentId);
       reveal(status);
       return createdId;
@@ -155,13 +166,15 @@ function openMove(id, status, options = {}) {
   if (!transitionAllowed(task.status, status, store.workflow)) throw new Error(`That move is not available from ${stageName(task.status)}.`);
   moveAction = { id, status, ...options };
   $("move-form").reset(); showError("move-error");
-  $("move-title").textContent = `Move to ${stageName(status)}?`;
-  $("move-note").textContent = `“${task.title}” stays where it is until you confirm.${options.removeToday ? " This also removes it from today focus." : ""}${(project().tasks || []).some((item) => item.parent_id === id) ? " Its subtasks move with it." : ""}`;
+  $("move-title").textContent = task.title;
+  $("move-note").textContent = [options.removeToday ? "This also removes it from today focus." : "", (project().tasks || []).some((item) => item.parent_id === id) ? "Its subtasks move with it." : ""].filter(Boolean).join(" ");
+  $("move-note").hidden = !$("move-note").textContent;
   $("move-route").replaceChildren(statusLabel(task.status), icon("arrow", 16), statusLabel(status));
   $("move-context").replaceChildren();
   if (status === "done") {
-    $("move-context").append(el("h3", {}, ["Delivery reference"]), reviewFields(["scope", "deliverable", "criteria", "pain", "value"].map((id) => [fieldName(id), task.checks?.[id] || "Not defined — explain this gap in Verify"])), el("p", { class: "field-hint" }, ["Verify delivery against these definitions; explain the actual outcome in Fit and the follow-up in Next."]));
-    if (scopeSummary(task).pending) $("move-context").append(el("p", { class: "scope-warning" }, ["Scope changed · Confirm needed. This reminder does not block delivery."]));
+    $("move-context").append(el("h3", {}, ["Delivery reference"]), reviewFields(["class", "who", "scope", "deliverable", "criteria", "pain", "value"].map((id) => [fieldName(id), id === "class" ? QUESTIONS.todo[0].options.find(([value]) => value === task.checks?.class)?.[1] || "Not defined — explain this gap in Verify" : task.checks?.[id] || "Not defined — explain this gap in Verify"])), el("p", { class: "field-hint" }, ["Verify delivery against these definitions; explain the actual outcome in Fit and the follow-up in Next."]));
+    const agreementSummary = scopeSummary(task);
+    if (agreementSummary.pending) $("move-context").append(el("p", { class: "scope-warning" }, [`${agreementSummary.label}. This reminder does not block delivery.`]));
     const unfinished = project().tasks.filter((child) => child.parent_id === id && !["done", "archived"].includes(child.status));
     if (unfinished.length) $("move-context").append(el("p", { class: "field-hint" }, [`Unfinished subtasks: ${unfinished.map((child) => child.title).join(" · ")}. They follow the existing parent status rules; review their outcomes before delivering.`]));
   }
@@ -388,6 +401,7 @@ $("project-menu-button").addEventListener("click", (event) => menu.open(event.cu
   { label: "Review history", icon: "history", run: showReviews },
   { separator: true }, { label: "Delete project…", icon: "trash", danger: true, run: openDeleteProject },
 ]));
+createProjectTabSorting({ tabs: $("project-tabs"), onMove: (id, index) => store.mutate(`/api/projects/${encodeURIComponent(id)}/move`, { method: "POST", body: { index } }), onError: notify });
 $("project-tabs").addEventListener("click", (event) => {
   const tab = event.target.closest("[data-project-id]");
   if (!tab || tab.dataset.projectId === currentId) return;
@@ -403,6 +417,13 @@ $("search-icon").append(icon("search", 15));
 $("today-icon").append(icon("sun", 18));
 $("search").addEventListener("input", (event) => { filters.query = event.target.value; render(); });
 $("priority-filter").addEventListener("change", (event) => { filters.priority = event.target.value; render(); });
+for (const key of ["stress", "attention", "scope"]) {
+  $(`${key}-filter`).addEventListener("change", (event) => {
+    filters[key] = event.target.value;
+    render();
+  });
+}
+$("clear-filters").addEventListener("click", () => { clearFilters(); render(); });
 document.addEventListener("keydown", (event) => {
   if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, textarea, select, dialog") || document.querySelector("dialog[open]")) return;
   if (event.key === "/") { event.preventDefault(); $("search").focus(); }

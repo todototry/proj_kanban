@@ -40,8 +40,9 @@ test("fractional allocations have stable totals and over-capacity is visible", (
 test("reviews are prompted on exit even when findings and risks already exist", () => {
   const task = { status: "doing", checks: { find: "Learned", risk: "None", verify: "Delivered", fit: "Solved", next: "None needed" } };
   assert.deepEqual(moveQuestions(task, "done", rules).map((item) => item.id), ["find", "risk"]);
-  assert.deepEqual(moveQuestions({ status: "todo", checks: {} }, "doing", rules).map((item) => item.id), ["ship"]);
-  assert.deepEqual(moveQuestions({ status: "todo", checks: {} }, "blocked", rules).map((item) => item.id), ["stuck", "when"]);
+  const defining = { status: "todo", checks: { class: "decided", who: "Alex", scope: "Scope", deliverable: "Export", criteria: "Pass" } };
+  assert.deepEqual(moveQuestions(defining, "doing", rules).map((item) => item.id), ["ship"]);
+  assert.deepEqual(moveQuestions(defining, "blocked", rules).map((item) => item.id), ["stuck", "wait", "when"]);
 });
 
 test("renamed checks retain access to legacy history without rewriting it", () => {

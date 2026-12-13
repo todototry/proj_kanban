@@ -31,10 +31,11 @@ INDEX = ROOT / "static" / "index.html"
 LOCK = threading.Lock()
 
 Status = Literal["backlog", "todo", "doing", "blocked", "done", "archived"]
-Kind = Literal["normal", "challenge", "align", "wait", "at-risk"]
+Kind = Literal["normal", "challenge", "unclear", "align", "wait", "at-risk"]
 KIND_ALIAS = {
     "normal": "normal",
     "challenge": "challenge",
+    "unclear": "unclear",
     "align": "align",
     "wait": "wait",
     "at-risk": "at-risk",
@@ -70,6 +71,9 @@ def log_change(task: dict, field: str, origin, new, when: str | None = None) -> 
             "timestamp": when or human_now(),
         },
     )
+    if field in {"class", "who", "scope", "deliverable", "criteria"} and task.get("agreement_pending"):
+        pending = task["agreement_pending"]
+        task["action_log"][0]["agreement_cycle"] = pending.get("cycle_id", pending["id"])
 
 
 DEFAULT_SETTINGS = {
@@ -270,7 +274,7 @@ def migrate_task(task: dict) -> bool:
     elif raw == "挑战性":
         task["stress_type"] = "challenge"
         changed = True
-    elif raw not in ("normal", "challenge", "align", "wait", "at-risk"):
+    elif raw not in ("normal", "challenge", "unclear", "align", "wait", "at-risk"):
         task["stress_type"] = "normal"
         changed = True
     if "stress_score" not in task:
@@ -291,6 +295,8 @@ def migrate_state(data: dict) -> bool:
     for project in data["projects"]:
         for task in project.get("tasks", []):
             if migrate_task(task):
+                changed = True
+            if migrate_agreement_history(task):
                 changed = True
     return changed
 
@@ -375,9 +381,9 @@ CHECK_FIELDS = {
 }
 REQUIRED_CHECKS = {
     "backlog": ("pain", "value"),
-    "todo": ("scope", "deliverable", "criteria"),
+    "todo": ("class", "who", "scope", "deliverable", "criteria"),
     "doing": ("ship",),
-    "blocked": ("stuck", "when"),
+    "blocked": ("stuck", "wait", "when"),
     "done": ("verify", "fit", "next"),
 }
 EXIT_REVIEWS = {"doing": ("find", "risk")}
@@ -457,10 +463,26 @@ def ensure_stage(task: dict, new_status: str, enforce: bool = True) -> None:
     if current == "backlog" and any(not str(checks.get(key) or "").strip() for key in REQUIRED_CHECKS["backlog"]):
         raise HTTPException(status_code=400, detail="Answer this column before leaving it")
     needed = REQUIRED_CHECKS.get(new_status, ())
+    if current == "todo":
+        needed += REQUIRED_CHECKS["todo"]
     if current == "doing" and new_status in ("blocked", "done"):
         needed += EXIT_REVIEWS["doing"]
-    if any(not str(checks.get(key) or "").strip() for key in needed):
-        raise HTTPException(status_code=400, detail="Answer this column before entering it")
+    missing = [key for key in dict.fromkeys(needed) if not valid_check(key, checks.get(key))]
+    if missing:
+        labels = {"class": "Decide", "who": "Who", "wait": "Dependency", "when": "Follow-up"}
+        raise HTTPException(status_code=400, detail="Complete required checks before moving: " + ", ".join(labels.get(key, key.title()) for key in missing))
+
+
+def valid_check(key: str, value) -> bool:
+    text = str(value or "").strip()
+    if not text or key in CHOICES and text not in CHOICES[key]:
+        return False
+    if key == "when":
+        try:
+            check_day(text)
+        except ValueError:
+            return False
+    return True
 
 
 def reconcile_plate(project: dict) -> None:
@@ -488,9 +510,9 @@ def track_scope(task: dict, value: str) -> None:
     old = (task.get("checks") or {}).get("scope", "")
     if "scope_reference" not in task:
         task["scope_reference"] = old
-        task.setdefault("scope_initial", None if old or task.get("scope_shifts") else value or None)
+        task.setdefault("scope_initial", None if old or any(row.get("field_name") in {"scope", "Scope confirmation", "Agreement alignment"} for row in task.get("action_log", [])) else value or None)
     reference = task["scope_reference"]
-    if not reference and not old and value and not task.get("scope_shifts"):
+    if not reference and not old and value and not any(row.get("field_name") in {"Scope confirmation", "Agreement alignment"} for row in task.get("action_log", [])):
         task["scope_reference"] = value
         task["scope_initial"] = value
         return
@@ -498,7 +520,7 @@ def track_scope(task: dict, value: str) -> None:
         task.pop("scope_pending", None)
     elif value != old:
         pending = task.get("scope_pending")
-        ids = {shift["id"] for shift in task.get("scope_shifts", []) if "id" in shift}
+        ids = {row["agreement_id"] for row in task.get("action_log", []) if "agreement_id" in row}
         if pending:
             ids.add(pending["id"])
         if not pending:
@@ -510,10 +532,150 @@ def track_scope(task: dict, value: str) -> None:
         pending["kind"] = None
 
 
+AGREEMENT_FIELDS = ("class", "who", "scope", "deliverable", "criteria")
+
+
+def agreement_values(checks: dict) -> dict[str, str]:
+    return {key: checks.get(key, "") for key in AGREEMENT_FIELDS}
+
+
+def normalize_agreement_snapshots(task: dict) -> None:
+    """Extend old three-field snapshots without inventing edits or confirmation."""
+    current = agreement_values(task.get("checks") or {})
+    snapshots = [task.get("agreement_reference")]
+    pending = task.get("agreement_pending") or {}
+    snapshots.extend([pending.get("before"), pending.get("after")])
+    for snapshot in snapshots:
+        if isinstance(snapshot, dict):
+            for key in AGREEMENT_FIELDS:
+                snapshot.setdefault(key, current[key])
+
+
+def log_missing_agreement_changes(task: dict, before: dict, current: dict, when: str) -> None:
+    """Capture net differences that were autosaved without a field-log commit."""
+    pending = task.get("agreement_pending") or {}
+    cycle = pending.get("cycle_id", pending.get("id"))
+    for key in AGREEMENT_FIELDS:
+        if key in before and before[key] != current[key] and not any(
+            row.get("agreement_cycle") == cycle and row["field_name"] == key and row["new_state"] == current[key]
+            for row in task.get("action_log", [])
+        ):
+            log_change(task, key, before[key], current[key], when)
+
+
+def migrate_agreement_history(task: dict) -> bool:
+    """Import old standalone histories once; the action log is the only history store."""
+    if "agreement_shifts" not in task and "scope_shifts" not in task:
+        return False
+    log = task.setdefault("action_log", [])
+
+    def timestamp(value):
+        if not value:
+            return "Unknown date"
+        try:
+            parsed = datetime.fromisoformat(value)
+            if parsed.tzinfo:
+                parsed = parsed.astimezone()
+            return parsed.strftime("%Y-%m-%d %H:%M")
+        except (ValueError, TypeError):
+            return str(value)
+
+    def add(row):
+        row = {**row, "timestamp": timestamp(row.get("timestamp"))}
+        if not any(existing.get("field_name") == row["field_name"]
+                   and (not row.get("agreement_id") or not existing.get("agreement_id") or existing["agreement_id"] == row["agreement_id"])
+                   and str(existing.get("origin_state", "")) == row.get("origin_state", "")
+                   and str(existing.get("new_state", "")) == row.get("new_state", "")
+                   and timestamp(existing.get("timestamp")) == row["timestamp"] for existing in log):
+            log.append(row)
+
+    seen = set()
+    for shift in [*task.get("agreement_shifts", []), *task.get("scope_shifts", [])]:
+        event_id = shift.get("id")
+        if event_id and event_id in seen:
+            continue
+        if event_id:
+            seen.add(event_id)
+        when = timestamp(shift.get("recorded_at") or shift.get("confirmed_at") or shift.get("at"))
+        before, after = shift.get("before"), shift.get("after")
+        if not isinstance(before, dict):
+            before = {"scope": before} if before is not None else {}
+        if not isinstance(after, dict):
+            after = {"scope": after} if after is not None else {}
+        if shift.get("field_log"):
+            for row in shift["field_log"]:
+                add(row)
+        else:
+            for key in AGREEMENT_FIELDS:
+                if key in before and key in after and before[key] != after[key]:
+                    # Existing committed edits already describe this transition, even if
+                    # their timestamp predates the later confirmation.
+                    if not any(row.get("field_name") in ({"criteria", "finish"} if key == "criteria" else {key})
+                               and row.get("origin_state") == before[key] and row.get("new_state") == after[key] for row in log):
+                        add({"field_name": key, "origin_state": before[key], "new_state": after[key], "timestamp": when})
+        note = shift.get("note", "") if shift.get("kind") == "alignment" else "\n".join(filter(None, [
+            shift.get("change"), shift.get("resolution") or " · ".join(filter(None, [shift.get("trade"), shift.get("confirm")]))]))
+        legacy_parts = [(field, shift.get(key)) for field, key in [("Change", "change"), ("Trade", "trade"), ("Confirm", "confirm")] if shift.get(key)]
+        if not shift.get("kind") and not shift.get("confirmed_at") and legacy_parts and all(
+            any(row.get("field_name") == field and row.get("new_state") == value and timestamp(row.get("timestamp")) == when for row in log)
+            for field, value in legacy_parts
+        ):
+            continue  # The original legacy note fields already contain the complete record.
+        existing = next((row for row in log if event_id and row.get("agreement_id") == event_id), None)
+        if existing is None:
+            existing = next((row for row in log if row.get("field_name") in {"Agreement alignment", "Work agreement confirmation", "Scope confirmation"}
+                             and (not event_id or not row.get("agreement_id") or row["agreement_id"] == event_id)
+                             and timestamp(row.get("timestamp")) == when and str(row.get("new_state", "")).strip() == (note or "Reviewed without a note.").strip()), None)
+        if existing is not None:
+            if event_id:
+                existing.setdefault("agreement_id", event_id)
+        else:
+            add({"field_name": "Agreement alignment", "origin_state": "", "new_state": note or "Reviewed without a note.",
+                 "timestamp": when, **({"agreement_id": event_id} if event_id else {})})
+    task.pop("agreement_shifts", None)
+    task.pop("scope_shifts", None)
+    return True
+
+
+def track_agreement(task: dict, answers: dict[str, str]) -> None:
+    """Coalesce all commitment edits against one confirmed snapshot, not keystrokes."""
+    normalize_agreement_snapshots(task)
+    old = agreement_values(task.get("checks") or {})
+    if "agreement_reference" not in task:
+        reference = dict(old)
+        reference["scope"] = task.get("scope_reference", (task.get("scope_pending") or {}).get("before", old["scope"]))
+        task["agreement_reference"] = reference
+    reference = task["agreement_reference"]
+    current = agreement_values({**old, **answers})
+    # Defining a previously blank field establishes its first baseline.
+    for key in AGREEMENT_FIELDS:
+        if not reference[key] and not old[key] and current[key]:
+            reference[key] = current[key]
+    if current == reference:
+        task.pop("agreement_pending", None)
+        return
+    pending = task.get("agreement_pending")
+    if not pending or current != pending["after"]:
+        legacy = task.get("scope_pending") or {}
+        ids = {row["agreement_id"] for row in task.get("action_log", []) if "agreement_id" in row}
+        if pending:
+            ids.add(pending["id"])
+        revision = new_id("agreement", ids)
+        task["agreement_pending"] = {
+            "id": revision, "cycle_id": pending.get("cycle_id", pending["id"]) if pending else revision,
+            "before": dict(reference), "after": current,
+            "at": (pending or legacy).get("at", now_iso()),
+            "change": (pending or legacy).get("change", ""),
+            "resolution": (pending or legacy).get("resolution", ""), "kind": None,
+        }
+
+
 def apply_stage_answers(task: dict, answers: dict[str, str] | None) -> None:
     if not answers:
         return
     checks = dict(task.get("checks") or {})
+    if any(key in answers for key in AGREEMENT_FIELDS):
+        track_agreement(task, answers)
     if "scope" in answers:
         track_scope(task, answers["scope"])
     for key, value in answers.items():
@@ -610,6 +772,10 @@ class ProjectIn(BaseModel):
         return value
 
 
+class ProjectMove(BaseModel):
+    index: int = Field(ge=0, strict=True)
+
+
 def blank_to_none(value):
     if value is None:
         return None
@@ -636,7 +802,7 @@ def canon_kind(value):
         return None
     mapped = KIND_ALIAS.get(value)
     if mapped is None:
-        raise ValueError("Attention must be normal, challenge, align, wait, or at-risk")
+        raise ValueError("Attention must be normal, challenge, unclear, align, wait, or at-risk")
     return mapped
 
 
@@ -728,6 +894,7 @@ class TaskPatch(BaseModel):
     deadline: str | None = None
     checks: dict[str, str] | None = None
     ticket_url: str | None = None
+    agreement_note: str = Field(default="", max_length=4000)
     record_log: bool = False
     log_origin: dict | None = None
 
@@ -937,6 +1104,16 @@ def delete_project(project_id: str) -> dict:
     return update_state(mutate)
 
 
+@app.post("/api/projects/{project_id}/move")
+def move_project(project_id: str, body: ProjectMove) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        data["projects"].remove(project)
+        data["projects"].insert(min(body.index, len(data["projects"])), project)
+
+    return update_state(mutate)
+
+
 @app.post("/api/tasks")
 def create_task(body: TaskIn) -> dict:
     def mutate(data: dict) -> None:
@@ -975,7 +1152,7 @@ def create_task(body: TaskIn) -> dict:
             "checks": body.checks.copy(),
             "scope_initial": body.checks.get("scope") or None,
             "scope_reference": body.checks.get("scope", ""),
-            "scope_shifts": [],
+            "agreement_reference": agreement_values(body.checks),
         }
         log_change(task, "title", "", task["title"], human_now())
         log_change(task, "status", "", status, human_now())
@@ -1016,6 +1193,8 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
         else:
             base_checks = dict(task.get("checks") or {})
         if "checks" in changes and isinstance(changes["checks"], dict):
+            if any(key in changes["checks"] for key in AGREEMENT_FIELDS):
+                track_agreement(task, changes["checks"])
             if "scope" in changes["checks"]:
                 track_scope(task, changes["checks"]["scope"])
             merged = dict(task.get("checks") or {})
@@ -1027,7 +1206,7 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
         for key, value in list(changes.items()):
             if key == "checks":
                 continue
-            if record_log:
+            if record_log and key != "agreement_note":
                 origin = log_origin[key] if isinstance(log_origin, dict) and key in log_origin else task.get(key)
                 log_change(task, key, origin, value, when)
         task.update(changes)
@@ -1134,6 +1313,15 @@ class ScopeIn(BaseModel):
         if text and text not in {"delay", "cut scope", "add resource"}:
             raise ValueError("Choose one of the listed answers")
         return text
+
+
+class AgreementIn(BaseModel):
+    operation: Literal["align", "draft", "wording", "confirm"]
+    pending_id: str = ""
+    expected_agreement: dict[str, str]
+    note: str = Field(default="", max_length=4000)
+    change: str = ""
+    resolution: str = ""
 
 
 class SettingsIn(BaseModel):
@@ -1285,6 +1473,63 @@ def open_plate(project_id: str) -> dict:
     return update_state(mutate)
 
 
+@app.post("/api/tasks/{task_id}/agreement")
+def decide_agreement(task_id: str, body: AgreementIn) -> dict:
+    def mutate(data: dict) -> None:
+        project, index = require_task(data, task_id)
+        task = project["tasks"][index]
+        pending = task.get("agreement_pending")
+        normalize_agreement_snapshots(task)
+        current = agreement_values(task.get("checks") or {})
+        expected = agreement_values(body.expected_agreement)
+        if body.operation == "align":
+            if current != expected:
+                raise HTTPException(status_code=409, detail="Work agreement changed again. Review the latest changes before recording alignment.")
+            # Retry of an accepted revision must not append another record or erase a new draft.
+            if not pending and body.pending_id and any(row.get("agreement_id") == body.pending_id for row in task.get("action_log", [])):
+                return
+            if pending and pending["id"] != body.pending_id:
+                raise HTTPException(status_code=409, detail="Work agreement changed again. Review the latest changes before recording alignment.")
+            note = body.note.strip()
+            if not pending and not note:
+                return  # A first definition/reverted edit needs no pending-change error.
+            stamp, when = now_iso(), human_now()
+            before = dict(pending["before"]) if pending else dict(current)
+            event_id = pending["id"] if pending else new_id("agreement", {row["agreement_id"] for row in task.get("action_log", []) if "agreement_id" in row})
+            # Backfill only net changes missing from the action log (e.g. API/legacy autosaves).
+            log_missing_agreement_changes(task, before, current, when)
+            log_change(task, "Agreement alignment", "", note or "Reviewed without a note.", when)
+            task["action_log"][0]["agreement_id"] = event_id
+            task["agreement_reference"] = dict(current)
+            task["scope_reference"] = current["scope"]
+            task.pop("agreement_pending", None)
+            task.pop("scope_pending", None)
+            task["agreement_note"] = ""
+            task["updated_at"] = stamp
+            return
+        if not pending or pending["id"] != body.pending_id or current != expected:
+            raise HTTPException(status_code=409, detail="Work agreement changed again. Review it before confirming.")
+        change, resolution = body.change.strip(), body.resolution.strip()
+        changed = [key for key in AGREEMENT_FIELDS if pending["before"][key] != current[key]]
+        if body.operation == "confirm" and (not change or not resolution or any(not current[key].strip() for key in changed)):
+            raise HTTPException(status_code=400, detail="Add changed agreement fields, change explanation and coordination result before confirming.")
+        if body.operation == "draft":
+            pending.update(change=change, resolution=resolution, kind="actual")
+            if task.get("scope_pending"):
+                task["scope_pending"].update(change=change, resolution=resolution, kind="actual")
+        else:
+            when = human_now()
+            log_missing_agreement_changes(task, pending["before"], current, when)
+            log_change(task, "Work agreement confirmation", "", f"{change}\n{resolution}".strip() or "Wording reviewed.", when)
+            task["action_log"][0]["agreement_id"] = pending["id"]
+            task["agreement_reference"] = dict(current)
+            task["scope_reference"] = current["scope"]
+            task.pop("agreement_pending", None)
+            task.pop("scope_pending", None)
+        task["updated_at"] = now_iso()
+    return update_state(mutate)
+
+
 @app.post("/api/tasks/{task_id}/scope")
 def add_scope_shift(task_id: str, body: ScopeIn) -> dict:
     def mutate(data: dict) -> None:
@@ -1296,6 +1541,7 @@ def add_scope_shift(task_id: str, body: ScopeIn) -> dict:
             if not pending or pending["id"] != body.pending_id or current != body.expected_scope:
                 raise HTTPException(status_code=409, detail="Scope changed again. Review the current scope before confirming.")
             if body.operation == "wording":
+                log_missing_agreement_changes(task, {"scope": pending["before"]}, agreement_values(task.get("checks") or {}), human_now())
                 task["scope_reference"] = current
                 task.pop("scope_pending", None)
             else:
@@ -1304,25 +1550,19 @@ def add_scope_shift(task_id: str, body: ScopeIn) -> dict:
                     raise HTTPException(status_code=400, detail="Add Scope, change explanation and coordination result before confirming.")
                 pending.update({"change": change, "resolution": resolution, "kind": "actual"})
                 if body.operation == "confirm":
-                    stamp = now_iso()
-                    task.setdefault("scope_shifts", []).insert(0, {**pending, "confirmed_at": stamp})
+                    log_missing_agreement_changes(task, {"scope": pending["before"]}, agreement_values(task.get("checks") or {}), human_now())
                     log_change(task, "Scope confirmation", "", f"{change}\n{resolution}", human_now())
+                    task["action_log"][0]["agreement_id"] = pending["id"]
                     task["scope_reference"] = current
                     task.pop("scope_pending", None)
+            if body.operation in {"wording", "confirm"} and "agreement_reference" in task:
+                task["agreement_reference"]["scope"] = current
+                track_agreement(task, {})
             task["updated_at"] = now_iso()
             return
-        shifts = task.setdefault("scope_shifts", [])
-        previous = shifts[0] if shifts else {}
         when = human_now()
-        log_change(task, "Change", previous.get("change", ""), body.change.strip(), when)
-        log_change(task, "Trade", previous.get("trade", ""), body.trade.strip(), when)
-        log_change(task, "Confirm", previous.get("confirm", ""), body.confirm.strip(), when)
-        shifts.insert(0, {
-            "change": body.change.strip(),
-            "trade": body.trade.strip(),
-            "confirm": body.confirm.strip(),
-            "at": when,
-        })
+        note = "\n".join(value.strip() for value in [body.change, body.trade, body.confirm] if value.strip())
+        log_change(task, "Scope confirmation", "", note or "Reviewed without a note.", when)
 
     return update_state(mutate)
 

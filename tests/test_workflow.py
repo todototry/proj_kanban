@@ -103,6 +103,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(all(item["stress_type"] == "at-risk" for item in reloaded))
         self.assertEqual(main.TaskPatch(log_origin={"stress_type": "at-risk"}).log_origin["stress_type"], "at-risk")
 
+    def test_unclear_attention_survives_creation_updates_and_reload(self):
+        created = main.create_task(main.TaskIn(project_id="p1", title="Clarify requirements", stress_type="unclear"))["projects"][0]["tasks"][-1]
+        self.assertEqual(created["stress_type"], "unclear")
+        result = main.patch_task("t1", main.TaskPatch(stress_type="unclear"))
+        updated = next(item for item in result["projects"][0]["tasks"] if item["id"] == "t1")
+        self.assertEqual(updated["stress_type"], "unclear")
+        self.assertEqual(updated["status"], "doing")
+        self.assertTrue(all(item["stress_type"] == "unclear" for item in main.read_state()["projects"][0]["tasks"]))
+        self.assertEqual(main.TaskPatch(log_origin={"stress_type": "unclear"}).log_origin["stress_type"], "unclear")
+
     def test_subtasks_inherit_each_supported_parent_status(self):
         for status in ("todo", "doing", "blocked", "done"):
             with self.subTest(status=status):
@@ -124,6 +134,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_input_can_branch_to_blocked(self):
         self.document["projects"][0]["tasks"] = [task(status="todo")]
+        self.document["projects"][0]["tasks"][0]["checks"] = answers("todo")
         self.write()
         result = self.move("blocked", answers("blocked"))
         self.assertEqual(result["projects"][0]["tasks"][0]["status"], "blocked")
@@ -191,6 +202,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_moving_a_child_to_another_column_makes_it_top_level(self):
         self.document["projects"][0]["tasks"] = [task("parent", "todo"), task("t1", "todo", "parent")]
+        self.document["projects"][0]["tasks"][1]["checks"] = answers("todo")
         self.write()
         result = self.move("doing", answers("doing"))
         moved = next(item for item in result["projects"][0]["tasks"] if item["id"] == "t1")
@@ -470,14 +482,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(main.migrate_task(item))
         self.assertNotIn("time", main.CHECK_FIELDS["todo"])
 
-    def test_define_requires_definitions_not_time_or_classification(self):
+    def test_define_requires_decision_owner_and_definitions_not_time(self):
         self.document["projects"][0]["tasks"] = [task(status="backlog")]
         self.write()
-        result = self.move("todo", {"pain": "A problem", "value": "Benefit", "scope": "Scope", "deliverable": "A result", "criteria": "A test"})
+        result = self.move("todo", {"pain": "A problem", "value": "Benefit", "class": "suggestion", "who": "Alex", "scope": "Scope", "deliverable": "A result", "criteria": "A test"})
         self.assertEqual(result["projects"][0]["tasks"][0]["status"], "todo")
 
     def test_find_and_risk_are_optional_on_entry_but_required_on_exit(self):
         self.document["projects"][0]["tasks"] = [task(status="todo")]
+        self.document["projects"][0]["tasks"][0]["checks"] = answers("todo")
         self.write()
         self.move("doing", {"ship": "First increment"})
         for destination in ("blocked", "done"):
@@ -488,6 +501,37 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(main.DATA_PATH.read_bytes(), before)
         result = self.move("done", answers("done"))
         self.assertEqual(result["projects"][0]["tasks"][0]["status"], "done")
+
+    def test_defining_missing_owner_blocks_forward_move_but_not_draft_or_return(self):
+        self.document["projects"][0]["tasks"] = [task(status="todo")]
+        self.write()
+        draft = {**answers("todo"), "who": "   "}
+        main.patch_task("t1", main.TaskPatch(checks=draft))
+        before = main.DATA_PATH.read_bytes()
+        with self.assertRaises(HTTPException) as failure:
+            self.move("doing", answers("doing"))
+        self.assertIn("Who", failure.exception.detail)
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        self.assertEqual(self.move("backlog")["projects"][0]["tasks"][0]["status"], "backlog")
+
+    def test_blocked_requires_dependency_and_real_followup_date(self):
+        for key, value in (("wait", "  "), ("when", "2026-02-30")):
+            with self.subTest(key=key):
+                checks = {**answers("blocked"), key: value}
+                item = task()
+                item["checks"] = checks
+                with self.assertRaises(HTTPException):
+                    main.ensure_stage(item, "blocked")
+        result = self.move("blocked", answers("blocked"))
+        self.assertEqual(result["projects"][0]["tasks"][0]["status"], "blocked")
+
+    def test_invalid_stored_decision_cannot_pass_defining_gate(self):
+        item = task(status="todo")
+        item["checks"] = {**answers("todo"), **answers("doing"), "class": "unknown"}
+        with self.assertRaises(HTTPException) as failure:
+            main.ensure_stage(item, "doing")
+        self.assertIn("Decide", failure.exception.detail)
+        main.ensure_stage(item, "doing", enforce=False)
 
     def test_delivery_needs_all_three_answers_and_accepts_honest_outcome(self):
         for missing in ("verify", "fit", "next"):
@@ -503,7 +547,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["projects"][0]["tasks"][0]["checks"]["scope"], "New scope")
         self.assertFalse(result["projects"][0]["tasks"][0].get("scope_shifts"))
         result = main.add_scope_shift("t1", main.ScopeIn(change="Changed", trade="delay", confirm="Owner"))
-        self.assertEqual(result["projects"][0]["tasks"][0]["scope_shifts"][0]["confirm"], "Owner")
+        rows = result["projects"][0]["tasks"][0]["action_log"]
+        self.assertEqual(next(row for row in rows if row["field_name"] == "Scope confirmation")["new_state"], "Changed\ndelay\nOwner")
 
     def test_estimated_effort_logs_against_empty_opening_snapshot(self):
         main.patch_task("t1", main.TaskPatch(estimate_hours=3.5))

@@ -1,4 +1,5 @@
 import { el, choiceField } from "./ui.mjs";
+import { matchesScopeFilter } from "./scope.mjs";
 
 export const COLUMNS = [
   { id: "backlog", name: "Backlog" }, { id: "todo", name: "Defining" },
@@ -13,6 +14,7 @@ export const STRESS_LEVELS = [
 export const KINDS = [
   { id: "normal", label: "Normal", hint: "Work is progressing normally; no special attention is needed." },
   { id: "challenge", label: "Challenge", hint: "A technical or execution difficulty needs solving; delivery is not necessarily at risk." },
+  { id: "unclear", label: "Unclear", hint: "Requirements, expected outcomes or your understanding are unclear; clarify what is meant before choosing an approach. This differs from Align, which needs agreement with others." },
   { id: "align", label: "Align", hint: "Scope, approach, responsibilities or a decision need alignment with others." },
   { id: "wait", label: "Wait", hint: "Waiting for external input or a dependency; other work may still continue. This does not automatically mean Blocked." },
   { id: "at-risk", label: "At risk", hint: "The task may miss its due date or acceptance goals, even if work can still continue. When choosing one attention label, prioritize this over the underlying cause." },
@@ -45,12 +47,23 @@ export const QUESTIONS = {
     { id: "next", label: "Next", hint: "What is the next follow-up, and who owns it? If none is needed, explain why." },
   ],
 };
-export const REQUIRED_CHECKS = { backlog: ["pain", "value"], todo: ["scope", "deliverable", "criteria"], doing: ["ship"], blocked: ["stuck", "when"], done: ["verify", "fit", "next"] };
+export const REQUIRED_CHECKS = { backlog: ["pain", "value"], todo: ["class", "who", "scope", "deliverable", "criteria"], doing: ["ship"], blocked: ["stuck", "wait", "when"], done: ["verify", "fit", "next"] };
 export const canAddSubtask = (task) => !task.parent_id && ["todo", "doing", "blocked", "done"].includes(task.status);
+
+export function checkRequirement(id, status, rules) {
+  const required = rules?.required_checks || REQUIRED_CHECKS;
+  const stages = Object.entries(required).filter(([, ids]) => ids.includes(id)).map(([stage]) => stageName(stage));
+  const reviews = rules?.exit_reviews?.doing || ["find", "risk"];
+  if (required[status]?.includes(id)) return { kind: "required", hint: `Required in ${stageName(status)}. Saving and closing are not blocked.` };
+  if (reviews.includes(id)) return { kind: "review", hint: "Optional while working; required to review when moving from In progress to Blocked or Delivering." };
+  if (stages.length) return { kind: "stage", hint: `Required in ${stages.join(" / ")}; not required in the current stage.` };
+  return { kind: "optional", hint: "Optional in this stage." };
+}
 
 export const stageName = (status) => COLUMNS.find((column) => column.id === status)?.name || status;
 export const priorityOf = (task) => PRIORITIES.find((item) => task.priority != null && item.id === Number(task.priority)) || PRIORITIES[2];
 export function kindOf(value) {
+  if (value === "unclear") return "unclear";
   if (value === "at-risk") return "at-risk";
   if (value === "challenge" || value === "挑战性") return "challenge";
   if (value === "align") return "align";
@@ -129,10 +142,29 @@ export function questionsFor(status, rules) {
 }
 
 /** Preview is deliberately explanation + value only; history belongs to the editor. */
-export function checkPreview(item, raw = "") {
+export function checkValueState(item, raw = "") {
   const text = String(raw ?? "").trim();
+  let error = "";
+  if (text && item.options && !item.options.some(([id]) => id === text)) error = "Choose one of the listed answers.";
+  if (text && item.type === "date") {
+    const date = new Date(`${text}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || text.startsWith("0000") || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== text) error = "Enter a valid date (YYYY-MM-DD).";
+  }
+  return { text, filled: Boolean(text) && !error, valid: !error, error };
+}
+
+export function checkState(item, raw, status, rules) {
+  const value = checkValueState(item, raw);
+  const requirement = checkRequirement(item.id, status, rules);
+  const missing = requirement.kind === "required" && !value.text;
+  return { ...value, requirement, missing, attention: missing || !value.valid,
+    message: value.error || (missing ? `Required in ${stageName(status)}.` : "") };
+}
+
+export function checkPreview(item, raw = "") {
+  const { text, filled } = checkValueState(item, raw);
   const value = item.options?.find(([id]) => id === text)?.[1] || text || "Not answered";
-  return { filled: Boolean(text), value, tooltip: `${item.label} · ${item.hint}\n${value}` };
+  return { filled, value, tooltip: `${item.label} · ${item.hint}\n${value}` };
 }
 
 export function moveQuestions(task, target, rules, settings = {}) {
@@ -141,9 +173,9 @@ export function moveQuestions(task, target, rules, settings = {}) {
   const returning = task.status === "blocked" && ["todo", "doing"].includes(target)
     || normal.includes(task.status) && normal.includes(target) && normal.indexOf(target) < normal.indexOf(task.status);
   if (returning) return [];
-  const groups = task.status === "backlog" ? ["backlog", target] : [target];
+  const groups = ["backlog", "todo"].includes(task.status) ? [task.status, target] : [target];
   const required = rules?.required_checks || REQUIRED_CHECKS;
-  const missing = groups.flatMap((status) => questionsFor(status, rules).filter((item) => required[status]?.includes(item.id))).filter((item) => !String(task.checks?.[item.id] || "").trim());
+  const missing = groups.flatMap((status) => questionsFor(status, rules).filter((item) => required[status]?.includes(item.id))).filter((item) => !checkValueState(item, task.checks?.[item.id]).filled);
   // Review findings and risks at the exit, even if notes were written earlier.
   const reviews = task.status === "doing" && ["blocked", "done"].includes(target) ? rules?.exit_reviews?.doing || ["find", "risk"] : [];
   return [...questionsFor(task.status, rules).filter((item) => reviews.includes(item.id)), ...missing];
@@ -151,6 +183,7 @@ export function moveQuestions(task, target, rules, settings = {}) {
 
 export function questionField(item, value = "", { required = false, history = null } = {}) {
   const head = el("span", { class: "question-head" }, [el("span", { class: "question-key" }, [item.label]), el("span", { class: "field-hint" }, [item.hint])]);
+  if (required) head.querySelector(".question-key").append(el("span", { class: "required-star", "aria-hidden": "true" }, [" *"]));
   if (history) {
     const button = el("button", { class: "field-history-button", type: "button", "aria-label": `${item.label} history` }, ["History"]);
     button.addEventListener("click", (event) => { event.preventDefault(); history(item.id); });
@@ -160,9 +193,10 @@ export function questionField(item, value = "", { required = false, history = nu
   let input;
   if (item.options) {
     const options = item.options.map(([id, label]) => ({ id, label }));
-    if (!required) options.push({ id: "", label: "Not answered" });
+    if (!required && item.id !== "class") options.push({ id: "", label: "Not answered" });
     return choiceField(head, attrs.name, options, value, { inputAttrs: { "data-check": item.id, required }, groupLabel: item.label });
   }
+  else if (item.id === "who") input = el("input", { ...attrs, type: "text", value, maxlength: 4000, placeholder: "Who is responsible?" });
   else if (item.type === "date") input = el("input", { ...attrs, type: "date", value });
   else input = el("textarea", { ...attrs, rows: 2, maxlength: 4000, placeholder: "A short answer is enough." }, [value]);
   return el("label", {}, [head, input]);
@@ -192,12 +226,19 @@ export function sortTasks(tasks, status) {
   });
 }
 
-export function visibleTaskIds(tasks, { query = "", priority = "" } = {}) {
+export function hasTaskFilters(filters = {}) {
+  return Object.values(filters).some((value) => String(value ?? "").trim());
+}
+
+export function visibleTaskIds(tasks, { query = "", priority = "", stress = "", attention = "", scope = "" } = {}) {
   const term = query.trim().toLocaleLowerCase();
   const visible = new Set();
   for (const task of tasks) {
     const text = [task.title, task.description, task.block_reason, task.ticket_url, ...Object.values(task.checks || {})].join(" ").toLocaleLowerCase();
     if (term && !text.includes(term) || priority && priorityOf(task).id !== Number(priority)) continue;
+    if (stress && (stress === "high-plus" ? stressOf(task) < 6 : stressLevel(stressOf(task)).id !== stress)) continue;
+    if (attention && kindOf(task.stress_type) !== attention) continue;
+    if (!matchesScopeFilter(task, scope)) continue;
     visible.add(task.id);
     if (task.parent_id) visible.add(task.parent_id);
   }
