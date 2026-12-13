@@ -1,0 +1,1930 @@
+"""Local project board and milestone planning over one atomic JSON store."""
+
+from __future__ import annotations
+
+import json
+import hashlib
+import os
+import tempfile
+import threading
+from urllib.parse import urlsplit
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+ROOT = Path(__file__).resolve().parent
+DATA_PATH = ROOT / "data.json"
+EXAMPLE = ROOT / "data.example.json"
+BACKUP_DIR = ROOT / "backups"
+INDEX = ROOT / "static" / "index.html"
+LOCK = threading.Lock()
+
+Status = Literal["backlog", "todo", "doing", "blocked", "done", "archived"]
+Kind = Literal["normal", "challenge", "unclear", "align", "wait", "at-risk"]
+KIND_ALIAS = {
+    "normal": "normal",
+    "challenge": "challenge",
+    "unclear": "unclear",
+    "align": "align",
+    "wait": "wait",
+    "at-risk": "at-risk",
+    "挑战性": "challenge",
+    "阻碍性": "wait",
+    "hindrance": "wait",
+}
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def today_iso() -> str:
+    return datetime.now().astimezone().date().isoformat()
+
+
+def human_now() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+DEPENDENCY_LOG_FIELDS = {"predecessor_ids", "Dependency scheduling"}
+
+
+def remove_dependency_history(task: dict) -> int:
+    """Retire link-operation history without changing links, dates or other logs."""
+    history = task.get("action_log")
+    if not isinstance(history, list):
+        return 0
+    remaining = [row for row in history if not isinstance(row, dict) or row.get("field_name") not in DEPENDENCY_LOG_FIELDS]
+    removed = len(history) - len(remaining)
+    if removed:
+        task["action_log"] = remaining
+    return removed
+
+
+def log_change(task: dict, field: str, origin, new, when: str | None = None) -> None:
+    if field in DEPENDENCY_LOG_FIELDS:
+        return  # Link state is sufficient; do not recreate retired operation noise.
+    old_text = "" if origin is None else str(origin)
+    new_text = "" if new is None else str(new)
+    if old_text == new_text:
+        return
+    task.setdefault("action_log", []).insert(
+        0,
+        {
+            "field_name": field,
+            "origin_state": old_text,
+            "new_state": new_text,
+            "timestamp": when or human_now(),
+        },
+    )
+    if field in {"class", "who", "scope", "deliverable", "criteria"} and task.get("agreement_pending"):
+        pending = task["agreement_pending"]
+        task["action_log"][0]["agreement_cycle"] = pending.get("cycle_id", pending["id"])
+
+
+DEFAULT_SETTINGS = {
+    "daily_bandwidth": 6.0,
+    "plate_check": True,
+    "plate_force": False,
+    "scope_auto": True,
+    "gate_mode": "required",
+}
+
+
+def settings_of(data: dict) -> dict:
+    stored = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+    merged = dict(DEFAULT_SETTINGS)
+    merged.update({key: stored[key] for key in DEFAULT_SETTINGS if key in stored})
+    data["settings"] = merged
+    return merged
+
+
+def words_enforced(data: dict) -> bool:
+    return settings_of(data).get("gate_mode") != "hover"
+
+
+def plate_of(project: dict) -> dict:
+    plate = project.get("plate") if isinstance(project.get("plate"), dict) else {}
+    plate.setdefault("closed", False)
+    plate.setdefault("entries", [])
+    plate.setdefault("reviews", [])
+    project["plate"] = plate
+    return plate
+
+
+def active_entry(project: dict, task_id: str) -> dict | None:
+    for entry in plate_of(project)["entries"]:
+        if entry.get("task_id") == task_id and entry.get("active"):
+            return entry
+    return None
+
+
+def new_id(prefix: str, existing: set[str]) -> str:
+    for _ in range(5):
+        value = f"{prefix}_{uuid4().hex[:8]}"
+        if value not in existing:
+            return value
+    return f"{prefix}_{uuid4().hex}"
+
+
+def collect_ids(data: dict) -> set[str]:
+    found: set[str] = set()
+    for project in data["projects"]:
+        found.add(project["id"])
+        found.update(item["id"] for item in project.get("milestones", []))
+        for task in project.get("tasks", []):
+            found.add(task["id"])
+    return found
+
+
+def ensure_data_unlocked() -> None:
+    if DATA_PATH.exists():
+        return
+    if EXAMPLE.exists():
+        DATA_PATH.write_bytes(EXAMPLE.read_bytes())
+    else:
+        DATA_PATH.write_text('{"projects": []}\n', encoding="utf-8")
+
+
+def load_unlocked() -> dict:
+    ensure_data_unlocked()
+    ensure_daily_backup_unlocked()
+    try:
+        data = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="data.json could not be parsed. Nothing was written.",
+        ) from exc
+    if not isinstance(data, dict) or not isinstance(data.get("projects"), list):
+        raise HTTPException(status_code=500, detail="data.json has the wrong shape. Nothing was written.")
+    for project in data["projects"]:
+        project.setdefault("tasks", [])
+    changed = migrate_state(data)
+    before_settings = dict(data.get("settings") or {})
+    settings_of(data)
+    if data["settings"] != before_settings:
+        changed = True
+    for project in data["projects"]:
+        if not isinstance(project.get("plate"), dict):
+            plate_of(project)
+            changed = True
+    if changed:
+        save_unlocked(data)
+    return data
+
+
+def save_unlocked(data: dict) -> None:
+    """Write to a temp file in the same directory, then replace. Avoids a torn data.json."""
+    DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=DATA_PATH.parent, prefix=".data-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(tmp_name, DATA_PATH)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def write_backup_unlocked(target: Path) -> None:
+    """Publish a complete byte-for-byte snapshot while holding LOCK."""
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=BACKUP_DIR, prefix=".backup-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(DATA_PATH.read_bytes())
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, target)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def ensure_daily_backup_unlocked() -> None:
+    """The dated file is the durable marker, including after server restarts."""
+    target = BACKUP_DIR / f"daily-{today_iso()}.json"
+    if target.is_file():
+        return
+    try:
+        write_backup_unlocked(target)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Daily backup failed. Check backups/ permissions and disk space, then retry. Nothing was written to data.json.",
+        ) from exc
+
+
+def read_state() -> dict:
+    with LOCK:
+        return load_unlocked()
+
+
+def update_state(mutator) -> dict:
+    with LOCK:
+        data = load_unlocked()
+        before = {task["id"]: (task.get("parent_id"), task.get("started_at"), task.get("deadline"))
+                  for project in data["projects"] for task in project.get("tasks", [])}
+        mutator(data)
+        rollup_changed_schedules(data, before)
+        enforce_dependencies(data)
+        save_unlocked(data)
+        return data
+
+
+def rollup_changed_schedules(data: dict, before: dict) -> None:
+    """Publish child edits and parent date envelopes in the same atomic write."""
+    def valid_calendar_day(value):
+        try:
+            return check_day(value) is not None
+        except ValueError:
+            return False
+
+    for project in data["projects"]:
+        tasks = project.get("tasks", [])
+        after = {task["id"]: (task.get("parent_id"), task.get("started_at"), task.get("deadline")) for task in tasks}
+        affected = set()
+        for task_id in before.keys() | after.keys():
+            old, new = before.get(task_id), after.get(task_id)
+            if old == new:
+                continue
+            affected.add(task_id)
+            for value in (old, new):
+                if value and value[0]:
+                    affected.add(value[0])
+        for parent in tasks:
+            if parent["id"] not in affected:
+                continue
+            children = [task for task in tasks if task.get("parent_id") == parent["id"]]
+            if not children:
+                continue  # A former parent keeps its last schedule when made standalone.
+            starts = sorted(task["started_at"] for task in children if task.get("started_at") and valid_calendar_day(task["started_at"]))
+            ends = sorted(task["deadline"] for task in children if task.get("deadline") and valid_calendar_day(task["deadline"]))
+            previously_dated = any(value[0] == parent["id"] and (value[1] or value[2]) for value in before.values())
+            if not starts and not ends and not previously_dated:
+                continue  # Undated children must not erase an existing manual plan.
+            for key, value in (("started_at", starts[0] if starts else None), ("deadline", ends[-1] if ends else None)):
+                if parent.get(key) != value:
+                    log_change(parent, key, parent.get(key), value)
+                    parent[key] = value
+                    parent["updated_at"] = now_iso()
+                    log_change(parent, "Schedule source", "", "Dates summarized from subtasks (not a dependency)")
+
+
+def enforce_dependencies(data: dict) -> None:
+    """Only saved finish-to-start links constrain dates; shifts preserve duration."""
+    for project in data["projects"]:
+        tasks = project.get("tasks", [])
+        by_id = {task["id"]: task for task in tasks}
+        for _ in range(len(tasks) + 1):
+            before = {task["id"]: (task.get("parent_id"), task.get("started_at"), task.get("deadline")) for task in tasks}
+            shifted = False
+            for task in tasks:
+                predecessors = [by_id[id] for id in task.get("predecessor_ids", []) if id in by_id and by_id[id].get("deadline")]
+                if not predecessors or not task.get("started_at") or not task.get("deadline"):
+                    continue  # Never invent a duration for an incomplete schedule.
+                try:
+                    latest = max(date.fromisoformat(item["deadline"]) for item in predecessors)
+                    begin = date.fromisoformat(task["started_at"])
+                    end = date.fromisoformat(task["deadline"])
+                    if begin > latest or end < begin:
+                        continue
+                    delta = latest + timedelta(days=1) - begin
+                    family = [task, *direct_children(tasks, task["id"])]
+                    for item in family:
+                        for key in ("started_at", "deadline"):
+                            if item.get(key):
+                                value = (date.fromisoformat(item[key]) + delta).isoformat()
+                                log_change(item, key, item[key], value)
+                                item[key] = value
+                        item["updated_at"] = now_iso()
+                    shifted = True
+                except (ValueError, OverflowError) as exc:
+                    raise HTTPException(status_code=400, detail="Dependency scheduling exceeds the supported calendar; correct task dates") from exc
+            rollup_changed_schedules(data, before)
+            if not shifted:
+                break
+        else:
+            raise HTTPException(status_code=400, detail="Dependencies conflict with subtask date summaries")
+
+
+def require_project(data: dict, project_id: str) -> dict:
+    for project in data["projects"]:
+        if project["id"] == project_id:
+            return project
+    raise HTTPException(status_code=404, detail="Project not found")
+
+
+def require_task(data: dict, task_id: str) -> tuple[dict, int]:
+    for project in data["projects"]:
+        for index, task in enumerate(project.get("tasks", [])):
+            if task["id"] == task_id:
+                return project, index
+    raise HTTPException(status_code=404, detail="Task not found")
+
+
+def task_stress(task: dict) -> int:
+    if task.get("stress_score") is not None:
+        return int(task["stress_score"])
+    return max(0, min(10, 10 - int(task.get("control_score") or 5)))
+
+
+def migrate_task(task: dict) -> bool:
+    changed = bool(remove_dependency_history(task))
+    # Revision-1 planning fields are retired. Keep existing task dates authoritative.
+    for old_key, key in (("planned_start", "started_at"), ("planned_end", "deadline")):
+        if old_key not in task:
+            continue
+        value = task.pop(old_key)
+        if value:
+            try:
+                check_day(value)
+                candidate = {**task, key: value}
+                valid_range = not (candidate.get("started_at") and candidate.get("deadline") and candidate["deadline"] < candidate["started_at"])
+                if not task.get(key) and valid_range:
+                    log_change(task, key, task.get(key), value)
+                    task[key] = value
+                else:
+                    log_change(task, f"Retired {old_key}", value, task.get(key) or "Not set; original retained in this history row")
+            except (ValueError, TypeError):
+                log_change(task, f"Retired {old_key}", value, "Invalid old value retained in history")
+        changed = True
+    checks = task.get("checks")
+    if isinstance(checks, dict):
+        for old, new in (("keep", "value"), ("finish", "criteria")):
+            if old in checks and new not in checks:
+                checks[new] = checks[old]
+                changed = True
+        if "verify" not in checks and (checks.get("check") or checks.get("sent")):
+            checks["verify"] = "\n".join(
+                f"{label}: {checks[key]}" for key, label in (("check", "Ready"), ("sent", "Delivery / receipt")) if checks.get(key)
+            )
+            changed = True
+    if "progress" not in task:
+        task["progress"] = 100 if task.get("status") in ("done", "archived") else 0
+        changed = True
+    raw = task.get("stress_type")
+    if raw in ("hindrance", "阻碍性"):
+        reason = str(task.get("block_reason") or "")
+        task["stress_type"] = "align" if any(token in reason for token in ("部门", "人", "同事")) else "wait"
+        changed = True
+    elif raw == "挑战性":
+        task["stress_type"] = "challenge"
+        changed = True
+    elif raw not in ("normal", "challenge", "unclear", "align", "wait", "at-risk"):
+        task["stress_type"] = "normal"
+        changed = True
+    if "stress_score" not in task:
+        try:
+            control = int(task.get("control_score", 5))
+        except (TypeError, ValueError):
+            control = 5
+        task["stress_score"] = max(0, min(10, 10 - control))
+        changed = True
+    if "control_score" in task:
+        task.pop("control_score")
+        changed = True
+    return changed
+
+
+def migrate_state(data: dict) -> bool:
+    changed = False
+    for project in data["projects"]:
+        for milestone in project.get("milestones", []):
+            if "hidden" not in milestone:
+                milestone["hidden"] = milestone.get("status") in ("achieved", "cancelled")
+                changed = True
+            if milestone.get("status") == "cancelled":
+                log_change(milestone, "status", "cancelled", "open")
+                milestone["status"] = "open"
+                milestone["hidden"] = True
+                changed = True
+        for task in project.get("tasks", []):
+            if migrate_task(task):
+                changed = True
+            if migrate_agreement_history(task):
+                changed = True
+    return changed
+
+
+def ensure_archive(current: str | None, new_status: str | None) -> None:
+    if new_status == "archived" and current not in ("done", "archived"):
+        raise HTTPException(status_code=400, detail="Only a Deliver task can be archived")
+
+
+def parent_of(task: dict) -> str | None:
+    value = task.get("parent_id")
+    if value in (None, ""):
+        return None
+    return str(value)
+
+
+def direct_children(tasks: list[dict], task_id: str) -> list[dict]:
+    return [task for task in tasks if parent_of(task) == task_id]
+
+
+def mark_updated(task: dict, stamp: str) -> None:
+    task["updated_at"] = stamp
+    if task.get("status") == "doing" and not task.get("started_at"):
+        task["started_at"] = today_iso()
+
+
+def ordered_siblings(
+    tasks: list[dict],
+    status: str,
+    parent_id: str | None,
+    exclude_id: str | None = None,
+) -> list[dict]:
+    group = []
+    for task in tasks:
+        if task.get("id") == exclude_id:
+            continue
+        if parent_id:
+            if parent_of(task) == parent_id:
+                group.append(task)
+        elif parent_of(task) is None and task.get("status") == status:
+            group.append(task)
+    explicit = [
+        task for task in group
+        if isinstance(task.get("sort_order"), int) and not isinstance(task.get("sort_order"), bool)
+    ]
+    legacy = [task for task in group if task not in explicit]
+    explicit.sort(key=lambda task: task["sort_order"])
+    if status in ("done", "archived"):
+        legacy.sort(key=lambda task: str(task.get("updated_at") or ""), reverse=True)
+    else:
+        legacy.sort(key=lambda task: (
+            int(task.get("priority", 2)),
+            -task_stress(task),
+            str(task.get("created_at") or ""),
+        ))
+    return explicit + legacy
+
+
+def insert_sibling(tasks: list[dict], task: dict, status: str, parent_id: str | None, index: int) -> None:
+    group = ordered_siblings(tasks, status, parent_id, exclude_id=task.get("id"))
+    slot = max(0, min(index, len(group)))
+    group.insert(slot, task)
+    for position, item in enumerate(group):
+        item["sort_order"] = position
+
+
+def require_level_one(tasks: list[dict], parent_id: str) -> dict:
+    for task in tasks:
+        if task.get("id") == parent_id:
+            if parent_of(task):
+                raise HTTPException(status_code=400, detail="Tasks only nest one level")
+            return task
+    raise HTTPException(status_code=404, detail="Parent task not found")
+
+
+CHECK_FIELDS = {
+    "backlog": ("pain", "value"),
+    "todo": ("class", "scope", "deliverable", "criteria", "who"),
+    "doing": ("ship", "find", "risk"),
+    "blocked": ("stuck", "wait", "when"),
+    "done": ("verify", "fit", "next"),
+}
+REQUIRED_CHECKS = {
+    "backlog": ("pain", "value"),
+    "todo": ("class", "who", "scope", "deliverable", "criteria"),
+    "doing": ("ship",),
+    "blocked": ("stuck", "wait", "when"),
+    "done": ("verify", "fit", "next"),
+}
+EXIT_REVIEWS = {"doing": ("find", "risk")}
+LEGACY_CHECKS = {
+    "keep", "finish", "time", "check", "sent",
+    "what", "importance", "capacity", "resources",
+    "output", "goal", "reason", "dependency", "resolve_by",
+    "acceptance", "value", "feedback",
+}
+CHOICES = {
+    "class": {"idea", "suggestion", "decided"},
+    "check": {"yes", "no"},
+}
+FLOW = ("backlog", "todo", "doing", "blocked", "done", "archived")
+NORMAL_FLOW = ("backlog", "todo", "doing", "done", "archived")
+TRANSITIONS = {
+    "backlog": {"todo"},
+    "todo": {"backlog", "doing", "blocked"},
+    "doing": {"todo", "blocked", "done"},
+    "blocked": {"backlog", "todo", "doing", "done"},
+    "done": {"doing", "blocked", "archived"},
+    "archived": {"done", "blocked"},
+}
+
+
+def clean_checks(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("checks must be an object")
+    known = {key for keys in CHECK_FIELDS.values() for key in keys} | LEGACY_CHECKS
+    cleaned = {}
+    for key, item in value.items():
+        if key not in known:
+            raise ValueError("Unknown stage check")
+        text = "" if item is None else str(item).strip()
+        limit = 200 if key in CHOICES or key == "when" else 4000
+        if len(text) > limit:
+            raise ValueError(f"A stage answer must be {limit} characters or fewer")
+        if key in CHOICES and text and text not in CHOICES[key]:
+            raise ValueError("Choose one of the listed answers")
+        if key == "when" and text:
+            check_day(text)
+        cleaned[key] = text
+    return cleaned
+
+
+def clean_ticket(value):
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return ""
+    parsed = urlsplit(text)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("Ticket must be an http or https link")
+    if len(text) > 500:
+        raise ValueError("Ticket link is too long")
+    return text
+
+
+def ensure_stage(task: dict, new_status: str, enforce: bool = True) -> None:
+    current = task.get("status") or "backlog"
+    if current == new_status:
+        return
+    if current == "backlog" and new_status == "blocked":
+        raise HTTPException(status_code=400, detail="Backlog cannot enter Blocked: Work agreement is not defined, so the task goal is not clear. Move to Defining and clarify Decide, Who, Scope, Deliverable and Criteria first.")
+    if new_status not in TRANSITIONS.get(current, set()):
+        raise HTTPException(status_code=400, detail="This transition is not available; use the next workflow step")
+    returning = (
+        current == "blocked" and new_status in {"backlog", "todo", "doing"}
+    ) or (
+        current in NORMAL_FLOW and new_status in NORMAL_FLOW
+        and NORMAL_FLOW.index(new_status) < NORMAL_FLOW.index(current)
+    )
+    if returning or not enforce:
+        return
+    checks = task.get("checks") if isinstance(task.get("checks"), dict) else {}
+    if current == "backlog" and any(not str(checks.get(key) or "").strip() for key in REQUIRED_CHECKS["backlog"]):
+        raise HTTPException(status_code=400, detail="Answer this column before leaving it")
+    needed = REQUIRED_CHECKS.get(new_status, ())
+    if current == "todo":
+        needed += REQUIRED_CHECKS["todo"]
+    if current == "doing" and new_status in ("blocked", "done"):
+        needed += EXIT_REVIEWS["doing"]
+    missing = [key for key in dict.fromkeys(needed) if not valid_check(key, checks.get(key))]
+    if missing:
+        labels = {"class": "Decide", "who": "Who", "wait": "Dependency", "when": "Follow-up"}
+        raise HTTPException(status_code=400, detail="Complete required checks before moving: " + ", ".join(labels.get(key, key.title()) for key in missing))
+
+
+def valid_check(key: str, value) -> bool:
+    text = str(value or "").strip()
+    if not text or key in CHOICES and text not in CHOICES[key]:
+        return False
+    if key == "when":
+        try:
+            check_day(text)
+        except ValueError:
+            return False
+    return True
+
+
+def reconcile_plate(project: dict) -> None:
+    """Keep valid references, without duplicates or overlapping parent/child work."""
+    tasks = {task["id"]: task for task in project.get("tasks", [])}
+    active = set()
+    for entry in plate_of(project)["entries"]:
+        task = tasks.get(entry.get("task_id"))
+        if not entry.get("active"):
+            continue
+        invalid = not task or task.get("status") == "archived"
+        if task:
+            invalid = invalid or task["id"] in active or parent_of(task) in active or any(
+                parent_of(tasks[item]) == task["id"] for item in active
+            )
+        if invalid:
+            entry["active"] = False
+            entry["left_at"] = human_now()
+        else:
+            active.add(task["id"])
+
+
+def track_scope(task: dict, value: str) -> None:
+    """Keep one pending net change, independently of autosave/log commits."""
+    old = (task.get("checks") or {}).get("scope", "")
+    if "scope_reference" not in task:
+        task["scope_reference"] = old
+        task.setdefault("scope_initial", None if old or any(row.get("field_name") in {"scope", "Scope confirmation", "Agreement alignment"} for row in task.get("action_log", [])) else value or None)
+    reference = task["scope_reference"]
+    if not reference and not old and value and not any(row.get("field_name") in {"Scope confirmation", "Agreement alignment"} for row in task.get("action_log", [])):
+        task["scope_reference"] = value
+        task["scope_initial"] = value
+        return
+    if value == reference:
+        task.pop("scope_pending", None)
+    elif value != old:
+        pending = task.get("scope_pending")
+        ids = {row["agreement_id"] for row in task.get("action_log", []) if "agreement_id" in row}
+        if pending:
+            ids.add(pending["id"])
+        if not pending:
+            pending = {"before": reference, "at": now_iso(), "change": "", "resolution": "", "kind": None}
+            task["scope_pending"] = pending
+        # Rotate the revision token even for A -> B -> A edits; old decisions stay stale.
+        pending["id"] = new_id("scope", ids)
+        pending["after"] = value
+        pending["kind"] = None
+
+
+AGREEMENT_FIELDS = ("class", "who", "scope", "deliverable", "criteria")
+
+
+def agreement_values(checks: dict) -> dict[str, str]:
+    return {key: checks.get(key, "") for key in AGREEMENT_FIELDS}
+
+
+def normalize_agreement_snapshots(task: dict) -> None:
+    """Extend old three-field snapshots without inventing edits or confirmation."""
+    current = agreement_values(task.get("checks") or {})
+    snapshots = [task.get("agreement_reference")]
+    pending = task.get("agreement_pending") or {}
+    snapshots.extend([pending.get("before"), pending.get("after")])
+    for snapshot in snapshots:
+        if isinstance(snapshot, dict):
+            for key in AGREEMENT_FIELDS:
+                snapshot.setdefault(key, current[key])
+
+
+def log_missing_agreement_changes(task: dict, before: dict, current: dict, when: str) -> None:
+    """Capture net differences that were autosaved without a field-log commit."""
+    pending = task.get("agreement_pending") or {}
+    cycle = pending.get("cycle_id", pending.get("id"))
+    for key in AGREEMENT_FIELDS:
+        if key in before and before[key] != current[key] and not any(
+            row.get("agreement_cycle") == cycle and row["field_name"] == key and row["new_state"] == current[key]
+            for row in task.get("action_log", [])
+        ):
+            log_change(task, key, before[key], current[key], when)
+
+
+def migrate_agreement_history(task: dict) -> bool:
+    """Import old standalone histories once; the action log is the only history store."""
+    if "agreement_shifts" not in task and "scope_shifts" not in task:
+        return False
+    log = task.setdefault("action_log", [])
+
+    def timestamp(value):
+        if not value:
+            return "Unknown date"
+        try:
+            parsed = datetime.fromisoformat(value)
+            if parsed.tzinfo:
+                parsed = parsed.astimezone()
+            return parsed.strftime("%Y-%m-%d %H:%M")
+        except (ValueError, TypeError):
+            return str(value)
+
+    def add(row):
+        row = {**row, "timestamp": timestamp(row.get("timestamp"))}
+        if not any(existing.get("field_name") == row["field_name"]
+                   and (not row.get("agreement_id") or not existing.get("agreement_id") or existing["agreement_id"] == row["agreement_id"])
+                   and str(existing.get("origin_state", "")) == row.get("origin_state", "")
+                   and str(existing.get("new_state", "")) == row.get("new_state", "")
+                   and timestamp(existing.get("timestamp")) == row["timestamp"] for existing in log):
+            log.append(row)
+
+    seen = set()
+    for shift in [*task.get("agreement_shifts", []), *task.get("scope_shifts", [])]:
+        event_id = shift.get("id")
+        if event_id and event_id in seen:
+            continue
+        if event_id:
+            seen.add(event_id)
+        when = timestamp(shift.get("recorded_at") or shift.get("confirmed_at") or shift.get("at"))
+        before, after = shift.get("before"), shift.get("after")
+        if not isinstance(before, dict):
+            before = {"scope": before} if before is not None else {}
+        if not isinstance(after, dict):
+            after = {"scope": after} if after is not None else {}
+        if shift.get("field_log"):
+            for row in shift["field_log"]:
+                add(row)
+        else:
+            for key in AGREEMENT_FIELDS:
+                if key in before and key in after and before[key] != after[key]:
+                    # Existing committed edits already describe this transition, even if
+                    # their timestamp predates the later confirmation.
+                    if not any(row.get("field_name") in ({"criteria", "finish"} if key == "criteria" else {key})
+                               and row.get("origin_state") == before[key] and row.get("new_state") == after[key] for row in log):
+                        add({"field_name": key, "origin_state": before[key], "new_state": after[key], "timestamp": when})
+        note = shift.get("note", "") if shift.get("kind") == "alignment" else "\n".join(filter(None, [
+            shift.get("change"), shift.get("resolution") or " · ".join(filter(None, [shift.get("trade"), shift.get("confirm")]))]))
+        legacy_parts = [(field, shift.get(key)) for field, key in [("Change", "change"), ("Trade", "trade"), ("Confirm", "confirm")] if shift.get(key)]
+        if not shift.get("kind") and not shift.get("confirmed_at") and legacy_parts and all(
+            any(row.get("field_name") == field and row.get("new_state") == value and timestamp(row.get("timestamp")) == when for row in log)
+            for field, value in legacy_parts
+        ):
+            continue  # The original legacy note fields already contain the complete record.
+        existing = next((row for row in log if event_id and row.get("agreement_id") == event_id), None)
+        if existing is None:
+            existing = next((row for row in log if row.get("field_name") in {"Agreement alignment", "Work agreement confirmation", "Scope confirmation"}
+                             and (not event_id or not row.get("agreement_id") or row["agreement_id"] == event_id)
+                             and timestamp(row.get("timestamp")) == when and str(row.get("new_state", "")).strip() == (note or "Reviewed without a note.").strip()), None)
+        if existing is not None:
+            if event_id:
+                existing.setdefault("agreement_id", event_id)
+        else:
+            add({"field_name": "Agreement alignment", "origin_state": "", "new_state": note or "Reviewed without a note.",
+                 "timestamp": when, **({"agreement_id": event_id} if event_id else {})})
+    task.pop("agreement_shifts", None)
+    task.pop("scope_shifts", None)
+    return True
+
+
+def track_agreement(task: dict, answers: dict[str, str]) -> None:
+    """Coalesce all commitment edits against one confirmed snapshot, not keystrokes."""
+    normalize_agreement_snapshots(task)
+    old = agreement_values(task.get("checks") or {})
+    if "agreement_reference" not in task:
+        reference = dict(old)
+        reference["scope"] = task.get("scope_reference", (task.get("scope_pending") or {}).get("before", old["scope"]))
+        task["agreement_reference"] = reference
+    reference = task["agreement_reference"]
+    current = agreement_values({**old, **answers})
+    # Defining a previously blank field establishes its first baseline.
+    for key in AGREEMENT_FIELDS:
+        if not reference[key] and not old[key] and current[key]:
+            reference[key] = current[key]
+    if current == reference:
+        task.pop("agreement_pending", None)
+        return
+    pending = task.get("agreement_pending")
+    if not pending or current != pending["after"]:
+        legacy = task.get("scope_pending") or {}
+        ids = {row["agreement_id"] for row in task.get("action_log", []) if "agreement_id" in row}
+        if pending:
+            ids.add(pending["id"])
+        revision = new_id("agreement", ids)
+        task["agreement_pending"] = {
+            "id": revision, "cycle_id": pending.get("cycle_id", pending["id"]) if pending else revision,
+            "before": dict(reference), "after": current,
+            "at": (pending or legacy).get("at", now_iso()),
+            "change": (pending or legacy).get("change", ""),
+            "resolution": (pending or legacy).get("resolution", ""), "kind": None,
+        }
+
+
+def apply_stage_answers(task: dict, answers: dict[str, str] | None) -> None:
+    if not answers:
+        return
+    checks = dict(task.get("checks") or {})
+    if any(key in answers for key in AGREEMENT_FIELDS):
+        track_agreement(task, answers)
+    if "scope" in answers:
+        track_scope(task, answers["scope"])
+    for key, value in answers.items():
+        log_change(task, key, checks.get(key, ""), value)
+        checks[key] = value
+    task["checks"] = checks
+
+
+def assign_place(
+    tasks: list[dict],
+    task: dict,
+    new_status: str,
+    parent_id: str | None,
+    index: int,
+    stamp: str,
+    enforce: bool = True,
+) -> None:
+    if parent_id == task.get("id"):
+        raise HTTPException(status_code=400, detail="A task cannot contain itself")
+    finishing = new_status == "done" and task.get("status") != "done"
+    ensure_stage(task, new_status, enforce)
+    when = human_now()
+    if parent_id:
+        if direct_children(tasks, task["id"]):
+            raise HTTPException(status_code=400, detail="Move its subtasks off before nesting this task")
+        parent = require_level_one(tasks, parent_id)
+        if parent.get("status") != new_status:
+            raise HTTPException(status_code=400, detail="A subtask stays in its parent's column")
+        ensure_archive(task.get("status"), new_status)
+        log_change(task, "parent_id", task.get("parent_id") or "", parent_id, when)
+        log_change(task, "status", task.get("status"), new_status, when)
+        task["parent_id"] = parent_id
+        task["status"] = new_status
+        if finishing:
+            log_change(task, "progress", task.get("progress", 0), 100, when)
+            task["progress"] = 100
+        mark_updated(task, stamp)
+        insert_sibling(tasks, task, new_status, parent_id, index)
+        return
+    ensure_archive(task.get("status"), new_status)
+    log_change(task, "parent_id", task.get("parent_id") or "", "", when)
+    log_change(task, "status", task.get("status"), new_status, when)
+    task["parent_id"] = None
+    task["status"] = new_status
+    if finishing:
+        log_change(task, "progress", task.get("progress", 0), 100, when)
+        task["progress"] = 100
+    mark_updated(task, stamp)
+    for child in direct_children(tasks, task["id"]):
+        child_finishing = new_status == "done" and child.get("status") != "done"
+        log_change(child, "status", child.get("status"), new_status, when)
+        child["status"] = new_status
+        if child_finishing:
+            log_change(child, "progress", child.get("progress", 0), 100, when)
+            child["progress"] = 100
+        mark_updated(child, stamp)
+    insert_sibling(tasks, task, new_status, None, index)
+
+
+def week_stats(tasks: list[dict]) -> dict:
+    today = datetime.now().astimezone().date()
+    start = today - timedelta(days=today.weekday())
+    week: list[dict] = []
+    for task in tasks:
+        try:
+            day = date.fromisoformat(str(task.get("created_at", ""))[:10])
+        except ValueError:
+            continue
+        if day >= start:
+            week.append(task)
+    open_tasks = [task for task in tasks if task.get("status") not in ("done", "archived")]
+    blocked = sum(1 for task in open_tasks if task.get("status") == "blocked")
+    if open_tasks:
+        avg = round(sum(task_stress(task) for task in open_tasks) / len(open_tasks), 1)
+    else:
+        avg = None
+    return {
+        "week_start": start.isoformat(),
+        "week_total": len(week),
+        "open_count": len(open_tasks),
+        "blocked_open": blocked,
+        "open_stress_avg": avg,
+    }
+
+
+class ProjectIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value):
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class ProjectMove(BaseModel):
+    index: int = Field(ge=0, strict=True)
+
+
+def blank_to_none(value):
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value.strip() if isinstance(value, str) else value
+
+
+def check_day(value: str | None) -> str | None:
+    """Same rule as <input type="date">: empty, or a real YYYY-MM-DD."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) != 10:
+        raise ValueError("Date must be YYYY-MM-DD")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("Date must be YYYY-MM-DD") from exc
+    return value
+
+
+def canon_kind(value):
+    if value is None:
+        return None
+    mapped = KIND_ALIAS.get(value)
+    if mapped is None:
+        raise ValueError("Attention must be normal, challenge, unclear, align, wait, or at-risk")
+    return mapped
+
+
+def lift_legacy_score(value):
+    if not isinstance(value, dict):
+        return value
+    data = dict(value)
+    if "stress_score" not in data and "control_score" in data:
+        try:
+            data["stress_score"] = max(0, min(10, 10 - int(data["control_score"])))
+        except (TypeError, ValueError):
+            data["stress_score"] = 5
+    data.pop("control_score", None)
+    return data
+
+
+class TaskIn(BaseModel):
+    project_id: str = Field(min_length=1)
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    status: Status = "backlog"
+    stress_type: Kind = "normal"
+    stress_score: int = Field(default=5, ge=0, le=10)
+    block_reason: str = Field(default="", max_length=500)
+    # Preserve existing 1=High, 2=Medium, 3=Low; 0 adds Very high safely.
+    priority: int = Field(default=2, ge=0, le=3)
+    progress: int = Field(default=0, ge=0, le=100)
+    parent_id: str | None = None
+    estimate_hours: float | None = Field(default=None, ge=0, le=10000)
+    started_at: str | None = None
+    deadline: str | None = None
+    ticket_url: str = ""
+    checks: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("checks", mode="before")
+    @classmethod
+    def initial_checks(cls, value):
+        return clean_checks(value) or {}
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_score(cls, value):
+        if isinstance(value, dict) and any(key in value for key in ("planned_start", "planned_end")):
+            raise ValueError("Use task Start date and Due date; separate planning fields are no longer supported")
+        return lift_legacy_score(value)
+
+    @field_validator("stress_type", mode="before")
+    @classmethod
+    def normalize_kind(cls, value):
+        return canon_kind(value)
+
+    @field_validator("ticket_url", mode="before")
+    @classmethod
+    def ticket(cls, value):
+        return clean_ticket(value) or ""
+
+    @field_validator("project_id", "title", "description", "block_reason", mode="before")
+    @classmethod
+    def strip_text(cls, value):
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("estimate_hours", "started_at", "deadline", "parent_id", mode="before")
+    @classmethod
+    def blank_optional(cls, value):
+        return blank_to_none(value)
+
+    @field_validator("deadline")
+    @classmethod
+    def deadline_day(cls, value):
+        return check_day(value)
+
+    @field_validator("started_at")
+    @classmethod
+    def started_day(cls, value):
+        return check_day(value)
+
+    @model_validator(mode="after")
+    def schedule_range(self):
+        if self.started_at and self.deadline and self.deadline < self.started_at:
+            raise ValueError("Due date must be on or after Start date")
+        return self
+
+
+class DateSnapshot(BaseModel):
+    started_at: str | None
+    deadline: str | None
+
+
+class TaskPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    status: Status | None = None
+    stress_type: Kind | None = None
+    stress_score: int | None = Field(default=None, ge=0, le=10)
+    block_reason: str | None = Field(default=None, max_length=500)
+    priority: int | None = Field(default=None, ge=0, le=3)
+    progress: int | None = Field(default=None, ge=0, le=100)
+    estimate_hours: float | None = Field(default=None, ge=0, le=10000)
+    started_at: str | None = None
+    deadline: str | None = None
+    checks: dict[str, str] | None = None
+    ticket_url: str | None = None
+    agreement_note: str = Field(default="", max_length=4000)
+    record_log: bool = False
+    log_origin: dict | None = None
+    expected_dates: DateSnapshot | None = None
+
+    @field_validator("progress")
+    @classmethod
+    def progress_value(cls, value):
+        if value is None:
+            raise ValueError("Progress must be a percentage from 0 to 100")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_score(cls, value):
+        if isinstance(value, dict) and any(key in value for key in ("planned_start", "planned_end")):
+            raise ValueError("Use task Start date and Due date; separate planning fields are no longer supported")
+        return lift_legacy_score(value)
+
+    @field_validator("log_origin", mode="before")
+    @classmethod
+    def normalize_origin(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise ValueError("log_origin must be an object")
+        origin = {}
+        for key in ("title", "description", "block_reason", "ticket_url"):
+            if key not in value:
+                continue
+            item = value[key]
+            origin[key] = "" if item is None else str(item).strip()
+        if "stress_type" in value:
+            origin["stress_type"] = canon_kind(value["stress_type"])
+        for key in ("stress_score", "priority", "progress"):
+            if key in value and value[key] is not None:
+                origin[key] = value[key]
+        if "estimate_hours" in value:
+            origin["estimate_hours"] = value["estimate_hours"]
+        for key in ("started_at", "deadline"):
+            if key in value:
+                origin[key] = check_day(blank_to_none(value[key]))
+        if value.get("checks") is not None:
+            origin["checks"] = clean_checks(value["checks"])
+        return origin
+
+    @field_validator("stress_type", mode="before")
+    @classmethod
+    def normalize_kind(cls, value):
+        return canon_kind(value)
+
+    @field_validator("checks", mode="before")
+    @classmethod
+    def normalize_checks(cls, value):
+        return clean_checks(value)
+
+    @field_validator("ticket_url", mode="before")
+    @classmethod
+    def ticket(cls, value):
+        return clean_ticket(value)
+
+    @field_validator("title", "description", "block_reason", mode="before")
+    @classmethod
+    def strip_text(cls, value):
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("estimate_hours", "started_at", "deadline", mode="before")
+    @classmethod
+    def blank_optional(cls, value):
+        return blank_to_none(value)
+
+    @field_validator("deadline")
+    @classmethod
+    def deadline_day(cls, value):
+        return check_day(value)
+
+    @field_validator("started_at")
+    @classmethod
+    def started_day(cls, value):
+        return check_day(value)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    with LOCK:
+        ensure_data_unlocked()
+    yield
+
+
+app = FastAPI(title="Project board", version="1.0.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def no_store(request, call_next):
+    response = await call_next(request)
+    # The HTML and native modules must stay in sync across local upgrades.
+    # A cached pre-bandwidth app still looks for removed Today form elements.
+    if request.url.path.startswith(("/api", "/static/")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/", response_class=HTMLResponse)
+def index() -> HTMLResponse:
+    if not INDEX.exists():
+        raise HTTPException(status_code=500, detail="Missing static/index.html")
+    with LOCK:
+        ensure_data_unlocked()
+        ensure_daily_backup_unlocked()
+    return HTMLResponse(ui_html(), headers={"Cache-Control": "no-store"})
+
+
+def ui_html() -> str:
+    """Version the entire native-module graph, not just its entry point."""
+    html = INDEX.read_text(encoding="utf-8")
+    assets = sorted((ROOT / "static" / "js").glob("*.mjs"))
+    digest = hashlib.sha256(html.encode("utf-8"))
+    for asset in [*assets, ROOT / "static" / "board.css"]:
+        digest.update(asset.name.encode("utf-8"))
+        digest.update(asset.read_bytes())
+    version = digest.hexdigest()[:16]
+    imports = {f"/static/js/{asset.name}": f"/static/js/{asset.name}?v={version}" for asset in assets}
+    # Existing tooltip imports have their own historical query string.
+    imports["/static/js/check-tooltip.mjs?v=compact-progress"] = imports["/static/js/check-tooltip.mjs"]
+    import_map = '<script type="importmap">' + json.dumps({"imports": imports}) + '</script>'
+    html = html.replace('<script type="module"', import_map + '\n  <script type="module"', 1)
+    html = html.replace('/static/js/app.mjs?v=today-bandwidth', imports["/static/js/app.mjs"])
+    return html.replace('/static/board.css"', f'/static/board.css?v={version}"')
+
+
+@app.get("/favicon.ico")
+def favicon() -> Response:
+    return Response(status_code=204)
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"ok": True}
+
+
+@app.get("/api/state")
+def get_state() -> dict:
+    return read_state()
+
+
+@app.get("/api/workflow")
+def get_workflow() -> dict:
+    """The frontend uses the server's transition rules instead of a second copy."""
+    return {
+        "normal_flow": NORMAL_FLOW,
+        "transitions": {status: sorted(targets) for status, targets in TRANSITIONS.items()},
+        "check_fields": CHECK_FIELDS,
+        "required_checks": REQUIRED_CHECKS,
+        "exit_reviews": EXIT_REVIEWS,
+    }
+
+
+@app.get("/api/stats")
+def get_stats(project_id: str | None = None) -> dict:
+    data = read_state()
+    projects = data["projects"]
+    if project_id:
+        projects = [project for project in projects if project["id"] == project_id]
+        if not projects:
+            raise HTTPException(status_code=404, detail="Project not found")
+    tasks = [task for project in projects for task in project.get("tasks", [])]
+    return week_stats(tasks)
+
+
+@app.post("/api/projects")
+def create_project(body: ProjectIn) -> dict:
+    def mutate(data: dict) -> None:
+        data["projects"].append(
+            {
+                "id": new_id("p", collect_ids(data)),
+                "name": body.name,
+                "created_at": now_iso(),
+                "tasks": [],
+                "milestones": [],
+            }
+        )
+
+    return update_state(mutate)
+
+
+@app.patch("/api/projects/{project_id}")
+def rename_project(project_id: str, body: ProjectIn) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        project["name"] = body.name
+
+    return update_state(mutate)
+
+
+@app.delete("/api/projects/{project_id}")
+def delete_project(project_id: str) -> dict:
+    def mutate(data: dict) -> None:
+        before = len(data["projects"])
+        data["projects"] = [project for project in data["projects"] if project["id"] != project_id]
+        if len(data["projects"]) == before:
+            raise HTTPException(status_code=404, detail="Project not found")
+
+    return update_state(mutate)
+
+
+@app.post("/api/projects/{project_id}/move")
+def move_project(project_id: str, body: ProjectMove) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        data["projects"].remove(project)
+        data["projects"].insert(min(body.index, len(data["projects"])), project)
+
+    return update_state(mutate)
+
+
+class MilestonePatch(BaseModel):
+    model_config = {"extra": "forbid"}
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    target_date: str | None = None
+    criteria: str | None = Field(default=None, max_length=4000)
+    owner: str | None = Field(default=None, max_length=200)
+    status: Literal["open", "achieved"] | None = None
+    hidden: bool | None = None
+    achieved_at: str | None = None
+    achievement_note: str | None = Field(default=None, max_length=4000)
+    task_ids: list[str] | None = None
+
+    @field_validator("title", "criteria", "owner", "achievement_note", mode="before")
+    @classmethod
+    def text(cls, value):
+        if value is None:
+            raise ValueError("Text fields cannot be null")
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("target_date", "achieved_at", mode="before")
+    @classmethod
+    def dates(cls, value):
+        return check_day(blank_to_none(value))
+
+    @field_validator("status", "task_ids", "hidden")
+    @classmethod
+    def not_null(cls, value):
+        if value is None:
+            raise ValueError("Status and task references cannot be null")
+        return value
+
+
+class MilestoneIn(MilestonePatch):
+    title: str = Field(min_length=1, max_length=200)
+
+
+def require_milestone(project: dict, milestone_id: str) -> dict:
+    for item in project.get("milestones", []):
+        if item["id"] == milestone_id:
+            return item
+    raise HTTPException(status_code=404, detail="Milestone not found in this project")
+
+
+def validate_milestone(project: dict, item: dict) -> None:
+    ids = item.get("task_ids", [])
+    if len(ids) != len(set(ids)):
+        raise HTTPException(status_code=400, detail="A task can appear only once in this milestone")
+    local_ids = {task["id"] for task in project.get("tasks", [])}
+    if any(task_id not in local_ids for task_id in ids):
+        raise HTTPException(status_code=400, detail="Select tasks from this project only")
+    if item.get("status") == "achieved" and not all(item.get(key) for key in ("criteria", "achieved_at", "achievement_note")):
+        raise HTTPException(status_code=400, detail="Confirm achievement criteria, actual date and evidence before achieving a milestone")
+
+
+@app.post("/api/projects/{project_id}/milestones")
+def create_milestone(project_id: str, body: MilestoneIn) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        stamp = now_iso()
+        item = {"id": new_id("m", collect_ids(data)), "title": body.title,
+                "target_date": None, "criteria": "", "owner": "", "status": "open", "hidden": False,
+                "achieved_at": None, "achievement_note": "", "task_ids": [],
+                "created_at": stamp, "updated_at": stamp, "action_log": []}
+        item.update(body.model_dump(exclude_unset=True))
+        if item["status"] == "achieved" and "hidden" not in body.model_fields_set:
+            item["hidden"] = True
+        validate_milestone(project, item)
+        for key, value in body.model_dump(exclude_unset=True).items():
+            log_change(item, key, "", value)
+        project.setdefault("milestones", []).append(item)
+    return update_state(mutate)
+
+
+@app.patch("/api/projects/{project_id}/milestones/{milestone_id}")
+def patch_milestone(project_id: str, milestone_id: str, body: MilestonePatch) -> dict:
+    changes = body.model_dump(exclude_unset=True)
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        item = require_milestone(project, milestone_id)
+        if "status" in changes and changes["status"] != item.get("status") and "hidden" not in changes:
+            changes["hidden"] = changes["status"] == "achieved"
+        validate_milestone(project, {**item, **changes})
+        for key, value in changes.items():
+            log_change(item, key, item.get(key), value)
+        item.update(changes)
+        item["updated_at"] = now_iso()
+    return update_state(mutate)
+
+
+@app.delete("/api/projects/{project_id}/milestones/{milestone_id}")
+def delete_milestone(project_id: str, milestone_id: str) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        item = require_milestone(project, milestone_id)
+        project["milestones"].remove(item)
+    return update_state(mutate)
+
+
+class MilestoneDisplay(BaseModel):
+    milestone_ids: list[str] = Field(default_factory=list)
+
+
+@app.post("/api/projects/{project_id}/milestones/display")
+def display_milestones(project_id: str, body: MilestoneDisplay) -> dict:
+    """Atomically select visible milestones without changing completion or references."""
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        ids = set(body.milestone_ids)
+        local_ids = {item["id"] for item in project.get("milestones", [])}
+        if not ids.issubset(local_ids):
+            raise HTTPException(status_code=400, detail="Select milestones from this project only")
+        for item in project.get("milestones", []):
+            hidden = item["id"] not in ids
+            if item.get("hidden", False) != hidden:
+                log_change(item, "hidden", item.get("hidden", False), hidden)
+                item["hidden"] = hidden
+                item["updated_at"] = now_iso()
+    return update_state(mutate)
+
+
+@app.post("/api/tasks")
+def create_task(body: TaskIn) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, body.project_id)
+        parent_id = body.parent_id
+        if parent_id:
+            parent = require_level_one(project["tasks"], parent_id)
+            if parent.get("status") not in ("todo", "doing", "blocked", "done"):
+                raise HTTPException(status_code=400, detail="Subtasks can be created in Define, In progress, Blocked or Deliver")
+            status = parent["status"]
+        else:
+            status = body.status
+            ensure_archive(None, status)
+        stamp = now_iso()
+        started = body.started_at
+        if status == "doing" and not started:
+            started = today_iso()
+        task = {
+            "id": new_id("t", collect_ids(data)),
+            "title": body.title,
+            "description": body.description,
+            "status": status,
+            "stress_type": body.stress_type,
+            "stress_score": body.stress_score,
+            "block_reason": body.block_reason,
+            "priority": body.priority,
+            "progress": 100 if status in ("done", "archived") else body.progress,
+            "parent_id": parent_id,
+            "estimate_hours": body.estimate_hours,
+            "started_at": started,
+            "deadline": body.deadline,
+            "ticket_url": body.ticket_url,
+            "created_at": stamp,
+            "updated_at": stamp,
+            "action_log": [],
+            "checks": body.checks.copy(),
+            "scope_initial": body.checks.get("scope") or None,
+            "scope_reference": body.checks.get("scope", ""),
+            "agreement_reference": agreement_values(body.checks),
+        }
+        log_change(task, "title", "", task["title"], human_now())
+        log_change(task, "status", "", status, human_now())
+        for key, value in task["checks"].items():
+            if value:
+                log_change(task, key, "", value, human_now())
+        if task["ticket_url"]:
+            log_change(task, "ticket_url", "", task["ticket_url"], human_now())
+        project["tasks"].append(task)
+        insert_sibling(project["tasks"], task, status, parent_id, 10**9)
+
+    return update_state(mutate)
+
+
+@app.patch("/api/tasks/{task_id}")
+def patch_task(task_id: str, body: TaskPatch) -> dict:
+    changes = body.model_dump(exclude_unset=True)
+    expected_dates = changes.pop("expected_dates", None)
+    record_log = bool(changes.pop("record_log", False))
+    log_origin = changes.pop("log_origin", None)
+    if not isinstance(log_origin, dict):
+        log_origin = None
+
+    def mutate(data: dict) -> None:
+        _project, index = require_task(data, task_id)
+        task = _project["tasks"][index]
+        if expected_dates is not None and any(task.get(key) != value for key, value in expected_dates.items()):
+            raise HTTPException(status_code=409, detail="Task dates changed since this action; review the latest schedule before retrying")
+        proposed_start = changes.get("started_at", task.get("started_at"))
+        proposed_end = changes.get("deadline", task.get("deadline"))
+        dates_changed = any(key in changes and changes[key] != task.get(key) for key in ("started_at", "deadline"))
+        if dates_changed and proposed_start and proposed_end and proposed_end < proposed_start:
+            raise HTTPException(status_code=400, detail="Due date must be on or after Start date")
+        status_changes = "status" in changes and changes["status"] != task.get("status")
+        if status_changes and changes["status"] == "done":
+            changes["progress"] = 100
+        if status_changes:
+            proposed = {**task, "checks": {**(task.get("checks") or {}), **(changes.get("checks") or {})}}
+            ensure_stage(proposed, changes["status"], words_enforced(data))
+            ensure_archive(task.get("status"), changes["status"])
+            if parent_of(task):
+                raise HTTPException(status_code=400, detail="Use the move action to change a subtask's column")
+        when = human_now()
+        if record_log and isinstance(log_origin, dict) and isinstance(log_origin.get("checks"), dict):
+            base_checks = log_origin["checks"]
+        else:
+            base_checks = dict(task.get("checks") or {})
+        if "checks" in changes and isinstance(changes["checks"], dict):
+            if any(key in changes["checks"] for key in AGREEMENT_FIELDS):
+                track_agreement(task, changes["checks"])
+            if "scope" in changes["checks"]:
+                track_scope(task, changes["checks"]["scope"])
+            merged = dict(task.get("checks") or {})
+            if record_log:
+                for key, value in changes["checks"].items():
+                    log_change(task, key, base_checks.get(key, ""), value, when)
+            merged.update(changes["checks"])
+            changes["checks"] = merged
+        for key, value in list(changes.items()):
+            if key == "checks":
+                continue
+            if record_log and key != "agreement_note":
+                origin = log_origin[key] if isinstance(log_origin, dict) and key in log_origin else task.get(key)
+                log_change(task, key, origin, value, when)
+        task.update(changes)
+        stamp = now_iso()
+        task["updated_at"] = stamp
+        date_only = bool(changes) and set(changes).issubset({"started_at", "deadline"})
+        if task.get("status") == "doing" and not task.get("started_at") and "started_at" not in changes and not date_only:
+            task["started_at"] = today_iso()
+        if status_changes:
+            for child in direct_children(_project["tasks"], task["id"]):
+                if record_log:
+                    log_change(child, "status", child.get("status"), task["status"], when)
+                child["status"] = task["status"]
+                if task["status"] == "done":
+                    log_change(child, "progress", child.get("progress", 0), 100, when)
+                    child["progress"] = 100
+                mark_updated(child, stamp)
+        reconcile_plate(_project)
+
+    return update_state(mutate)
+
+
+class DependenciesIn(BaseModel):
+    predecessor_ids: list[str] = Field(max_length=1000)
+    expected_predecessor_ids: list[str] | None = None
+
+
+@app.put("/api/tasks/{task_id}/dependencies")
+def set_dependencies(task_id: str, body: DependenciesIn) -> dict:
+    """Save links and dependent date adjustments together, without workflow changes."""
+    def mutate(data: dict) -> None:
+        project, index = require_task(data, task_id)
+        task = project["tasks"][index]
+        if body.expected_predecessor_ids is not None and body.expected_predecessor_ids != task.get("predecessor_ids", []):
+            raise HTTPException(status_code=409, detail="Dependencies changed; review the latest links before retrying")
+        ids = body.predecessor_ids
+        local = {item["id"] for item in project["tasks"]}
+        if len(ids) != len(set(ids)) or task_id in ids or not set(ids).issubset(local):
+            raise HTTPException(status_code=400, detail="Choose distinct other tasks from this project only")
+        graph = {item["id"]: [*item.get("predecessor_ids", []), *(child["id"] for child in direct_children(project["tasks"], item["id"]))] for item in project["tasks"]}
+        graph[task_id] = [*ids, *(child["id"] for child in direct_children(project["tasks"], task_id))]
+        if task.get("parent_id") in ids:
+            raise HTTPException(status_code=400, detail="A subtask cannot depend on its own date-summary parent")
+        if any(child["id"] in ids for child in direct_children(project["tasks"], task_id)):
+            raise HTTPException(status_code=400, detail="A date-summary parent cannot depend on its own subtask")
+        # Follow each proposed predecessor: none may lead back to this task.
+        visited, queue = set(), list(ids)
+        while queue:
+            current = queue.pop()
+            if current == task_id:
+                raise HTTPException(status_code=400, detail="Dependencies cannot form a cycle")
+            if current not in visited:
+                visited.add(current)
+                queue.extend(graph.get(current, []))
+        previous = task.get("predecessor_ids", [])
+        if previous != ids:
+            task["predecessor_ids"] = ids.copy()
+            task["updated_at"] = now_iso()
+    return update_state(mutate)
+
+
+@app.delete("/api/tasks/{task_id}")
+def delete_task(task_id: str) -> dict:
+    def mutate(data: dict) -> None:
+        project, _index = require_task(data, task_id)
+        gone = {task_id, *(child["id"] for child in direct_children(project["tasks"], task_id))}
+        project["tasks"] = [task for task in project["tasks"] if task["id"] not in gone]
+        for task in project["tasks"]:
+            old = task.get("predecessor_ids", [])
+            remaining = [item for item in old if item not in gone]
+            if old != remaining:
+                task["predecessor_ids"] = remaining
+                task["updated_at"] = now_iso()
+        for milestone in project.get("milestones", []):
+            old = milestone.get("task_ids", [])
+            remaining = [item for item in old if item not in gone]
+            if old != remaining:
+                log_change(milestone, "task_ids", old, remaining)
+                milestone["task_ids"] = remaining
+                milestone["updated_at"] = now_iso()
+        for entry in plate_of(project)["entries"]:
+            if entry.get("task_id") in gone:
+                entry["active"] = False
+                entry["left_at"] = human_now()
+
+    return update_state(mutate)
+
+
+class StageAnswers(BaseModel):
+    checks: dict[str, str] | None = None
+
+    @field_validator("checks", mode="before")
+    @classmethod
+    def normalize_checks(cls, value):
+        return clean_checks(value)
+
+
+@app.post("/api/tasks/{task_id}/move")
+def move_task(
+    task_id: str,
+    new_status: Status = Query(..., alias="new_status"),
+    parent_id: str = Query(""),
+    index: int = Query(0, ge=0),
+    body: StageAnswers | None = None,
+) -> dict:
+    def mutate(data: dict) -> None:
+        project, _index = require_task(data, task_id)
+        task = next(item for item in project["tasks"] if item["id"] == task_id)
+        apply_stage_answers(task, body.checks if body else None)
+        assign_place(
+            project["tasks"],
+            task,
+            new_status,
+            parent_id or None,
+            index,
+            now_iso(),
+            words_enforced(data),
+        )
+        reconcile_plate(project)
+
+    return update_state(mutate)
+
+
+class PlateIn(StageAnswers):
+    bandwidth: float = Field(gt=0, le=24, allow_inf_nan=False, strict=True)
+    fit: str = ""
+    conflict: str = ""
+    start: str = ""
+    new_status: Status | None = None
+    force: bool = False
+    replace_related: bool = False
+
+
+class PlateLeave(StageAnswers):
+    new_status: Status | None = None
+
+
+class PlateClose(BaseModel):
+    agree: str = ""
+    open: str = ""
+    watch: str = ""
+
+
+class ScopeIn(BaseModel):
+    change: str = ""
+    trade: str = ""
+    confirm: str = ""
+    operation: Literal["draft", "wording", "confirm"] | None = None
+    pending_id: str = ""
+    expected_scope: str = ""
+    resolution: str = ""
+
+    @field_validator("trade")
+    @classmethod
+    def trade_choice(cls, value: str) -> str:
+        text = value.strip()
+        if text and text not in {"delay", "cut scope", "add resource"}:
+            raise ValueError("Choose one of the listed answers")
+        return text
+
+
+class AgreementIn(BaseModel):
+    operation: Literal["align", "draft", "wording", "confirm"]
+    pending_id: str = ""
+    expected_agreement: dict[str, str]
+    note: str = Field(default="", max_length=4000)
+    change: str = ""
+    resolution: str = ""
+
+
+class SettingsIn(BaseModel):
+    daily_bandwidth: float = Field(default=6.0, gt=0, le=24, allow_inf_nan=False, strict=True)
+    plate_check: bool | None = None
+    plate_force: bool | None = None
+    scope_auto: bool | None = None
+    gate_mode: Literal["required", "hover"] | None = None
+
+
+def bandwidth_used(data: dict, excluding: set[str] | None = None) -> float:
+    """Allocation is global across projects and persists until the entry leaves Today."""
+    total = 0.0
+    excluding = excluding or set()
+    for project in data["projects"]:
+        tasks = {item["id"]: item for item in project.get("tasks", [])}
+        seen = set()
+        for entry in plate_of(project)["entries"]:
+            task_id = entry.get("task_id")
+            if project["plate"]["closed"] or not entry.get("active") or task_id in excluding or task_id in seen:
+                continue
+            task = tasks.get(task_id)
+            if not task or task.get("status") == "archived" or parent_of(task) in seen or any(parent_of(tasks[item]) == task_id for item in seen):
+                continue
+            seen.add(task_id)
+            hours = entry.get("bandwidth")
+            if isinstance(hours, (int, float)) and not isinstance(hours, bool) and 0 < hours <= 24:
+                total += hours
+    return round(total, 10)
+
+
+def ensure_bandwidth(data: dict, hours: float, force: bool, excluding: set[str]) -> None:
+    opts = settings_of(data)
+    if opts["plate_check"] and bandwidth_used(data, excluding) + hours > opts["daily_bandwidth"] + 1e-9:
+        if not (force and opts["plate_force"]):
+            raise HTTPException(status_code=400, detail="Today's bandwidth exceeds daily capacity. Make room or explicitly choose add anyway if enabled.")
+
+
+@app.post("/api/tasks/{task_id}/plate")
+def enter_plate(task_id: str, body: PlateIn) -> dict:
+    def mutate(data: dict) -> None:
+        project, _index = require_task(data, task_id)
+        task = next(item for item in project["tasks"] if item["id"] == task_id)
+        plate = plate_of(project)
+        if plate["closed"]:
+            raise HTTPException(status_code=400, detail="Open the plate first")
+        if active_entry(project, task_id):
+            raise HTTPException(status_code=400, detail="This task is already on the plate")
+        target = body.new_status or task.get("status")
+        if target == "archived" or task.get("status") == "archived":
+            raise HTTPException(status_code=400, detail="Archived tasks stay off the plate")
+        overlaps = [item for item in project["tasks"] if active_entry(project, item["id"]) and (
+            item["id"] == parent_of(task) or parent_of(item) == task_id
+        )]
+        if overlaps and not body.replace_related:
+            raise HTTPException(status_code=409, detail="Confirm replacing the related parent/subtask Today entries")
+        ensure_bandwidth(data, body.bandwidth, body.force, {item["id"] for item in overlaps})
+        apply_stage_answers(task, body.checks)
+        if target != task.get("status"):
+            assign_place(project["tasks"], task, target, parent_of(task), 10**9, now_iso(), words_enforced(data))
+        for item in overlaps:
+            entry = active_entry(project, item["id"])
+            entry["active"] = False
+            entry["left_at"] = human_now()
+        plate["entries"].insert(0, {
+            "id": new_id("e", collect_ids(data)),
+            "task_id": task_id,
+            "active": True,
+            "bandwidth": body.bandwidth,
+            "fit": body.fit,
+            "conflict": body.conflict,
+            "start": body.start.strip(),
+            "forced": bool(body.force),
+            "at": human_now(),
+        })
+        reconcile_plate(project)
+
+    return update_state(mutate)
+
+
+class BandwidthPatch(BaseModel):
+    bandwidth: float = Field(gt=0, le=24, allow_inf_nan=False, strict=True)
+    force: bool = False
+
+
+@app.patch("/api/tasks/{task_id}/plate")
+def update_bandwidth(task_id: str, body: BandwidthPatch) -> dict:
+    def mutate(data: dict) -> None:
+        project, _index = require_task(data, task_id)
+        entry = active_entry(project, task_id)
+        if not entry or plate_of(project)["closed"]:
+            raise HTTPException(status_code=400, detail="This task is not in today's focus")
+        ensure_bandwidth(data, body.bandwidth, body.force, {task_id})
+        old = entry.get("bandwidth")
+        if old != body.bandwidth:
+            entry.setdefault("bandwidth_log", []).insert(0, {
+                "origin": old, "new": body.bandwidth, "at": human_now(),
+            })
+            entry["bandwidth"] = body.bandwidth
+            entry["forced"] = bool(body.force)
+    return update_state(mutate)
+
+
+@app.post("/api/tasks/{task_id}/unplate")
+def leave_plate(task_id: str, body: PlateLeave) -> dict:
+    def mutate(data: dict) -> None:
+        project, _index = require_task(data, task_id)
+        task = next(item for item in project["tasks"] if item["id"] == task_id)
+        entry = active_entry(project, task_id)
+        if not entry:
+            raise HTTPException(status_code=400, detail="This task is not on the plate")
+        apply_stage_answers(task, body.checks)
+        target = body.new_status or task.get("status")
+        if target != task.get("status"):
+            assign_place(project["tasks"], task, target, parent_of(task), 10**9, now_iso(), words_enforced(data))
+        entry["active"] = False
+        entry["left_at"] = human_now()
+        reconcile_plate(project)
+
+    return update_state(mutate)
+
+
+@app.post("/api/projects/{project_id}/plate/close")
+def close_plate(project_id: str, body: PlateClose) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        plate = plate_of(project)
+        plate["reviews"].insert(0, {
+            "agree": body.agree.strip(),
+            "open": body.open.strip(),
+            "watch": body.watch.strip(),
+            "at": human_now(),
+        })
+        for entry in plate["entries"]:
+            if entry.get("active"):
+                entry["active"] = False
+                entry["left_at"] = human_now()
+        plate["closed"] = True
+
+    return update_state(mutate)
+
+
+@app.post("/api/projects/{project_id}/plate/open")
+def open_plate(project_id: str) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        plate_of(project)["closed"] = False
+
+    return update_state(mutate)
+
+
+@app.post("/api/tasks/{task_id}/agreement")
+def decide_agreement(task_id: str, body: AgreementIn) -> dict:
+    def mutate(data: dict) -> None:
+        project, index = require_task(data, task_id)
+        task = project["tasks"][index]
+        pending = task.get("agreement_pending")
+        normalize_agreement_snapshots(task)
+        current = agreement_values(task.get("checks") or {})
+        expected = agreement_values(body.expected_agreement)
+        if body.operation == "align":
+            if current != expected:
+                raise HTTPException(status_code=409, detail="Work agreement changed again. Review the latest changes before recording alignment.")
+            # Retry of an accepted revision must not append another record or erase a new draft.
+            if not pending and body.pending_id and any(row.get("agreement_id") == body.pending_id for row in task.get("action_log", [])):
+                return
+            if pending and pending["id"] != body.pending_id:
+                raise HTTPException(status_code=409, detail="Work agreement changed again. Review the latest changes before recording alignment.")
+            note = body.note.strip()
+            if not pending and not note:
+                return  # A first definition/reverted edit needs no pending-change error.
+            stamp, when = now_iso(), human_now()
+            before = dict(pending["before"]) if pending else dict(current)
+            event_id = pending["id"] if pending else new_id("agreement", {row["agreement_id"] for row in task.get("action_log", []) if "agreement_id" in row})
+            # Backfill only net changes missing from the action log (e.g. API/legacy autosaves).
+            log_missing_agreement_changes(task, before, current, when)
+            log_change(task, "Agreement alignment", "", note or "Reviewed without a note.", when)
+            task["action_log"][0]["agreement_id"] = event_id
+            task["agreement_reference"] = dict(current)
+            task["scope_reference"] = current["scope"]
+            task.pop("agreement_pending", None)
+            task.pop("scope_pending", None)
+            task["agreement_note"] = ""
+            task["updated_at"] = stamp
+            return
+        if not pending or pending["id"] != body.pending_id or current != expected:
+            raise HTTPException(status_code=409, detail="Work agreement changed again. Review it before confirming.")
+        change, resolution = body.change.strip(), body.resolution.strip()
+        changed = [key for key in AGREEMENT_FIELDS if pending["before"][key] != current[key]]
+        if body.operation == "confirm" and (not change or not resolution or any(not current[key].strip() for key in changed)):
+            raise HTTPException(status_code=400, detail="Add changed agreement fields, change explanation and coordination result before confirming.")
+        if body.operation == "draft":
+            pending.update(change=change, resolution=resolution, kind="actual")
+            if task.get("scope_pending"):
+                task["scope_pending"].update(change=change, resolution=resolution, kind="actual")
+        else:
+            when = human_now()
+            log_missing_agreement_changes(task, pending["before"], current, when)
+            log_change(task, "Work agreement confirmation", "", f"{change}\n{resolution}".strip() or "Wording reviewed.", when)
+            task["action_log"][0]["agreement_id"] = pending["id"]
+            task["agreement_reference"] = dict(current)
+            task["scope_reference"] = current["scope"]
+            task.pop("agreement_pending", None)
+            task.pop("scope_pending", None)
+        task["updated_at"] = now_iso()
+    return update_state(mutate)
+
+
+@app.post("/api/tasks/{task_id}/scope")
+def add_scope_shift(task_id: str, body: ScopeIn) -> dict:
+    def mutate(data: dict) -> None:
+        _project, index = require_task(data, task_id)
+        task = _project["tasks"][index]
+        if body.operation:
+            pending = task.get("scope_pending")
+            current = (task.get("checks") or {}).get("scope", "")
+            if not pending or pending["id"] != body.pending_id or current != body.expected_scope:
+                raise HTTPException(status_code=409, detail="Scope changed again. Review the current scope before confirming.")
+            if body.operation == "wording":
+                log_missing_agreement_changes(task, {"scope": pending["before"]}, agreement_values(task.get("checks") or {}), human_now())
+                task["scope_reference"] = current
+                task.pop("scope_pending", None)
+            else:
+                change, resolution = body.change.strip(), body.resolution.strip()
+                if body.operation == "confirm" and not (current.strip() and change and resolution):
+                    raise HTTPException(status_code=400, detail="Add Scope, change explanation and coordination result before confirming.")
+                pending.update({"change": change, "resolution": resolution, "kind": "actual"})
+                if body.operation == "confirm":
+                    log_missing_agreement_changes(task, {"scope": pending["before"]}, agreement_values(task.get("checks") or {}), human_now())
+                    log_change(task, "Scope confirmation", "", f"{change}\n{resolution}", human_now())
+                    task["action_log"][0]["agreement_id"] = pending["id"]
+                    task["scope_reference"] = current
+                    task.pop("scope_pending", None)
+            if body.operation in {"wording", "confirm"} and "agreement_reference" in task:
+                task["agreement_reference"]["scope"] = current
+                track_agreement(task, {})
+            task["updated_at"] = now_iso()
+            return
+        when = human_now()
+        note = "\n".join(value.strip() for value in [body.change, body.trade, body.confirm] if value.strip())
+        log_change(task, "Scope confirmation", "", note or "Reviewed without a note.", when)
+
+    return update_state(mutate)
+
+
+@app.patch("/api/settings")
+def patch_settings(body: SettingsIn) -> dict:
+    def mutate(data: dict) -> None:
+        current = settings_of(data)
+        for key, value in body.model_dump(exclude_unset=True).items():
+            current[key] = value
+
+    return update_state(mutate)
+
+
+@app.post("/api/backup")
+def backup() -> dict:
+    with LOCK:
+        ensure_data_unlocked()
+        name = datetime.now().strftime("%Y%m%d-%H%M%S") + ".json"
+        target = BACKUP_DIR / name
+        if target.exists():
+            name = datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".json"
+            target = BACKUP_DIR / name
+        write_backup_unlocked(target)
+    return {"file": f"backups/{name}"}
+
+
+@app.get("/api/export")
+def export_data() -> Response:
+    with LOCK:
+        ensure_data_unlocked()
+        payload = DATA_PATH.read_bytes()
+    return Response(
+        content=payload,
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="data.json"'},
+    )
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("main:app", host="127.0.0.1", port=12345, reload=False)

@@ -1,0 +1,428 @@
+import { el, icon, choiceField } from "./ui.mjs";
+import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, detailCheckRequirement, detailCheckState, questionField, readChecks, canAddSubtask } from "./workflow.mjs";
+import { historyRows, historyTable } from "./history.mjs";
+import { createScopePanel } from "./scope-panel.mjs";
+import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from "./scope.mjs";
+import { associations } from "./schedule.mjs";
+
+const clone = (value) => structuredClone(value);
+const keyOf = (value) => JSON.stringify(value);
+
+export function taskPayload(task) {
+  const known = new Set(Object.values(QUESTIONS).flat().map((item) => item.id));
+  const checks = Object.fromEntries(Object.entries(task.checks || {}).filter(([id]) => known.has(id)));
+  for (const item of QUESTIONS[task.status] || []) checks[item.id] ??= "";
+  return {
+    title: task.title || "", description: task.description || "", block_reason: task.block_reason || "",
+    priority: priorityOf(task).id, stress_type: kindOf(task.stress_type), stress_score: stressOf(task),
+    progress: progressOf(task),
+    started_at: task.started_at || null, deadline: task.deadline || null, estimate_hours: task.estimate_hours ?? null, ticket_url: task.ticket_url || "", checks,
+  };
+}
+
+/** Saving data and committing its net-change log are separate, serialized operations. */
+export function createSaveSession({ initial, persist, onStatus = () => {}, idleMs = 3000, schedule = setTimeout, cancel = clearTimeout }) {
+  let draft = clone(initial), origin = clone(initial), persistedKey = keyOf(initial);
+  let chain = Promise.resolve(), timer = null, pending = 0, lastError = null, disposed = false;
+  const status = () => onStatus(lastError ? "error" : pending ? "saving" : keyOf(draft) !== persistedKey ? "dirty" : "saved", lastError);
+  function save({ recordLog = false } = {}) {
+    cancel(timer); timer = null;
+    const snapshot = clone(draft);
+    pending += 1;
+    status();
+    const job = chain.then(async () => {
+      const key = keyOf(snapshot);
+      if (key === persistedKey && (!recordLog || key === keyOf(origin))) return true;
+      if (!snapshot.title.trim()) throw new Error("Add a title before saving.");
+      await persist({ ...snapshot, record_log: recordLog, ...(recordLog ? { log_origin: clone(origin) } : {}) });
+      persistedKey = key;
+      if (recordLog) origin = clone(snapshot);
+      lastError = null;
+      return true;
+    });
+    const settled = job.catch((error) => { lastError = error; throw error; }).finally(() => { pending -= 1; if (!disposed) status(); });
+    chain = settled.catch(() => undefined);
+    return settled;
+  }
+  status();
+  return {
+    get draft() { return clone(draft); },
+    get dirty() { return keyOf(draft) !== persistedKey || keyOf(draft) !== keyOf(origin); },
+    get pending() { return pending > 0; },
+    update(next, { autosave = true } = {}) {
+      draft = clone(next); lastError = null;
+      cancel(timer); timer = null;
+      status();
+      if (autosave && keyOf(draft) !== persistedKey) timer = schedule(() => { timer = null; save().catch(() => {}); }, idleMs);
+    },
+    save,
+    dispose() { disposed = true; cancel(timer); timer = null; },
+  };
+}
+
+function textField(label, name, value, attrs = {}) {
+  return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
+}
+
+export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
+  const dialog = document.getElementById("task-detail");
+  const form = document.getElementById("detail-form");
+  const statusNode = document.getElementById("save-status");
+  const retry = document.getElementById("retry-save");
+  const closeButton = document.getElementById("detail-close");
+  const doneButton = document.getElementById("detail-done");
+  closeButton.append(icon("x"));
+  document.getElementById("detail-history").append(icon("history"));
+  let session = null, taskId = null, closing = false, baseChecks = {};
+  let editedChecks = new Set();
+  let selectCheck = () => {}, refreshChecks = () => {}, refreshHistory = () => {};
+  let scopePanel = null;
+  let agreement = null, creatingChild = false, decidingScope = false;
+
+  const showStatus = (status, error) => {
+    statusNode.dataset.status = status;
+    statusNode.textContent = error ? `${error.message} Your draft is still here.` : { dirty: "Unsaved changes", saving: "Saving…", saved: "Saved locally" }[status];
+    retry.hidden = status !== "error";
+  };
+  function readForm() {
+    const fields = form.elements;
+    return {
+      title: fields.title.value.trim(), description: fields.description.value.trim(), block_reason: fields.block_reason.value.trim(),
+      priority: Number(fields.priority.value), stress_type: fields.stress_type.value, stress_score: Number(fields.stress_score.value),
+      progress: Number(fields.progress.value),
+      started_at: fields.started_at.value || null, deadline: fields.deadline.value || null, estimate_hours: fields.estimate_hours.value === "" ? null : Number(fields.estimate_hours.value), ticket_url: fields.ticket_url.value.trim(),
+      checks: { ...baseChecks, ...Object.fromEntries(Object.entries(readChecks(form)).filter(([id, value]) => id in baseChecks || value || editedChecks.has(id))) },
+      agreement_note: scopePanel?.getNote() || "",
+    };
+  }
+  async function commit() {
+    if (!session) return true;
+    if (!form.reportValidity()) return false;
+    session.update(readForm(), { autosave: false });
+    try { await session.save({ recordLog: true }); return true; } catch { return false; }
+  }
+  async function close({ restoreFocus = true } = {}) {
+    if (!dialog.open) return true;
+    if (creatingChild || decidingScope) return false;
+    if (closing) return false;
+    if (!form.reportValidity()) return false;
+    closing = true;
+    closeButton.disabled = true;
+    form.inert = true;
+    form.setAttribute("aria-busy", "true");
+    const footerButtons = [...dialog.querySelectorAll(".detail-footer button, #detail-history")];
+    footerButtons.forEach((button) => { button.disabled = true; });
+    try {
+      if (!await commit()) return false;
+      const id = taskId;
+      session.dispose(); session = null; taskId = null;
+      dialog.close();
+      if (restoreFocus) document.querySelector(`.card[data-task-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      return true;
+    } finally {
+      closing = false; closeButton.disabled = false; form.inert = false;
+      form.setAttribute("aria-busy", "false");
+      footerButtons.forEach((button) => { button.disabled = false; });
+    }
+  }
+  async function afterClose(action) { const id = taskId; if (await close({ restoreFocus: false })) await action(id); }
+  async function history(field = null) { if (await commit()) onHistory(taskId, field); }
+
+  async function open(id, { checks = false, checkId = null, scope = false } = {}) {
+    if (creatingChild || decidingScope) return;
+    if (taskId === id && dialog.open) { if (scope) { scopePanel?.focus(); } else if (checkId) selectCheck(checkId); else form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus(); return; }
+    if (dialog.open && !await close({ restoreFocus: false })) return;
+    const task = store.task(id);
+    if (!task) return;
+    taskId = id;
+    const initial = taskPayload(task);
+    initial.agreement_note = alignmentNote(task);
+    baseChecks = initial.checks;
+    editedChecks = new Set();
+    scopePanel = null;
+    form.replaceChildren();
+    form.append(el("div", { class: "detail-heading" }, [el("textarea", { class: "detail-title-input", name: "title", rows: 1, maxlength: 200, required: true, "aria-label": "Task title" }, [initial.title]), el("span", { class: "detail-status", "data-current-status": task.status }, [el("span", { class: `status-dot ${task.status}`, "aria-hidden": "true" }), stageName(task.status)])]));
+    const properties = el("section", { class: "detail-properties", "aria-label": "Task properties" });
+    const checkSection = el("section", { class: "detail-checks", "aria-label": "All task checks" });
+    form.append(el("div", { class: "detail-layout" }, [properties, checkSection]));
+    const tools = el("div", { class: "detail-tools" });
+    if (task.parent_id && store.task(task.parent_id)) {
+      const back = el("button", { type: "button", class: "button quiet detail-parent" }, ["← Back to parent"]);
+      back.addEventListener("click", () => open(task.parent_id));
+      tools.append(back);
+    }
+    if (task.status !== "archived") {
+      const planned = (store.state.projects.find((project) => project.tasks?.some((item) => item.id === id))?.plate?.entries || []).some((entry) => entry.active && entry.task_id === id);
+      const button = el("button", { type: "button", class: "button quiet" }, [icon("sun", 14), planned ? "Remove from today" : "Add to today"]);
+      button.addEventListener("click", () => { afterClose((savedId) => onToday(savedId, !planned)); });
+      tools.append(button);
+    }
+    const remove = el("button", { type: "button", class: "button quiet danger-link" }, ["Delete task"]);
+    remove.addEventListener("click", () => { afterClose(onDelete); });
+    tools.append(remove);
+    properties.append(tools);
+    const scoreInput = el("input", { type: "range", name: "stress_score", min: 0, max: 10, value: initial.stress_score, "aria-label": "Stress score" });
+    const score = el("output");
+    const stressField = el("label", { class: "stress-field" }, [el("span", { tabindex: "0", "data-tooltip": "Stress score (0–10)\nLow: 0–3\nMedium: 4–5\nHigh: 6–8\nVery high: 9–10" }, ["Stress"]), el("span", { class: "range-field" }, [scoreInput, score])]);
+    const refreshStress = () => { const level = stressLevel(scoreInput.value); stressField.dataset.level = level.id; score.value = `${scoreInput.value}/10 · ${level.label}`; };
+    scoreInput.addEventListener("input", refreshStress);
+    refreshStress();
+    const progressInput = el("input", { type: "number", name: "progress", min: 0, max: 100, step: 1, required: true, value: initial.progress, "aria-label": "Completion percentage" });
+    const progressSlider = el("input", { type: "range", min: 0, max: 100, step: 1, value: initial.progress, "aria-label": "Completion progress" });
+    const progressField = el("label", { class: "completion-field" }, ["Completion progress", el("span", { class: "range-field" }, [progressSlider, progressInput, "%"])]);
+    const refreshProgress = () => {
+      const state = progressState({ ...task, progress: progressInput.value, started_at: form.elements.started_at?.value, deadline: form.elements.deadline?.value });
+      progressField.dataset.pace = state.state;
+    };
+    progressSlider.addEventListener("input", () => { progressInput.value = progressSlider.value; refreshProgress(); });
+    progressInput.addEventListener("input", () => { progressSlider.value = progressInput.value; refreshProgress(); });
+    const attentionNote = el("label", { class: "detail-wide-field" }, ["Attention note", el("textarea", { name: "block_reason", rows: 1, maxlength: 500, placeholder: "Explain the concern, dependency or follow-up, if needed." }, [initial.block_reason])]);
+    const effortField = el("label", {}, [
+      el("span", { tabindex: "0", "data-tooltip": "Total work hours, not calendar duration or today's allocation." }, ["Estimated effort (hours)"]),
+      el("input", { name: "estimate_hours", value: initial.estimate_hours ?? "", type: "number", min: 0, max: 10000, step: "any" }),
+    ]);
+    const grid = el("div", { class: "detail-grid" }, [
+      choiceField("Priority", "priority", PRIORITIES, initial.priority),
+      el("section", { class: "detail-attention-group", "aria-label": "Task attention" }, [choiceField("Attention", "stress_type", KINDS, initial.stress_type, { groupLabel: "Attention" }), attentionNote]),
+      textField("Start date", "started_at", initial.started_at, { type: "date" }),
+      textField("Due date", "deadline", initial.deadline, { type: "date" }),
+      stressField, progressField,
+      effortField, textField("Ticket link", "ticket_url", initial.ticket_url, { type: "url", maxlength: 500, placeholder: "https://…" }),
+    ]);
+    grid.addEventListener("input", refreshProgress);
+    properties.append(grid);
+    const planningProject = store.state.projects.find((item) => item.tasks?.some((t) => t.id === id));
+    const linked = associations(planningProject, id);
+    properties.append(el("p", { class: "field-hint" }, [linked.length ? `Milestones: ${linked.map((item) => item.title).join(" · ")}` : "No milestone associations."]));
+    refreshProgress();
+    properties.append(el("label", {}, ["Notes", el("textarea", { name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description])]));
+    const agreementIds = new Set(AGREEMENT_FIELDS);
+    const current = questionsFor(task.status, store.workflow).filter((item) => !agreementIds.has(item.id));
+    const currentFields = new Map();
+    const previews = new Map();
+    const agreementQuestions = AGREEMENT_FIELDS.map((id) => QUESTIONS.todo.find((item) => item.id === id));
+    const summaryTags = new Map();
+    let selectedField = null;
+    const previewButton = (item, isCurrent = false) => {
+      const requirement = detailCheckRequirement(item.id, task, store.workflow);
+      const button = el("button", { type: "button", class: "check-tag", "data-requirement": requirement.kind, "data-check-preview": item.id, "data-preview-label": item.label, "data-preview-hint": `${item.hint}\n${requirement.hint}`, "aria-expanded": "false", "aria-controls": "check-editor" }, [item.label, el("span", { class: "required-star", "aria-hidden": "true", hidden: true }, ["*"]), isCurrent ? icon("history", 12) : el("span", { class: "check-value" })]);
+      button.addEventListener("click", () => selectCheck(item.id));
+      previews.set(item.id, { button, item, isCurrent });
+      return button;
+    };
+    const editableCheck = (item) => {
+      const button = previewButton(item, true);
+      const field = questionField(item, initial.checks[item.id] || "");
+      field.querySelector(".question-head, .choice-label").classList.add("sr-only");
+      field.querySelector("textarea")?.setAttribute("rows", "1");
+      const hint = el("span", { id: `required-${item.id}`, class: "required-check-hint", hidden: true });
+      field.append(hint);
+      currentFields.set(item.id, { field, hint, item });
+      for (const input of field.querySelectorAll("[data-check]")) {
+        input.setAttribute("aria-describedby", hint.id);
+        input.setAttribute("aria-required", String(detailCheckRequirement(item.id, task, store.workflow).kind === "required"));
+      }
+      return el("div", { class: "current-check" }, [el("div", { class: "current-check-row" }, [button, field])]);
+    };
+    agreement = el("section", { class: "work-agreement detail-section", "aria-label": "Work agreement" });
+    const agreementHeader = el("div", { class: "agreement-header" }, [el("h3", {}, ["Work agreement"]), el("span", { class: "agreement-notice", "data-tooltip": "Review changed fields below. Drafts remain editable and do not block status changes." })]);
+    agreement.append(agreementHeader, el("div", { class: "agreement-fields check-rows" }, agreementQuestions.map(editableCheck)));
+    scopePanel = createScopePanel({ task, readAgreement: () => readForm().checks, onHistoryOpen: commit, onOperation: async (note) => {
+      decidingScope = true;
+      form.inert = true;
+      form.setAttribute("aria-busy", "true");
+      try {
+        if (!await commit()) throw new Error("Save the task before recording alignment.");
+        let saved = store.task(id);
+        // An untouched legacy scope draft may not have needed any session save.
+        if (!saved.agreement_pending && saved.scope_pending) {
+          await store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: { checks: agreementValues(saved.checks) } });
+          saved = store.task(id);
+        }
+        const pending = saved.agreement_pending;
+        await store.mutate(`/api/tasks/${encodeURIComponent(id)}/agreement`, { method: "POST", body: { operation: "align", pending_id: pending?.id || "", expected_agreement: agreementValues(saved.checks), note } });
+        refreshChecks();
+      } finally { decidingScope = false; form.inert = false; form.setAttribute("aria-busy", "false"); }
+    } });
+    agreement.append(scopePanel.node);
+    agreementHeader.append(scopePanel.realignButton, scopePanel.historyButton);
+    checkSection.append(agreement);
+    if (task.status === "todo") {
+      const summary = el("section", { class: "detail-section defining-checks" }, [el("h3", {}, ["Current checks"])]);
+      const tags = el("div", { class: "check-tags" });
+      for (const item of agreementQuestions) {
+        const button = el("button", { type: "button", class: "check-tag", "data-definition-check": item.id }, [item.label, el("span", { class: "required-star", "aria-hidden": "true", hidden: true }, ["*"]), el("span", { class: "check-value", "aria-hidden": "true" })]);
+        button.addEventListener("click", () => {
+          const field = currentFields.get(item.id).field;
+          field.querySelector("[data-check]")?.focus();
+          field.scrollIntoView({ block: "nearest" });
+        });
+        summaryTags.set(item.id, button);
+        tags.append(button);
+      }
+      summary.append(tags);
+      checkSection.append(summary);
+    }
+    if (current.length) checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), el("div", { class: "check-rows" }, current.map(editableCheck))]));
+    const subtasks = el("section", { class: "detail-section detail-subtasks" });
+    const childList = el("div", { class: "subtask-list" });
+    const childInput = el("input", { name: "subtask_title", maxlength: 200, placeholder: "New subtask title", "aria-label": "New subtask title" });
+    const childError = el("p", { class: "field-error", role: "alert", hidden: true });
+    const refreshChildren = () => {
+      const parentProject = store.state.projects.find((project) => project.tasks.some((candidate) => candidate.id === id));
+      const children = (parentProject?.tasks || []).filter((candidate) => candidate.parent_id === id);
+      childList.replaceChildren(...children.map((child) => {
+        const button = el("button", { type: "button", class: "detail-child", "data-child-id": child.id, "aria-label": `${child.title}. ${stageName(child.status)}. Open subtask.` }, [el("span", { class: `status-dot ${child.status}`, title: stageName(child.status), "aria-hidden": "true" }), el("span", {}, [child.title])]);
+        button.addEventListener("click", () => open(child.id));
+        return button;
+      }));
+    };
+    const addChild = async () => {
+      if (creatingChild) return;
+      const title = childInput.value.trim();
+      if (!title) { childInput.focus(); return; }
+      creatingChild = true; childInput.disabled = true; childError.hidden = true;
+      try {
+        if (!await commit()) throw new Error("Save the parent task before adding a subtask.");
+        const parentProject = store.state.projects.find((project) => project.tasks.some((candidate) => candidate.id === id));
+        await store.mutate("/api/tasks", { method: "POST", body: { project_id: parentProject.id, parent_id: id, title } });
+        childInput.value = ""; refreshChildren();
+      } catch (error) { childError.textContent = error.message; childError.hidden = false; }
+      finally { creatingChild = false; childInput.disabled = false; if (taskId === id) childInput.focus(); }
+    };
+    childInput.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); addChild(); } });
+    subtasks.append(el("h3", {}, ["Subtasks"]), childList);
+    if (canAddSubtask(task)) subtasks.append(el("div", { class: "subtask-create" }, [childInput]), childError);
+    refreshChildren();
+    const other = el("section", { class: "detail-section other-checks" }, [el("h3", {}, ["Other checks"])]);
+    for (const column of COLUMNS) {
+      if (column.id === task.status) continue;
+      const items = questionsFor(column.id, store.workflow).filter((item) => !agreementIds.has(item.id));
+      if (!items.length) continue;
+      other.append(el("div", { class: "check-stage" }, [el("span", { class: "check-stage-name" }, [column.name]), el("div", { class: "check-tags" }, items.map((item) => el("div", { class: "check-item" }, [previewButton(item)])))]));
+    }
+    if (other.childNodes.length > 1) checkSection.append(other);
+    if (!task.parent_id) checkSection.append(subtasks);
+    const editor = el("section", { id: "check-editor", class: "check-editor", hidden: true, "aria-label": "Edit check and view history" });
+    checkSection.append(editor);
+    const applyFeedback = (field, hint, item, values) => {
+      const state = detailCheckState(item, values[item.id], task, store.workflow);
+      field.classList.toggle("missing-required", state.attention);
+      hint.textContent = state.message;
+      hint.hidden = !state.attention || !state.message;
+      for (const input of field.querySelectorAll("[data-check]")) {
+        // Advisory only: never set native `required` or block save/close.
+        input.setAttribute("aria-required", String(state.requirement.kind === "required"));
+        input.setAttribute("aria-invalid", String(state.attention));
+        input.setAttribute("aria-describedby", hint.id);
+        if (state.attention && state.message) input.dataset.tooltip = `${state.message} Saving and closing are not blocked.`;
+        else input.removeAttribute("data-tooltip");
+      }
+    };
+    refreshChecks = () => {
+      const values = { ...baseChecks, ...readChecks(form) };
+      for (const { field, hint, item } of currentFields.values()) {
+        applyFeedback(field, hint, item, values);
+      }
+      const selected = previews.get(selectedField);
+      if (selected && !selected.isCurrent && !editor.hidden) {
+        const field = editor.querySelector(":scope > label, :scope > fieldset");
+        if (field) {
+          let hint = field.querySelector(".required-check-hint");
+          if (!hint) { hint = el("span", { id: `required-editor-${selectedField}`, class: "required-check-hint", hidden: true }); field.append(hint); }
+          applyFeedback(field, hint, selected.item, values);
+        }
+      }
+      for (const { button, item, isCurrent } of previews.values()) {
+        const preview = checkPreview(item, values[item.id]);
+        button.classList.toggle("filled", preview.filled);
+        button.classList.toggle("empty", !preview.filled);
+        const state = detailCheckState(item, values[item.id], task, store.workflow);
+        button.classList.toggle("check-attention", state.attention);
+        button.querySelector(".required-star").hidden = !state.attention;
+        button.dataset.previewHint = `${item.hint}\n${state.message || state.requirement.hint}`;
+        button.dataset.previewValue = preview.value;
+        button.setAttribute("aria-label", `${item.label}: ${preview.value}. ${button.dataset.previewHint}. Click ${isCurrent ? "for history" : "to edit and view history"}`);
+        if (!isCurrent) button.querySelector(".check-value").textContent = preview.filled ? "•" : "—";
+      }
+      for (const [id, button] of summaryTags) {
+        const item = agreementQuestions.find((item) => item.id === id);
+        const state = detailCheckState(item, values[id], task, store.workflow);
+        button.classList.toggle("filled", state.filled);
+        button.classList.toggle("empty", !state.filled);
+        button.classList.toggle("check-attention", state.attention);
+        button.querySelector(".required-star").hidden = !state.attention;
+        button.querySelector(".check-value").textContent = state.filled ? "✓" : "—";
+        button.setAttribute("aria-label", `${item.label}: ${state.message || (state.filled ? "Defined" : "Not answered")}. Go to field.`);
+      }
+      const summary = agreementState(store.task(id));
+      const notice = agreement.querySelector(".agreement-notice");
+      const hasDraft = Boolean(scopePanel.getNote().trim());
+      notice.textContent = summary.pending ? "Awaiting alignment" : hasDraft ? "Alignment draft" : "";
+      notice.classList.toggle("pending", summary.pending || hasDraft);
+      scopePanel.refresh(store.task(id));
+    };
+    const hideEditor = () => {
+      baseChecks = readForm().checks;
+      const selected = previews.get(selectedField);
+      selected?.button.setAttribute("aria-expanded", "false");
+      editor.replaceChildren(); editor.hidden = true; selectedField = null;
+      selected?.button.focus();
+      refreshChecks();
+    };
+    refreshHistory = () => {
+      const host = editor.querySelector(".check-history");
+      if (host) host.replaceChildren(historyTable(historyRows(store.task(id)?.action_log, selectedField), `${previews.get(selectedField).item.label} history`));
+    };
+    selectCheck = (field) => {
+      const selected = previews.get(field);
+      if (!selected) return;
+      if (selectedField === field) { hideEditor(); return; }
+      // Preserve the previous editor's draft before replacing its inputs.
+      baseChecks = readForm().checks;
+      selectedField = field;
+      for (const [key, { button }] of previews) button.setAttribute("aria-expanded", String(key === field));
+      const historyList = el("div", { class: "check-history" });
+      editor.setAttribute("aria-label", `${selected.item.label} ${selected.isCurrent ? "history" : "edit and history"}`);
+      editor.replaceChildren(...(selected.isCurrent ? [] : [questionField(selected.item, baseChecks[field] || "")]), historyList);
+      editor.querySelector(".question-head, .choice-label")?.classList.add("sr-only");
+      editor.querySelector("[data-check]")?.setAttribute("data-tooltip", selected.button.dataset.previewHint);
+      // Keep the chip row intact; the Other panel spans the whole stage below it.
+      const host = selected.button.closest(selected.isCurrent ? ".current-check" : ".check-stage");
+      host.append(editor);
+      editor.hidden = false;
+      refreshHistory();
+      refreshChecks();
+      if (!selected.isCurrent) editor.querySelector("[data-check]")?.focus({ preventScroll: true });
+      editor.scrollIntoView({ block: "nearest" });
+      // Viewing history confirms the session's net changes, never individual keystrokes.
+      commit();
+    };
+    refreshChecks();
+    session = createSaveSession({ initial, persist: async (payload) => {
+      await store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: payload });
+      if (taskId === id) refreshHistory();
+      if (taskId === id) refreshChecks();
+    }, onStatus: showStatus });
+    dialog.showModal();
+    if (scope) { scopePanel.focus(); }
+    else if (checkId || checks && current.length) selectCheck(checkId || current[0].id);
+    else form.querySelector('[name="title"]')?.focus();
+  }
+
+  form.addEventListener("submit", (event) => { event.preventDefault(); close(); });
+  const markEdited = (event) => { if (event.target.dataset.check) editedChecks.add(event.target.dataset.check); };
+  form.addEventListener("input", (event) => { if (session && !event.isComposing) { markEdited(event); session.update(readForm()); refreshChecks(); } });
+  form.addEventListener("compositionend", (event) => { if (session) { markEdited(event); session.update(readForm()); refreshChecks(); } });
+  form.addEventListener("change", (event) => { if (session) { markEdited(event); session.update(readForm(), { autosave: false }); refreshChecks(); session.save().catch(() => {}); } });
+  form.addEventListener("focusout", () => { if (session && !closing) { session.update(readForm(), { autosave: false }); session.save().catch(() => {}); } });
+  form.addEventListener("keydown", (event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); close(); } });
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); close(); });
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) close(); });
+  closeButton.addEventListener("click", () => { close(); });
+  doneButton.addEventListener("click", () => { close(); });
+  retry.addEventListener("click", async () => { if (session) { session.update(readForm(), { autosave: false }); try { await session.save(); } catch { /* Status includes retry and keeps the draft visible. */ } } });
+  document.getElementById("detail-history").addEventListener("click", () => { history(); });
+  window.addEventListener("beforeunload", (event) => { if (session?.dirty || session?.pending) { event.preventDefault(); event.returnValue = ""; } });
+  return { open, close, get isOpen() { return dialog.open; }, get dirty() { return Boolean(session?.dirty); } };
+}

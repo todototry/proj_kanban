@@ -1,0 +1,27 @@
+.venv/
+__pycache__/
+*.pyc
+data.json
+backups/
+*.tmp
+.DS_Store
+.env*
+
+# BEGIN AI-NATIVE-DEV SDLC OUTPUTS
+# Track only SDLC stage documents and run summaries/metadata.
+!/docs/sdlc/
+/docs/sdlc/**
+!/docs/sdlc/*/
+!/docs/sdlc/*/intent.md
+!/docs/sdlc/*/spec.md
+!/docs/sdlc/*/plan.md
+!/docs/sdlc/*/verify.md
+!/docs/sdlc/*/results.md
+!/docs/sdlc/*/maintain.md
+!/docs/sdlc/*/runs/
+!/docs/sdlc/*/runs/*/
+!/docs/sdlc/*/runs/*/run.md
+!/docs/sdlc/*/runs/*/results.md
+!/docs/sdlc/*/runs/*/execution.json
+!/docs/sdlc/*/runs/*/metrics.json
+# END AI-NATIVE-DEV SDLC OUTPUTS

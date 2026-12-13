@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f7f4">
+  <title>Project board</title>
+  <link rel="stylesheet" href="/static/board.css">
+  <script>
+    window.addEventListener("error", (event) => {
+      const board = document.getElementById("board"), message = document.getElementById("message");
+      if (board?.getAttribute("aria-busy") !== "true" || !message) return;
+      message.textContent = `The board could not load. Please refresh this page. ${event.message || "A script failed to load."}`;
+      message.hidden = false;
+      board.setAttribute("aria-busy", "false");
+    });
+  </script>
+  <script type="module" src="/static/js/app.mjs?v=today-bandwidth"></script>
+</head>
+<body>
+  <div class="app">
+    <nav class="project-nav" aria-label="Projects">
+      <div id="project-tabs" class="project-tabs"></div>
+      <button id="new-project-button" class="button quiet new-project" type="button">＋ New project</button>
+      <button id="project-menu-button" class="icon-button" type="button" aria-label="Project actions" aria-haspopup="menu" aria-expanded="false" title="Project actions"></button>
+      <button id="open-settings" type="button" class="icon-button" aria-label="Settings" title="Settings"></button>
+    </nav>
+
+    <main class="main">
+      <div class="board-toolbar">
+        <div class="workspace-views" role="group" aria-label="Project view">
+          <button id="view-board" class="button quiet" type="button" aria-pressed="true">Board</button>
+          <button id="view-gantt" class="button quiet" type="button" aria-pressed="false">Gantt</button>
+        </div>
+        <p id="project-summary" class="project-summary" aria-live="polite"></p>
+        <div id="board-column-switches" class="view-switches" aria-label="Board columns">
+          <button id="toggle-backlog" class="button quiet column-switch" type="button" aria-label="Show or hide Backlog" title="Show or hide Backlog" aria-pressed="false"><span id="backlog-icon" aria-hidden="true"></span><span id="backlog-count" class="small-count">0</span></button>
+          <button id="toggle-archive" class="button quiet column-switch" type="button" aria-label="Show or hide Archive" title="Show or hide Archive" aria-pressed="false"><span id="archive-icon" aria-hidden="true"></span><span id="archive-count" class="small-count">0</span></button>
+        </div>
+        <div class="board-filters">
+          <label class="search-box"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="Find a task…" aria-label="Find a task" autocomplete="off"></label>
+          <select id="priority-filter" class="filter-select" aria-label="Filter by priority">
+            <option value="">All priorities</option><option value="0">Very high priority</option><option value="1">High priority</option><option value="2">Medium priority</option><option value="3">Low priority</option>
+          </select>
+          <select id="stress-filter" class="filter-select" aria-label="Filter by stress"></select>
+          <select id="attention-filter" class="filter-select" aria-label="Filter by attention"></select>
+           <select id="scope-filter" class="filter-select" aria-label="Filter by scope alignment" title="Decide, Who, Scope, Deliverable and Criteria. Recorded alignment is a saved review, not proof of stakeholder agreement."></select>
+          <button id="clear-filters" class="button quiet" type="button" hidden>Clear filters</button>
+          <select id="mobile-status" class="filter-select mobile-status" aria-label="Show status column">
+            <option value="backlog">Backlog</option><option value="todo" selected>Defining</option><option value="doing">In progress</option><option value="blocked">Blocked</option><option value="done">Delivering</option><option value="archived">Archived</option>
+          </select>
+        </div>
+      </div>
+      <div id="message" class="notice" role="status" hidden></div>
+      <div id="board-workspace" class="board-scroll"><div id="board" class="board" aria-label="Project board" aria-busy="true"></div></div>
+      <section id="gantt-workspace" class="gantt-workspace" aria-label="Project milestone planning" hidden></section>
+
+      <section id="today-panel" class="focus-panel" aria-labelledby="today-title">
+        <div class="focus-header">
+          <div class="focus-heading"><span id="today-icon" class="focus-icon" aria-hidden="true"></span><div><h2 id="today-title">Today focus <span id="today-count" class="small-count">0</span></h2><p id="today-subtitle">Choose what deserves your attention today.</p></div></div>
+          <div id="today-stress" class="today-stress" aria-live="polite"></div>
+          <div id="today-bandwidth" class="today-bandwidth" aria-live="polite"></div>
+          <div class="focus-actions">
+            <button id="open-reviews" class="button quiet" type="button">Review history</button>
+            <button id="finish-today" class="button secondary" type="button">Finish today</button>
+            <button id="reopen-today" class="button secondary" type="button" hidden>Start again</button>
+            <button id="fold-today" class="icon-button" type="button" aria-label="Collapse today focus" aria-expanded="true" aria-controls="today-content"></button>
+          </div>
+        </div>
+        <div id="today-content"><div id="today-list" class="focus-list" aria-label="Today's tasks"></div></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="context-menu" class="context-menu" role="menu" hidden></div>
+
+  <dialog id="task-detail" class="task-dialog" aria-labelledby="detail-title">
+    <div class="dialog-shell">
+      <header class="dialog-header"><h2 id="detail-title" class="sr-only">Task details</h2><button id="detail-history" class="icon-button" type="button" aria-label="Task history" title="Task history"></button><button id="detail-close" class="icon-button" type="button" aria-label="Save and close task" title="Save and close"></button></header>
+      <form id="detail-form" class="detail-form"></form>
+      <footer class="detail-footer"><div class="save-feedback"><span id="save-status" role="status" aria-live="polite">Saved</span><button id="retry-save" class="text-button" type="button" hidden>Retry</button></div><div class="dialog-actions"><button id="detail-done" class="button primary" type="button">Save & close</button></div></footer>
+    </div>
+  </dialog>
+
+  <dialog id="move-dialog" aria-labelledby="move-title" class="form-dialog">
+    <form id="move-form" class="dialog-shell">
+      <header class="dialog-header"><div><span class="eyebrow">A CLEAR NEXT STEP</span><h2 id="move-title">Move task</h2></div><button class="icon-button" type="button" data-dismiss="move-dialog" aria-label="Cancel move">×</button></header>
+      <div class="dialog-body"><p id="move-note" class="dialog-note"></p><div id="move-route" class="move-route"></div><div id="move-context"></div><div id="move-fields" class="question-fields"></div><p id="move-error" class="form-error" role="alert" hidden></p></div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="move-dialog">Cancel</button><button id="confirm-move" class="button primary" type="submit">Confirm move</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="today-dialog" aria-labelledby="today-dialog-title" class="form-dialog">
+    <form id="today-form" class="dialog-shell">
+      <header class="dialog-header"><div><span class="eyebrow">MAKE A LITTLE ROOM</span><h2 id="today-dialog-title">Add to today</h2></div><button class="icon-button" type="button" data-dismiss="today-dialog" aria-label="Cancel adding to today">×</button></header>
+        <div class="dialog-body"><p id="today-task-name" class="dialog-note"></p><label>Bandwidth (hours)<input name="bandwidth" type="number" min="0.01" max="24" step="any" required placeholder="For example, 1.5"><span class="field-hint">Time allocated today, not the task's total estimated effort.</span></label><p id="today-capacity" class="dialog-note" aria-live="polite"></p><label id="replace-related-label" class="checkbox-field" hidden><input name="replace_related" type="checkbox"><span id="replace-related-text"></span></label><label id="force-entry-label" class="checkbox-field" hidden><input name="force" type="checkbox"> Allow this allocation even if it exceeds daily capacity</label><p id="today-error" class="form-error" role="alert" hidden></p></div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="today-dialog">Cancel</button><button id="today-submit" class="button primary" type="submit">Add to today</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="finish-dialog" aria-labelledby="finish-title" class="form-dialog">
+    <form id="finish-form" class="dialog-shell">
+      <header class="dialog-header"><div><span class="eyebrow">LOOK BACK, THEN LET GO</span><h2 id="finish-title">Finish today</h2></div><button class="icon-button" type="button" data-dismiss="finish-dialog" aria-label="Cancel finishing today">×</button></header>
+      <div class="dialog-body"><p class="dialog-note">Save a short review and clear today's focus. Your tasks and their statuses stay as they are.</p><label>What did we agree today?<textarea name="agree" rows="2" maxlength="200"></textarea></label><label>What remains unconfirmed?<textarea name="open" rows="2" maxlength="200"></textarea></label><label>What should we review next?<textarea name="watch" rows="2" maxlength="200"></textarea></label><p id="finish-error" class="form-error" role="alert" hidden></p></div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="finish-dialog">Cancel</button><button class="button primary" type="submit">Save review & finish</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="create-dialog" aria-labelledby="create-title" class="form-dialog">
+    <form id="create-form" class="dialog-shell">
+      <header class="dialog-header"><h2 id="create-title">New task</h2><button class="icon-button" type="button" data-dismiss="create-dialog" aria-label="Cancel">×</button></header>
+      <div class="dialog-body"><label id="create-field-label">What needs to happen?<textarea id="create-name" name="name" rows="2" maxlength="200" required></textarea></label><div id="create-checks" class="question-fields" hidden></div><p id="create-note" class="dialog-note">It starts in Backlog. Shape it when you're ready.</p><p id="create-error" class="form-error" role="alert" hidden></p></div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="create-dialog">Cancel</button><button id="create-submit" class="button primary" type="submit">Create task</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title" class="form-dialog">
+    <form id="settings-form" class="dialog-shell">
+      <header class="dialog-header"><h2 id="settings-title">A little guidance</h2><button class="icon-button" type="button" data-dismiss="settings-dialog" aria-label="Cancel settings">×</button></header>
+      <div class="dialog-body"><label>Stage questions<select name="gate_mode"><option value="required">Answer before moving forward</option><option value="hover">Optional guidance</option></select><span class="field-hint">Every status change still asks for your confirmation.</span></label><label>Daily bandwidth (hours)<input name="daily_bandwidth" type="number" min="0.01" max="24" step="any" required value="6"><span class="field-hint">Shared by Today tasks in all projects. Each entry still requires its own allocation.</span></label><label class="checkbox-field"><input name="plate_check" type="checkbox"> Check daily capacity</label><label class="checkbox-field"><input name="plate_force" type="checkbox"> Allow an explicit over-capacity choice</label><p class="dialog-note">Task data stays in this local folder. Nothing is sent to an external service.</p><div class="settings-links"><button id="backup-button" class="button secondary" type="button">Create backup</button><a class="button quiet" href="/api/export" download="data.json">Export data</a></div><p id="settings-error" class="form-error" role="alert" hidden></p><p id="backup-result" role="status"></p></div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="settings-dialog">Cancel</button><button class="button primary" type="submit">Save settings</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="organize-dialog" aria-labelledby="organize-title" class="form-dialog">
+    <form id="organize-form" class="dialog-shell"><header class="dialog-header"><h2 id="organize-title">Make a subtask</h2><button class="icon-button" type="button" data-dismiss="organize-dialog" aria-label="Cancel organizing task">×</button></header><div class="dialog-body"><p id="organize-note" class="dialog-note"></p><label>Parent task<select name="parent_id" required></select></label><p id="organize-error" class="form-error" role="alert" hidden></p></div><footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="organize-dialog">Cancel</button><button class="button primary" type="submit">Confirm parent</button></footer></form>
+  </dialog>
+
+  <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title">
+    <div class="dialog-shell"><header class="dialog-header"><div><span id="history-eyebrow" class="eyebrow">LOOKING BACK</span><h2 id="history-title">History</h2></div><button class="icon-button" type="button" data-dismiss="history-dialog" aria-label="Close history">×</button></header><div id="history-content" class="dialog-body history-content"></div><footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="history-dialog">Close</button></footer></div>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" class="form-dialog">
+    <form id="confirm-form" class="dialog-shell"><header class="dialog-header"><h2 id="confirm-title">Delete task?</h2></header><div class="dialog-body"><p id="confirm-note" class="dialog-note"></p><p id="confirm-error" class="form-error" role="alert" hidden></p></div><footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="confirm-dialog">Keep it</button><button class="button danger" type="submit">Delete</button></footer></form>
+  </dialog>
+  <noscript><p class="notice">Enable JavaScript to use your local project board.</p></noscript>
+</body>
+</html>

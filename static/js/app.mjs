@@ -1,0 +1,458 @@
+import { api, createStore } from "./api.mjs";
+import { el, icon, createMenu, openDialog, showError, submitDialog } from "./ui.mjs";
+import { COLUMNS, PRIORITIES, KINDS, STRESS_LEVELS, QUESTIONS, hasTaskFilters, stageName, moveQuestions, questionsFor, questionField, readChecks, transitionAllowed, transitionHint, transitionTargets, todayTaskIds, todayRelated, todayStress, todayBandwidth, todayEntry, visibleTaskIds, fieldName, canAddSubtask } from "./workflow.mjs";
+import { createBoard, statusLabel } from "./board.mjs";
+import { createTaskDetail } from "./task-detail.mjs";
+import { createCheckTooltips } from "./check-tooltip.mjs?v=compact-progress";
+import { historyRows, historyTable } from "./history.mjs";
+import { scopeSummary } from "./scope.mjs";
+import { createProjectTabSorting } from "./project-tabs.mjs";
+import { createGantt } from "./gantt.mjs";
+
+const $ = (id) => document.getElementById(id);
+const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
+function stored(key) { try { return localStorage.getItem(key); } catch { return null; } }
+function remember(key, value) { try { localStorage.setItem(key, value); } catch { /* Storage preferences are optional; task data lives on the server. */ } }
+const store = createStore();
+let view = stored("proj_kanban_view") === "gantt" ? "gantt" : "board";
+let currentId = stored(KEYS.project), showBacklog = stored(KEYS.backlog) !== "closed", showArchived = stored(KEYS.archive) === "open";
+let folded = stored(KEYS.today) !== "open", mobileStatus = stored(KEYS.status) || "todo";
+if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "todo";
+let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null;
+const filters = { query: "", priority: "", stress: "", attention: "", scope: "" };
+$('priority-filter').replaceChildren(el("option", { value: "" }, ["All priorities"]), ...PRIORITIES.map((item) => el("option", { value: item.id }, [`${item.label} priority`])));
+$("stress-filter").replaceChildren(el("option", { value: "" }, ["All stress levels"]), el("option", { value: "high-plus" }, ["High stress · 6–10"]), ...STRESS_LEVELS.map((item, index) => el("option", { value: item.id }, [`${item.label} · ${["0–3", "4–5", "6–8", "9–10"][index]}`])));
+$("attention-filter").replaceChildren(el("option", { value: "" }, ["All attention"]), ...KINDS.map((item) => el("option", { value: item.id, title: item.hint }, [item.label])));
+$("scope-filter").replaceChildren(...[
+  ["", "All scope states"], ["pending", "Awaiting alignment"], ["recorded", "Alignment recorded"],
+  ["history", "Changes / history"], ["none", "No changes / history"],
+].map(([value, label]) => el("option", { value }, [label])));
+function clearFilters() {
+  for (const key of Object.keys(filters)) { filters[key] = ""; $(key === "query" ? "search" : `${key}-filter`).value = ""; }
+}
+const project = () => store.project(currentId);
+
+function notify(error = null, retry = null) {
+  const node = $("message");
+  node.replaceChildren();
+  node.hidden = !error;
+  if (!error) return;
+  node.append(el("span", {}, [error.message || String(error)]));
+  if (retry) {
+    const button = el("button", { class: "text-button", type: "button" }, ["Retry"]);
+    button.addEventListener("click", () => safe(retry));
+    node.append(button);
+  }
+}
+async function safe(action) { try { return await action(); } catch (error) { notify(error); return false; } }
+const menu = createMenu($("context-menu"));
+createCheckTooltips();
+const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onQuickAdd: async (title, projectId) => {
+  await store.mutate("/api/tasks", { method: "POST", body: { project_id: projectId, title, status: "backlog" } });
+  if (currentId === projectId) { clearFilters(); reveal("backlog"); }
+}, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
+const detail = createTaskDetail({ store, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onDelete: openDeleteTask, onHistory: showTaskHistory });
+const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
+for (const mode of ["board", "gantt"]) $("view-" + mode).addEventListener("click", () => {
+  if (gantt.busy) return;
+  view = mode; remember("proj_kanban_view", mode); render();
+});
+
+function applyFold() {
+  $("today-content").hidden = folded;
+  $("today-panel").classList.toggle("is-folded", folded);
+  $("fold-today").setAttribute("aria-expanded", String(!folded));
+  $("fold-today").setAttribute("aria-label", folded ? "Expand today focus" : "Collapse today focus");
+  $("fold-today").replaceChildren(icon("chevron"));
+  $("fold-today").style.transform = folded ? "rotate(180deg)" : "";
+}
+
+function render() {
+  if (!project()) currentId = store.state.projects[0]?.id || null;
+  const current = project();
+  $("board-workspace").hidden = view !== "board";
+  $("gantt-workspace").hidden = view !== "gantt";
+  $("board-column-switches").hidden = view !== "board";
+  $("mobile-status").hidden = view !== "board";
+  $("view-board").setAttribute("aria-pressed", String(view === "board"));
+  $("view-gantt").setAttribute("aria-pressed", String(view === "gantt"));
+  remember(KEYS.project, currentId || "");
+  document.title = current ? `${current.name} · Project board` : "Project board";
+  const tasks = current?.tasks || [];
+  const active = tasks.filter((task) => !["done", "archived"].includes(task.status));
+  const blocked = tasks.filter((task) => task.status === "blocked").length;
+  const planned = todayTaskIds(current);
+  const matches = visibleTaskIds(tasks, filters).size;
+  $("clear-filters").hidden = !hasTaskFilters(filters);
+  $("project-summary").textContent = current ? `${active.length} open task${active.length === 1 ? "" : "s"} · ${blocked} blocked · ${planned.size} for today${hasTaskFilters(filters) ? ` · ${matches} shown (including parent context)` : ""}` : "A little space to see what matters.";
+  const tabs = $("project-tabs"), scroll = tabs.scrollLeft;
+  tabs.replaceChildren();
+  for (const item of store.state.projects) {
+    const tab = el("button", { type: "button", class: "project-tab", draggable: "true", "data-project-id": item.id, "aria-current": item.id === currentId ? "page" : null, title: `${item.name} · Drag to reorder (Alt + ← / →)` }, [icon("folder", 14), el("span", {}, [item.name])]);
+    tabs.append(tab);
+  }
+  tabs.scrollLeft = scroll;
+  $("project-menu-button").disabled = !current;
+  $("toggle-backlog").setAttribute("aria-pressed", String(showBacklog));
+  $("toggle-archive").setAttribute("aria-pressed", String(showArchived));
+  $("backlog-count").textContent = tasks.filter((task) => task.status === "backlog").length;
+  $("archive-count").textContent = tasks.filter((task) => task.status === "archived").length;
+  $("mobile-status").value = mobileStatus;
+  $("today-panel").hidden = !current;
+  $("today-count").textContent = planned.size;
+  const stress = todayStress(current);
+  const stressHint = stress.total ? `${STRESS_LEVELS.map((level, index) => `${level.label}: ${stress.counts[index]}`).join(" · ")} · Average ${stress.average}/10 · Pending Today entries only; high stress means 6–10` : "No pending Today tasks";
+  $("today-stress").replaceChildren(
+    stress.total ? el("span", { class: "stress-distribution", role: "img", "aria-label": stressHint, title: stressHint }, STRESS_LEVELS.map((level, index) => el("span", { class: `stress-segment stress-${level.id}`, style: `width:${stress.counts[index] / stress.total * 100}%` }))) : null,
+    el("span", { title: stressHint }, [stress.total ? `High stress ${stress.high}/${stress.total} · ${stress.percent}%` : "No pending tasks"]),
+  );
+  $("today-subtitle").textContent = current?.plate?.closed ? "Finished · Start again when ready" : "Drag here to plan · Tasks keep their status";
+  const bandwidth = todayBandwidth(store.state.projects, store.state.settings?.daily_bandwidth ?? 6);
+  $("today-bandwidth").replaceChildren(
+    el("span", { class: "bandwidth-track", "aria-hidden": "true" }, [el("span", { style: `width:${Math.min(100, bandwidth.percent)}%` })]),
+    el("span", {}, [`Bandwidth ${bandwidth.used}/${bandwidth.capacity}h · ${bandwidth.percent}% · ${bandwidth.over ? `${-bandwidth.remaining}h over` : `${bandwidth.remaining}h left`}${bandwidth.missing ? ` · ${bandwidth.missing} unallocated` : ""}`]),
+  );
+  $("today-bandwidth").classList.toggle("is-over", bandwidth.over);
+  $("today-bandwidth").title = "Shared daily allocation across all projects. Completed tasks keep their allocation until removed; entries without hours are unallocated.";
+  $("finish-today").hidden = !current || Boolean(current.plate?.closed);
+  $("reopen-today").hidden = !current?.plate?.closed;
+  board.render({ project: current, rules: store.workflow, filters, showBacklog, showArchived, mobileStatus });
+  if (view === "gantt") gantt.render({ project: current, filters, rules: store.workflow });
+  applyFold();
+}
+
+function reveal(status) {
+  mobileStatus = status;
+  remember(KEYS.status, status);
+  if (status === "backlog") { showBacklog = true; remember(KEYS.backlog, "open"); }
+  if (status === "archived") { showArchived = true; remember(KEYS.archive, "open"); }
+  render();
+}
+
+function rootsCount(status, excluding = null) { return (project()?.tasks || []).filter((task) => task.status === status && !task.parent_id && task.id !== excluding).length; }
+function focusCard(id) { if (id) document.querySelector(`.card[data-task-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); }
+
+function openCreate(mode, options = {}) {
+  if (mode === "task" && !project()) return;
+  createAction = { mode, projectId: currentId, ...options };
+  $("create-form").reset();
+  showError("create-error");
+  const rename = mode === "rename", isProject = mode === "project" || rename, child = Boolean(options.parentId);
+  $("create-checks").hidden = isProject || child;
+  $("create-checks").replaceChildren(...(isProject || child ? [] : questionsFor("backlog", store.workflow).map((item) => questionField(item, "", { required: true }))));
+  $("create-title").textContent = rename ? "Rename project" : isProject ? "New project" : child ? "New subtask" : "New task";
+  $("create-field-label").firstChild.textContent = isProject ? "Project name" : "What needs to happen?";
+  $("create-name").maxLength = isProject ? 80 : 200;
+  $("create-name").value = rename ? project().name : "";
+  $("create-submit").textContent = rename ? "Save name" : isProject ? "Create project" : child ? "Create subtask" : "Create task";
+  $("create-note").textContent = isProject ? "A space for a project, a theme, or your own rhythm." : child ? `It stays with its parent in ${stageName(store.task(options.parentId).status)}.` : "It starts in Backlog. Shape it when you're ready.";
+  openDialog("create-dialog");
+  $("create-name").focus();
+}
+
+$("create-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const action = createAction, name = $("create-name").value.trim();
+  submitDialog(event.currentTarget, "create-error", async () => {
+    if (!name) throw new Error("Please give it a name.");
+    if (action.mode === "project") {
+      const next = await store.mutate("/api/projects", { method: "POST", body: { name } });
+      currentId = next.projects.at(-1).id;
+      clearFilters(); render();
+    } else if (action.mode === "rename") await store.mutate(`/api/projects/${encodeURIComponent(action.projectId)}`, { method: "PATCH", body: { name } });
+    else {
+      const status = action.parentId ? store.task(action.parentId).status : "backlog";
+      const checks = action.parentId ? {} : readChecks(event.currentTarget);
+      if (!action.parentId && (!checks.pain || !checks.value)) throw new Error("Please answer Pain and Value.");
+      const next = await store.mutate("/api/tasks", { method: "POST", body: { project_id: action.projectId, title: name, status, parent_id: action.parentId || null, checks } });
+      const createdId = next.projects.find((item) => item.id === action.projectId).tasks.at(-1).id;
+      clearFilters();
+      if (action.parentId) board.expand(action.parentId);
+      reveal(status);
+      return createdId;
+    }
+  }, focusCard);
+});
+
+function openMove(id, status, options = {}) {
+  const task = store.task(id);
+  if (!task || task.status === status) return;
+  if (!transitionAllowed(task.status, status, store.workflow)) throw new Error(transitionHint(task.status, status) || `That move is not available from ${stageName(task.status)}.`);
+  moveAction = { id, status, ...options };
+  $("move-form").reset(); showError("move-error");
+  $("move-title").textContent = task.title;
+  $("move-note").textContent = [options.removeToday ? "This also removes it from today focus." : "", (project().tasks || []).some((item) => item.parent_id === id) ? "Its subtasks move with it." : ""].filter(Boolean).join(" ");
+  $("move-note").hidden = !$("move-note").textContent;
+  $("move-route").replaceChildren(statusLabel(task.status), icon("arrow", 16), statusLabel(status));
+  $("move-context").replaceChildren();
+  if (status === "done") {
+    $("move-context").append(el("h3", {}, ["Delivery reference"]), reviewFields(["class", "who", "scope", "deliverable", "criteria", "pain", "value"].map((id) => [fieldName(id), id === "class" ? QUESTIONS.todo[0].options.find(([value]) => value === task.checks?.class)?.[1] || "Not defined — explain this gap in Verify" : task.checks?.[id] || "Not defined — explain this gap in Verify"])), el("p", { class: "field-hint" }, ["Verify delivery against these definitions; explain the actual outcome in Fit and the follow-up in Next."]));
+    const agreementSummary = scopeSummary(task);
+    if (agreementSummary.pending) $("move-context").append(el("p", { class: "scope-warning" }, [`${agreementSummary.label}. This reminder does not block delivery.`]));
+    const unfinished = project().tasks.filter((child) => child.parent_id === id && !["done", "archived"].includes(child.status));
+    if (unfinished.length) $("move-context").append(el("p", { class: "field-hint" }, [`Unfinished subtasks: ${unfinished.map((child) => child.title).join(" · ")}. They follow the existing parent status rules; review their outcomes before delivering.`]));
+  }
+  const questions = moveQuestions(task, status, store.workflow, store.state.settings);
+  $("move-fields").replaceChildren(...questions.map((item) => questionField(item, task.checks?.[item.id] || "", { required: true })));
+  if (!questions.length) $("move-fields").append(el("p", { class: "field-hint" }, ["Ready to move. Existing answers stay with this task."]));
+  openDialog("move-dialog");
+  $("move-fields").querySelector("textarea, input, select")?.focus();
+}
+
+$("move-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const action = moveAction, checks = readChecks(event.currentTarget);
+  submitDialog(event.currentTarget, "move-error", async () => {
+    if (Object.values(checks).some((value) => !value)) throw new Error("Please answer the remaining questions before moving.");
+    // Capture the move, but don't write it before the Today entry is also confirmed.
+    if (action.addToday) return { ...action, checks };
+    if (action.removeToday) await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/unplate`, { method: "POST", body: { new_status: action.status, checks } });
+    else {
+      const params = new URLSearchParams({ new_status: action.status, parent_id: action.parentId || "", index: String(action.index ?? rootsCount(action.status, action.id)) });
+      await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/move?${params}`, { method: "POST", body: { checks } });
+    }
+    reveal(action.status);
+    return { id: action.id };
+  }, (result) => { moveAction = null; if (result.addToday) safe(() => openToday(result.id, { status: result.status, checks: result.checks })); else focusCard(result.id); });
+});
+$("move-dialog").addEventListener("close", () => {
+  if (!$("move-dialog").open) moveAction = null;
+});
+
+async function openToday(id, options = {}) {
+  const task = store.task(id);
+  if (!task || !options.edit && todayTaskIds(project()).has(id)) return;
+  if (task.status === "archived") throw new Error("Archived tasks stay off today focus.");
+  if (project().plate?.closed) throw new Error("Start today again before adding tasks.");
+  const status = options.status || task.status, checks = options.checks || {};
+  if (task.parent_id && status !== task.status) throw new Error("A subtask keeps its parent's status in Today.");
+  if (status === "archived" || !transitionAllowed(task.status, status, store.workflow)) throw new Error(transitionHint(task.status, status) || "That move is not available for today focus.");
+  const related = options.edit ? [] : todayRelated(project(), task), capacityCheck = store.state.settings?.plate_check !== false;
+  todayAction = { id, status, checks, edit: Boolean(options.edit), capacityCheck, related, replaceRelated: related.length > 0 };
+  $("today-form").reset(); showError("today-error");
+  $("today-form").elements.bandwidth.value = options.edit ? todayEntry(project(), id)?.bandwidth ?? "" : "";
+  $("today-dialog-title").textContent = options.edit ? "Adjust bandwidth" : "Add to today";
+  $("today-submit").textContent = options.edit ? "Save bandwidth" : "Add to today";
+  $("replace-related-label").hidden = !related.length;
+  $("today-form").elements.replace_related.required = related.length > 0;
+  $("replace-related-text").textContent = `Replace ${related.map((item) => `“${item.title}”`).join(", ")} in Today with this ${task.parent_id ? "subtask" : "task"}. Their task data and parent relationships stay unchanged.`;
+  $("today-task-name").textContent = `Allocate today's hours for “${task.title}”. ${status === task.status ? `It keeps its ${stageName(task.status)} status.` : `Confirming also moves it to ${stageName(status)}. Until then, nothing changes.`} This allocation belongs to the Today entry, not to the task's permanent notes.`;
+  $("force-entry-label").hidden = !capacityCheck || !store.state.settings?.plate_force;
+  refreshTodayCapacity();
+  openDialog("today-dialog");
+  $("today-form").elements.bandwidth.focus();
+}
+async function removeToday(id) {
+  if (!todayTaskIds(project()).has(id)) return;
+  await store.mutate(`/api/tasks/${encodeURIComponent(id)}/unplate`, { method: "POST", body: {} });
+}
+function refreshTodayCapacity() {
+  if (!todayAction) return;
+  const action = todayAction;
+  const bandwidth = todayBandwidth(store.state.projects, store.state.settings?.daily_bandwidth ?? 6, action.edit ? [action.id] : action.related.map((task) => task.id));
+  const hours = Number($("today-form").elements.bandwidth.value) || 0;
+  $("today-capacity").textContent = `Across all projects: ${bandwidth.used}h already allocated · ${bandwidth.remaining}h available · ${Math.round((bandwidth.used + hours) * 1e10) / 1e10}/${bandwidth.capacity}h after this allocation.${bandwidth.missing ? ` ${bandwidth.missing} existing entries still need hours.` : ""}`;
+}
+$("today-form").elements.bandwidth.addEventListener("input", refreshTodayCapacity);
+$("today-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const fields = event.currentTarget.elements;
+  const action = todayAction, body = { bandwidth: Number(fields.bandwidth.value), force: fields.force.checked && Boolean(store.state.settings?.plate_force), new_status: action.status, checks: action.checks, replace_related: fields.replace_related.checked };
+  submitDialog(event.currentTarget, "today-error", async () => {
+    if (action.replaceRelated && !body.replace_related) throw new Error("Confirm replacing the related Today entries first.");
+    if (!Number.isFinite(body.bandwidth) || body.bandwidth <= 0) throw new Error("Allocate a positive number of hours.");
+    await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/plate`, { method: action.edit ? "PATCH" : "POST", body });
+    folded = false; remember(KEYS.today, "open"); reveal(action.status);
+  });
+});
+
+async function handleDrop(plan) {
+  const task = store.task(plan.id);
+  if (!task) return;
+  if (plan.status !== task.status) return openMove(task.id, plan.status, plan);
+  if (plan.addToday) return openToday(task.id);
+  if (plan.removeToday) return removeToday(task.id);
+  if (plan.destination === "today") return;
+  const params = new URLSearchParams({ new_status: task.status, parent_id: plan.parentId || "", index: String(plan.index ?? rootsCount(task.status, task.id)) });
+  await store.mutate(`/api/tasks/${encodeURIComponent(task.id)}/move?${params}`, { method: "POST", body: {} });
+}
+
+function openTaskMenu(id, anchor) {
+  const task = store.task(id);
+  if (!task) return;
+  const planned = todayTaskIds(project()).has(id);
+  const item = (label, name, run, extra = {}) => ({ label, icon: name, run, onError: notify, ...extra });
+  const items = [item("Open details", "edit", () => detail.open(id))];
+  if (task.status !== "archived") items.push(item(planned ? "Remove from today" : "Add to today", "sun", () => planned ? removeToday(id) : openToday(id)));
+  if (planned) items.push(item("Adjust bandwidth", "edit", () => openToday(id, { edit: true })));
+  items.push({ separator: true }, { caption: "Next steps" });
+  for (const column of transitionTargets(task.status, store.workflow)) items.push(item(column.id === "blocked" ? "Mark blocked" : `Move to ${column.name}`, "arrow", () => openMove(id, column.id)));
+  items.push({ separator: true });
+  const children = project().tasks.filter((child) => child.parent_id === id);
+  const gone = new Set([id, ...children.map((child) => child.id)]);
+  const impacted = (project().milestones || []).filter((m) => m.task_ids?.some((taskId) => gone.has(taskId)));
+  if (canAddSubtask(task)) items.push(item("Add a subtask", "plus", () => openCreate("task", { parentId: id })));
+  if (task.parent_id) items.push(item("Make top-level task", "folder", () => handleDrop({ id, status: task.status, parentId: null, index: rootsCount(task.status, id) })));
+  if (canAddSubtask(task) && !children.length && project().tasks.some((candidate) => !candidate.parent_id && candidate.id !== id && candidate.status === task.status)) items.push(item("Make a subtask…", "folder", () => openOrganize(id)));
+  items.push(item("View change history", "history", () => showTaskHistory(id)), item("Delete task…", "trash", () => openDeleteTask(id), { danger: true }));
+  menu.open(anchor, items);
+}
+
+function openOrganize(id) {
+  const task = store.task(id);
+  organizeAction = id;
+  $("organize-form").reset(); showError("organize-error");
+  $("organize-note").textContent = `“${task.title}” will stay in ${stageName(task.status)} and follow its parent's future moves. If both parent and child are in Today, only one reference will remain.`;
+  $("organize-form").elements.parent_id.replaceChildren(el("option", { value: "" }, ["Choose a parent…"]), ...project().tasks.filter((candidate) => !candidate.parent_id && candidate.id !== id && candidate.status === task.status).map((candidate) => el("option", { value: candidate.id }, [candidate.title])));
+  openDialog("organize-dialog");
+}
+$("organize-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const id = organizeAction, parentId = event.currentTarget.elements.parent_id.value;
+  submitDialog(event.currentTarget, "organize-error", () => handleDrop({ id, status: store.task(id).status, parentId, index: project().tasks.filter((task) => task.parent_id === parentId && task.id !== id).length }), () => { board.expand(parentId); focusCard(id); });
+});
+
+function openDeleteTask(id) {
+  const task = store.task(id);
+  if (!task) return;
+  const children = project().tasks.filter((child) => child.parent_id === id);
+  deleteAction = { path: `/api/tasks/${encodeURIComponent(id)}` };
+  $("confirm-title").textContent = "Delete this task?";
+  $("confirm-note").textContent = `“${task.title}”${children.length ? ` and its ${children.length} subtask${children.length === 1 ? "" : "s"}` : ""} will be deleted.${impacted.length ? ` References will be removed from: ${impacted.map((m) => m.title).join(" · ")}. Review those milestone criteria afterwards.` : ""} This cannot be undone; you can create a backup in Settings first.`;
+  showError("confirm-error"); openDialog("confirm-dialog");
+}
+function openDeleteProject() {
+  const current = project();
+  if (!current) return;
+  deleteAction = { path: `/api/projects/${encodeURIComponent(current.id)}` };
+  $("confirm-title").textContent = "Delete this project?";
+  $("confirm-note").textContent = `“${current.name}” and all its tasks and milestones will be deleted. This cannot be undone; you can create a backup in Settings first.`;
+  showError("confirm-error"); openDialog("confirm-dialog");
+}
+$("confirm-form").addEventListener("submit", (event) => { event.preventDefault(); const action = deleteAction; submitDialog(event.currentTarget, "confirm-error", () => store.mutate(action.path, { method: "DELETE" })); });
+
+function showTaskHistory(id, field = null) {
+  const task = store.task(id);
+  if (!task) return;
+  const rows = historyRows(task.action_log, field);
+  $("history-eyebrow").textContent = task.title;
+  $("history-title").textContent = field ? `${fieldName(field)} · history` : "Change history";
+  const content = $("history-content");
+  content.replaceChildren(el("p", { class: "dialog-note" }, ["Saved changes, newest first. Autosave keeps the data safe; finishing an editing session records its net changes here."]));
+  content.append(historyTable(rows));
+  if (!field && task.scope_shifts?.length) {
+    content.append(el("h3", {}, ["Scope notes"]));
+    for (const shift of task.scope_shifts) content.append(el("article", { class: "review" }, [el("h3", {}, [shift.at || "Scope change"]), reviewFields([["Change", shift.change], ["Trade-off", shift.trade], ["Approved by", shift.confirm]])]));
+  }
+  openDialog("history-dialog");
+}
+
+function reviewFields(fields) { return el("dl", {}, fields.flatMap(([label, value]) => [el("dt", {}, [label]), el("dd", {}, [value || "No note"]) ])); }
+function showReviews() {
+  const current = project();
+  if (!current) return;
+  $("history-eyebrow").textContent = current.name;
+  $("history-title").textContent = "Today · review history";
+  const content = $("history-content"); content.replaceChildren();
+  const reviews = [...(current.plate?.reviews || [])].sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  if (!reviews.length) content.append(el("p", { class: "focus-empty" }, ["No reviews yet. Finish today to save your first small reflection."]));
+  for (const review of reviews) content.append(el("article", { class: "review" }, [el("h3", {}, [review.at || "Review"]), reviewFields([["Agreed", review.agree], ["Still open", review.open], ["Watch next", review.watch]])]));
+  const entries = current.plate?.entries || [];
+  if (entries.length) {
+    const history = el("details", { class: "review" }, [el("summary", {}, ["Task entry history"])]);
+    for (const entry of entries) {
+      const title = current.tasks.find((task) => task.id === entry.task_id)?.title || `Deleted task · ${entry.task_id}`;
+      history.append(el("article", { class: "review" }, [el("h3", {}, [title]), reviewFields([["Added", entry.at], ["Left", entry.active ? "Still in today focus" : entry.left_at || "Closed"], ["Bandwidth", entry.bandwidth == null ? "Not allocated" : `${entry.bandwidth}h`], ["Legacy capacity", entry.fit], ["Legacy conflict", entry.conflict], ["Legacy risk", entry.start], ["Over-capacity consent", entry.forced ? "Yes" : "No"], ...(entry.bandwidth_log || []).map((row) => [row.at, `${row.origin ?? "Unallocated"} → ${row.new}h`])])]));
+    }
+    content.append(history);
+  }
+  openDialog("history-dialog");
+}
+
+$("finish-today").addEventListener("click", () => { $("finish-form").reset(); showError("finish-error"); openDialog("finish-dialog"); });
+$("finish-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const fields = event.currentTarget.elements, id = currentId, body = { agree: fields.agree.value.trim(), open: fields.open.value.trim(), watch: fields.watch.value.trim() };
+  submitDialog(event.currentTarget, "finish-error", () => store.mutate(`/api/projects/${encodeURIComponent(id)}/plate/close`, { method: "POST", body }));
+});
+$("reopen-today").addEventListener("click", () => safe(() => store.mutate(`/api/projects/${encodeURIComponent(currentId)}/plate/open`, { method: "POST" })));
+$("open-reviews").addEventListener("click", showReviews);
+$("fold-today").addEventListener("click", () => { folded = !folded; remember(KEYS.today, folded ? "closed" : "open"); applyFold(); });
+$("today-panel").querySelector(".focus-header").addEventListener("click", (event) => {
+  // Folding replaces the arrow icon before the click bubbles to the header.
+  if (event.composedPath().some((node) => node instanceof HTMLButtonElement)) return;
+  $("fold-today").click();
+});
+$("today-panel").addEventListener("dragover", () => { if (folded) { folded = false; remember(KEYS.today, "open"); applyFold(); } });
+
+function openSettings() {
+  const fields = $("settings-form").elements, settings = store.state.settings || {};
+  fields.gate_mode.value = settings.gate_mode || "required";
+  fields.daily_bandwidth.value = settings.daily_bandwidth ?? 6;
+  fields.plate_check.checked = settings.plate_check !== false;
+  fields.plate_force.checked = Boolean(settings.plate_force);
+  $("backup-result").textContent = ""; showError("settings-error");
+  openDialog("settings-dialog");
+}
+$("settings-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const fields = event.currentTarget.elements, body = { daily_bandwidth: Number(fields.daily_bandwidth.value), gate_mode: fields.gate_mode.value, plate_check: fields.plate_check.checked, plate_force: fields.plate_force.checked };
+  submitDialog(event.currentTarget, "settings-error", () => store.mutate("/api/settings", { method: "PATCH", body }));
+});
+$("backup-button").addEventListener("click", async () => {
+  $("backup-button").disabled = true; showError("settings-error");
+  try { const result = await api("/api/backup", { method: "POST" }); $("backup-result").textContent = `Backup saved: ${result.file}`; }
+  catch (error) { showError("settings-error", error.message); }
+  finally { $("backup-button").disabled = false; }
+});
+
+$("backlog-icon").append(icon("folder", 14));
+$("archive-icon").append(icon("archive", 14));
+$("new-project-button").addEventListener("click", () => openCreate("project"));
+$("open-settings").replaceChildren(icon("settings"));
+$("open-settings").addEventListener("click", openSettings);
+$("project-menu-button").replaceChildren(icon("more"));
+$("project-menu-button").addEventListener("click", (event) => menu.open(event.currentTarget, [
+  { label: "Rename project", icon: "edit", run: () => openCreate("rename"), onError: notify },
+  { label: "Review history", icon: "history", run: showReviews },
+  { separator: true }, { label: "Delete project…", icon: "trash", danger: true, run: openDeleteProject },
+]));
+createProjectTabSorting({ tabs: $("project-tabs"), onMove: (id, index) => store.mutate(`/api/projects/${encodeURIComponent(id)}/move`, { method: "POST", body: { index } }), onError: notify });
+$("project-tabs").addEventListener("click", (event) => {
+  const tab = event.target.closest("[data-project-id]");
+  if (!tab || tab.dataset.projectId === currentId) return;
+  safe(async () => { if (detail.isOpen && !await detail.close()) return; menu.close(); currentId = tab.dataset.projectId; notify(); render(); });
+});
+// Keep the existing desktop gestures, but menus are now the primary visible route.
+$("project-tabs").addEventListener("dblclick", (event) => { if (event.target.closest('[aria-current="page"]')) openCreate("rename"); });
+$("project-tabs").addEventListener("contextmenu", (event) => { const tab = event.target.closest("[data-project-id]"); if (tab) { event.preventDefault(); currentId = tab.dataset.projectId; render(); $("project-menu-button").click(); } });
+$("toggle-backlog").addEventListener("click", () => { showBacklog = !showBacklog; remember(KEYS.backlog, showBacklog ? "open" : "closed"); if (!showBacklog && mobileStatus === "backlog") mobileStatus = "todo"; render(); });
+$("toggle-archive").addEventListener("click", () => { showArchived = !showArchived; remember(KEYS.archive, showArchived ? "open" : "closed"); if (!showArchived && mobileStatus === "archived") mobileStatus = "todo"; render(); });
+$("mobile-status").addEventListener("change", (event) => { mobileStatus = event.target.value; remember(KEYS.status, mobileStatus); render(); });
+$("search-icon").append(icon("search", 15));
+$("today-icon").append(icon("sun", 18));
+$("search").addEventListener("input", (event) => { filters.query = event.target.value; render(); });
+$("priority-filter").addEventListener("change", (event) => { filters.priority = event.target.value; render(); });
+for (const key of ["stress", "attention", "scope"]) {
+  $(`${key}-filter`).addEventListener("change", (event) => {
+    filters[key] = event.target.value;
+    render();
+  });
+}
+$("clear-filters").addEventListener("click", () => { clearFilters(); render(); });
+document.addEventListener("keydown", (event) => {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, textarea, select, dialog") || document.querySelector("dialog[open]")) return;
+  if (event.key === "/") { event.preventDefault(); $("search").focus(); }
+});
+
+document.addEventListener("click", (event) => { const button = event.target.closest("[data-dismiss]"); if (button) $(button.dataset.dismiss).close(); });
+for (const dialog of document.querySelectorAll("dialog:not(#task-detail)")) {
+  dialog.addEventListener("cancel", (event) => { if (dialog.querySelector('form[data-busy="true"]')) event.preventDefault(); });
+  dialog.addEventListener("click", (event) => { if (event.target === dialog && !dialog.querySelector('form[data-busy="true"]')) dialog.close(); });
+}
+store.subscribe(() => { menu.close(); notify(); render(); });
+async function boot() {
+  try { await store.load(); }
+  catch (error) { $("board").setAttribute("aria-busy", "false"); notify(error, boot); }
+}
+boot();
