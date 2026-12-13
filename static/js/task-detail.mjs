@@ -3,6 +3,7 @@ import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, s
 import { historyRows, historyTable } from "./history.mjs";
 import { createScopePanel } from "./scope-panel.mjs";
 import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from "./scope.mjs";
+import { associations } from "./schedule.mjs";
 
 const clone = (value) => structuredClone(value);
 const keyOf = (value) => JSON.stringify(value);
@@ -190,6 +191,9 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     ]);
     grid.addEventListener("input", refreshProgress);
     properties.append(grid);
+    const planningProject = store.state.projects.find((item) => item.tasks?.some((t) => t.id === id));
+    const linked = associations(planningProject, id);
+    properties.append(el("p", { class: "field-hint" }, [linked.length ? `Milestones: ${linked.map((item) => item.title).join(" · ")}` : "No milestone associations."]));
     refreshProgress();
     properties.append(el("label", {}, ["Notes", el("textarea", { name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description])]));
     const agreementIds = new Set(AGREEMENT_FIELDS);
@@ -305,13 +309,13 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       const state = detailCheckState(item, values[item.id], task, store.workflow);
       field.classList.toggle("missing-required", state.attention);
       hint.textContent = state.message;
-      hint.hidden = !state.attention;
+      hint.hidden = !state.attention || !state.message;
       for (const input of field.querySelectorAll("[data-check]")) {
         // Advisory only: never set native `required` or block save/close.
         input.setAttribute("aria-required", String(state.requirement.kind === "required"));
         input.setAttribute("aria-invalid", String(state.attention));
         input.setAttribute("aria-describedby", hint.id);
-        if (state.attention) input.dataset.tooltip = `${state.message} Saving and closing are not blocked.`;
+        if (state.attention && state.message) input.dataset.tooltip = `${state.message} Saving and closing are not blocked.`;
         else input.removeAttribute("data-tooltip");
       }
     };

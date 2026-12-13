@@ -39,6 +39,7 @@ const PATHS = {
   trash: ["M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"],
   edit: ["M14 5l5 5M4 20l5-1L21 7l-5-5L4 14Z"],
   check: ["M5 12l4 4L19 6"],
+  tasks: ["M9 6h12M9 12h12M9 18h12M3 5l1 1 2-2M3 11l1 1 2-2M3 17l1 1 2-2"],
   archive: ["M3 3h18v5H3ZM5 8v13h14V8M9 12h6"],
 };
 

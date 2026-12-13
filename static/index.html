@@ -28,8 +28,12 @@
 
     <main class="main">
       <div class="board-toolbar">
+        <div class="workspace-views" role="group" aria-label="Project view">
+          <button id="view-board" class="button quiet" type="button" aria-pressed="true">Board</button>
+          <button id="view-gantt" class="button quiet" type="button" aria-pressed="false">Gantt</button>
+        </div>
         <p id="project-summary" class="project-summary" aria-live="polite"></p>
-        <div class="view-switches" aria-label="Board columns">
+        <div id="board-column-switches" class="view-switches" aria-label="Board columns">
           <button id="toggle-backlog" class="button quiet column-switch" type="button" aria-label="Show or hide Backlog" title="Show or hide Backlog" aria-pressed="false"><span id="backlog-icon" aria-hidden="true"></span><span id="backlog-count" class="small-count">0</span></button>
           <button id="toggle-archive" class="button quiet column-switch" type="button" aria-label="Show or hide Archive" title="Show or hide Archive" aria-pressed="false"><span id="archive-icon" aria-hidden="true"></span><span id="archive-count" class="small-count">0</span></button>
         </div>
@@ -48,7 +52,8 @@
         </div>
       </div>
       <div id="message" class="notice" role="status" hidden></div>
-      <div class="board-scroll"><div id="board" class="board" aria-label="Project board" aria-busy="true"></div></div>
+      <div id="board-workspace" class="board-scroll"><div id="board" class="board" aria-label="Project board" aria-busy="true"></div></div>
+      <section id="gantt-workspace" class="gantt-workspace" aria-label="Project milestone planning" hidden></section>
 
       <section id="today-panel" class="focus-panel" aria-labelledby="today-title">
         <div class="focus-header">

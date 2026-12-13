@@ -65,6 +65,170 @@ svg { flex: none; vertical-align: middle; }
 .project-tabs[aria-busy="true"] .project-tab { cursor: progress; }
 .new-project { flex: none; }
 .main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.workspace-views { display: flex; flex: none; border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+.workspace-views .button { min-height: 26px; padding: 3px 7px; font-size: 11px; }
+.gantt-workspace { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; --label-width: 360px; }
+.gantt-workspace.gantt-compact { --label-width: 310px; }
+.gantt-compact .gantt-task-row { min-height: 52px; }
+.gantt-compact .gantt-group-row { min-height: 82px; }
+.gantt-compact .gantt-label { padding: 5px 7px; }
+.gantt-compact .gantt-bar, .gantt-compact .gantt-outside { top: 14px; }
+.gantt-compact .gantt-diamond { top: 22px; }
+.gantt-compact .gantt-collapse-hint { display: none; }
+.gantt-compact .gantt-task-title { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gantt-compact .gantt-task-text .planning-warning { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gantt-compact .gantt-group-text .gantt-criteria { -webkit-line-clamp: 1; }
+.gantt-toolbar [aria-pressed="true"] { background: #dde8d7; color: var(--accent-dark); box-shadow: inset 0 0 0 1px #8ea181; }
+.gantt-content { position: relative; width: max-content; min-width: 100%; }
+.gantt-feedback-row { display: flex; flex: none; gap: 8px; align-items: center; min-height: 20px; }
+.gantt-feedback-row .gantt-save-feedback { flex: 1; min-width: 0; }
+.gantt-feedback-row .button { min-height: 24px; padding: 2px 6px; font-size: 11px; }
+.gantt-toolbar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; flex: none; padding-bottom: 5px; }
+.gantt-toolbar .button { min-height: 28px; padding: 4px 8px; font-size: 12px; }
+.gantt-time-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; max-width: 100%; }
+.gantt-current-range { display: inline-flex; flex: none; align-items: center; gap: 5px; white-space: nowrap; }
+.gantt-toolbar .checkbox-field { margin-left: auto; font-size: 11px; }
+.gantt-scroll { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); scrollbar-width: thin; overscroll-behavior: contain; }
+.gantt-row { display: flex; width: max-content; min-width: 100%; min-height: 72px; border-bottom: 1px solid var(--line); }
+.gantt-group { position: relative; width: max-content; min-width: 100%; }
+.gantt-label { position: sticky; left: 0; z-index: 5; flex: 0 0 var(--label-width); width: var(--label-width); display: flex; align-items: center; gap: 5px; padding: 8px; background: var(--surface); border-right: 1px solid var(--line); }
+.gantt-axis { position: sticky; top: 0; z-index: 5; min-height: 53px; background: var(--soft); }
+.gantt-axis .gantt-label { background: var(--soft); font-size: 11px; }
+.gantt-axis-tick { position: absolute; top: 30px; font-size: 10px; color: var(--muted); white-space: nowrap; padding-left: 3px; }
+.gantt-axis-month { position: absolute; top: 7px; font-size: 11px; font-weight: 600; padding-left: 3px; white-space: nowrap; }
+.gantt-today-label { position: absolute; top: 29px; transform: translateX(-50%); padding: 1px 4px; background: #886f3c; color: white; border-radius: 3px; font-size: 10px; z-index: 3; }
+.gantt-lane { position: relative; flex: none; overflow: hidden; background: repeating-linear-gradient(to right, transparent 0, transparent calc(var(--day-width) - 1px), #eef0e9 calc(var(--day-width) - 1px), #eef0e9 var(--day-width)); }
+.gantt-today-line { position: absolute; top: 0; bottom: 0; width: 2px; background: #b39459; z-index: 1; pointer-events: none; }
+.gantt-milestone-line { position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); background: #789885; z-index: 2; pointer-events: none; }
+.milestone-achieved > .gantt-milestone-line { background: #688cb0; }
+.gantt-late-milestone > .gantt-milestone-line { background: #a45d48; }
+.gantt-group-row { min-height: 112px; background: #f4f6f0; }
+.gantt-group-row .gantt-label { background: #f4f6f0; flex-wrap: nowrap; align-items: flex-start; }
+.gantt-group-row .gantt-lane { background-color: #f4f6f0; }
+.gantt-group-text { flex: 1; min-width: 0; }
+.gantt-group-text strong { display: block; overflow-wrap: anywhere; font-size: 12px; }
+.gantt-group-text small, .gantt-task-text small { display: block; font-size: 10px; }
+.gantt-group-text .gantt-criteria { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.gantt-group-actions { display: flex; flex: none; gap: 2px; align-self: flex-start; margin-left: auto; padding-top: 3px; }
+.gantt-group-label .gantt-group-actions { position: absolute; right: 6px; top: 6px; padding-top: 0; }
+.gantt-group-label:has(.gantt-group-actions) .gantt-group-text strong { padding-right: 140px; }
+.gantt-group-actions .gantt-small-button { display: inline-flex; align-items: center; justify-content: center; width: 27px; min-height: 28px; border-radius: 6px; background: transparent; }
+.gantt-group-actions .gantt-small-button:hover { background: #dfe7d8; }
+.gantt-group-actions .gantt-small-button:focus-visible { outline: 2px solid var(--accent-dark); outline-offset: 2px; }
+.gantt-heading-actions .gantt-small-button { min-height: 28px; min-width: 28px; }
+.gantt-group-toggle { flex: 1; min-width: 0; align-self: stretch; padding: 4px; background: transparent; text-align: left; border-radius: 5px; }
+.gantt-group-toggle:hover { background: #e9ede3; }
+.gantt-group-toggle:focus-visible { outline: 2px solid var(--accent-dark); outline-offset: 2px; }
+.gantt-collapse-hint { margin-top: 5px; color: var(--muted); }
+.gantt-heading-actions { display: flex; gap: 5px; margin-left: auto; }
+.gantt-child-row .gantt-label { padding-left: 30px; }
+.gantt-child-row .gantt-task-text { border-left: 2px solid #ccd7c7; padding-left: 8px; }
+.gantt-child-row .gantt-task-title::before { content: "↳ "; color: var(--muted); }
+.gantt-summary-bar { cursor: pointer; border-width: 2px; }
+.milestone-settings-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.milestone-settings-actions .button { min-height: 42px; padding: 10px 12px; border-radius: 9px; background: var(--soft); text-align: left; }
+.milestone-settings-actions .button:hover { background: #e7ece2; }
+.milestone-settings-actions .danger-link { grid-column: 1 / -1; margin-top: 8px; color: var(--danger); background: #fcf0eb; }
+.planning-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.planning-summary strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 15px; }
+.planning-summary small { flex-basis: 100%; color: var(--muted); }
+.planning-status { padding: 4px 9px; border-radius: 20px; background: #edf0e6; color: var(--accent-dark); font-size: 11px; }
+.planning-status.is-complete { background: #e8eff7; color: #476784; }
+.planning-danger { background: var(--danger); color: white; }
+.planning-dialog { width: min(620px, calc(100vw - 32px)); }
+.planning-dialog .dialog-body { padding-top: 12px; padding-bottom: 24px; }
+.planning-dialog .planning-footer .dialog-actions { padding: 0; }
+.planning-dialog .planning-footer > p:empty { display: none; }
+.planning-dialog .planning-picker-row:has(input:checked) { background: #f0f5eb; border-color: #afc0a9; }
+.gantt-small-button { flex: none; padding: 2px 4px; border-radius: 4px; background: #e9ede3; color: var(--accent-dark); font-size: 10px; min-height: 23px; }
+.gantt-small-button:disabled { cursor: default; }
+.gantt-reference-handle { background: transparent; color: var(--muted); padding: 2px; font-size: 19px; cursor: grab; flex: none; }
+.gantt-task-text { flex: 1; min-width: 0; }
+.gantt-task-title { display: block; padding: 0; background: transparent; text-align: left; font-size: 12px; overflow-wrap: anywhere; }
+.gantt-task-title:hover { color: var(--accent-dark); text-decoration: underline; }
+.gantt-task-meta { font-size: 10px; color: var(--muted); }
+.gantt-task-meta .text-button { font-size: 10px; padding: 0; }
+.gantt-bar { position: absolute; top: 24px; z-index: 4; height: 25px; padding: 2px 8px; background: #e1e8df; color: #3d5946; border: 1px solid #afc0a9; border-radius: 5px; font-size: 10px; cursor: grab; touch-action: none; user-select: none; }
+.gantt-bar-text { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; height: 19px; white-space: nowrap; pointer-events: none; }
+.gantt-bar-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gantt-bar-progress { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+.gantt-narrow-bar .gantt-bar-text { width: 72px; padding: 0 4px; border-radius: 3px; background: #eef2ea; }
+.gantt-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; max-width: 100%; border-radius: 4px; background: #86a28744; pointer-events: none; }
+.gantt-dependency-port { position: absolute; top: -14px; z-index: 4; width: 12px; height: 12px; padding: 0; border: 2px solid #789885; border-radius: 50%; background: var(--surface); cursor: crosshair; opacity: .7; touch-action: none; }
+.gantt-dependency-head { left: -6px; }
+.gantt-dependency-tail { right: -6px; background: #789885; }
+.gantt-bar:hover .gantt-dependency-port, .gantt-bar:focus-within .gantt-dependency-port, .is-dependency-linking .gantt-dependency-port { opacity: 1; }
+.gantt-dependency-port:focus-visible { outline: 2px solid var(--accent-dark); outline-offset: 3px; }
+.is-dependency-linking .is-link-target { border-color: #367843; box-shadow: 0 0 0 4px #7cac7944; }
+.is-dependency-linking .is-link-target:hover { background: #7cac79; }
+.is-dependency-linking .is-link-invalid { opacity: .3; cursor: not-allowed; }
+.gantt-link-source { outline: 2px solid #789885; }
+.gantt-link-preview { stroke-dasharray: 4 3; }
+.gantt-bar.behind { background: #f3e4e0; border-color: #cba298; color: #8b4e43; }
+.gantt-bar.behind .gantt-bar-fill { background: #bb867444; }
+.gantt-bar.neutral { background: #e9ece8; border-color: #bdc4bc; color: var(--muted); }
+.gantt-resize { position: absolute; top: 0; bottom: 0; width: min(10px, 30%); z-index: 2; cursor: ew-resize; background: transparent; touch-action: none; }
+.gantt-resize-start { left: 0; }
+.gantt-resize-end { right: 0; }
+.gantt-bar.date-placeholder { border-style: dashed; background: #f4f5f1; color: var(--muted); }
+.date-placeholder .gantt-bar-fill { opacity: .2; }
+.gantt-diamond { position: absolute; top: 36px; z-index: 4; display: flex; align-items: center; justify-content: center; padding: 0; width: 26px; height: 32px; background: transparent; color: var(--accent-dark); font-size: 23px; cursor: ew-resize; touch-action: none; }
+.milestone-achieved .gantt-diamond { color: #688cb0; }
+.gantt-outside { position: absolute; left: 8px; top: 24px; display: block; width: fit-content; max-width: 270px; padding: 4px 7px; border: 1px dashed #b9c3b2; border-radius: 5px; color: var(--muted); background: #f4f6f0; font-size: 11px; }
+.planning-warning { color: #94693f; overflow-wrap: anywhere; }
+.gantt-task-pool { flex: none; max-height: min(38dvh, 340px); overflow: auto; padding: 8px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.gantt-task-pool > p { margin: 0 0 8px; }
+.task-pool-board { display: grid; grid-template-columns: repeat(var(--pool-columns), minmax(210px, 1fr)); width: max(100%, calc(var(--pool-columns) * 228px)); height: 250px; gap: 8px; }
+.task-pool-board .column { min-height: 0; }
+.task-pool-board .card { cursor: grab; }
+.task-pool-board .column-head { position: sticky; top: 0; background: var(--canvas); z-index: 1; }
+.gantt-drop-rail { display: none; position: absolute; top: 0; left: 0; right: 0; z-index: 10; gap: 6px; align-items: center; padding: 6px; overflow-x: auto; background: #eaf1e9; border-radius: 8px; box-shadow: 0 2px 8px #34363015; }
+.gantt-drop-rail > * { flex: none; }
+.is-reference-dragging .gantt-drop-rail { display: flex; }
+.gantt-save-feedback { flex: none; height: 18px; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: var(--accent-dark); }
+.gantt-group-drop-hint { display: none; position: absolute; z-index: 4; left: 8px; bottom: 4px; padding: 3px 7px; border-radius: 4px; background: #dcebd6; color: var(--accent-dark); pointer-events: none; font-size: 11px; }
+.gantt-group.planning-drop > .gantt-group-drop-hint { display: block; }
+.planning-source { opacity: .55; }
+.gantt-label[draggable="true"] { cursor: grab; }
+.just-associated .gantt-bar { animation: gantt-arrive .45s ease-out; }
+@keyframes gantt-arrive { from { opacity: .2; transform: translateY(-7px); } to { opacity: 1; transform: translateY(0); } }
+.gantt-empty { flex: none; color: var(--muted); margin: 4px 0 10px; font-size: 12px; }
+.gantt-empty-row { font-size: 11px; color: var(--muted); }
+.planning-drop { outline: 2px solid #789885; outline-offset: -2px; background-color: #eaf1e9 !important; }
+.gantt-gesture-preview { position: fixed; z-index: 100; max-width: min(320px, calc(100vw - 16px)); background: #344b3d; color: white; padding: 7px 10px; border-radius: 6px; pointer-events: none; font-size: 11px; box-shadow: 0 3px 10px #0002; overflow-wrap: anywhere; }
+.gantt-gesture-preview strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 4px; font-size: 12px; }
+.gantt-gesture-preview span { display: block; }
+.gantt-active-row .gantt-label { background: #dfeadd; box-shadow: inset 3px 0 #53755a; }
+.gantt-active-row .gantt-bar { outline: 2px solid #53755a; cursor: grabbing; }
+.gantt-task-row.has-risk .gantt-label { box-shadow: inset 3px 0 #ac6957; }
+.gantt-task-row.has-risk .planning-warning { color: #9c5140; }
+.gantt-risk-bar { border-color: #ad6957; box-shadow: 0 0 0 1px #ad695744; }
+.gantt-late-milestone > .gantt-group-row .gantt-label { box-shadow: inset 3px 0 #ac6957; }
+.gantt-late-milestone .gantt-diamond { color: #a45d48; }
+.gantt-dependencies { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; clip-path: inset(0 0 0 var(--label-width)); }
+.gantt-dependency-line, .gantt-dependency-arrow { fill: none; stroke: #8c9fa5; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.gantt-dependency-line.is-risk { stroke: #ad6957; stroke-dasharray: 4 3; }
+.gantt-dependency-arrow.is-risk { stroke: #ad6957; }
+.gantt-dependency-line.is-highlighted, .gantt-dependency-arrow.is-highlighted { stroke: #367843; stroke-width: 2.5; }
+.gantt-dependency-line.is-risk.is-highlighted, .gantt-dependency-arrow.is-risk.is-highlighted { stroke: #a34735; }
+.gantt-dependency-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+.gantt-dependency-hit:focus { outline: none; }
+.gantt-linked-task .gantt-bar { outline: 2px solid #789885; }
+.gantt-link-tooltip { position: fixed; z-index: 100; max-width: 270px; padding: 8px 10px; border-radius: 6px; background: #344b3d; color: white; font-size: 12px; pointer-events: none; overflow-wrap: anywhere; }
+.planning-picker-row:has(input[type="checkbox"]) { flex-direction: row; align-items: center; }
+.planning-fields { display: flex; flex-direction: column; gap: 12px; }
+.planning-fields h3, .planning-fields p { margin: 0; }
+.planning-fields label { display: flex; flex-direction: column; gap: 5px; }
+.planning-footer { flex: none; border-top: 1px solid var(--line); padding: 14px 22px; }
+.planning-footer .dialog-actions { justify-content: flex-end; }
+.planning-picker-list { display: flex; flex-direction: column; max-height: 42dvh; overflow: auto; gap: 5px; }
+.planning-fields .planning-picker-row { display: flex; flex-direction: row; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.planning-picker-row input { width: auto; flex: none; }
+.planning-picker-row small { display: block; color: var(--muted); font-size: 11px; }
+.milestone-manager-row { display: flex; align-items: center; gap: 5px; }
+.milestone-manager-row .planning-picker-row { flex: 1; min-width: 0; }
+@media (max-width: 900px) { .board-toolbar { flex-wrap: wrap; } .gantt-workspace { --label-width: 310px; } .gantt-workspace.gantt-compact { --label-width: 280px; } .gantt-group-actions { gap: 0; } .gantt-group-actions .gantt-small-button { width: 24px; } .gantt-group-label:has(.gantt-group-actions) .gantt-group-text strong { padding-right: 122px; } }
+@media (max-width: 600px) { .gantt-workspace { --label-width: 235px; } .gantt-workspace.gantt-compact { --label-width: 215px; } .gantt-label { gap: 3px; padding: 6px; flex-wrap: wrap; } .gantt-group-actions .gantt-secondary-action { display: none; } .gantt-group-actions .gantt-small-button { width: 22px; } .gantt-task-text { flex-basis: calc(100% - 25px); } .gantt-task-row { min-height: 110px; } .gantt-group-row { min-height: 145px; } .gantt-compact .gantt-task-row { min-height: 72px; } .gantt-compact .gantt-group-row { min-height: 112px; } .gantt-toolbar .checkbox-field { margin-left: 0; } }
 .board-toolbar { display: flex; flex: none; align-items: center; gap: 10px; padding: 7px 0 9px; }
 .notice { flex: none; }
 .view-switches, .board-filters { display: flex; flex: none; align-items: center; gap: 5px; }
@@ -466,4 +630,4 @@ dialog .choice-option { position: relative; display: inline-flex; cursor: pointe
   .review dd { margin-bottom: 8px; }
 }
 @media (max-width: 400px) { .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }

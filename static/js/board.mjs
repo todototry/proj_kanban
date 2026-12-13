@@ -270,6 +270,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
   }
 
   document.querySelector(".main").addEventListener("dragstart", (event) => {
+    if (!board.contains(event.target) && !todayPanel.contains(event.target)) return;
     const card = event.target.closest(".card");
     if (!card || event.target.closest("button, input, textarea, select, a")) { event.preventDefault(); return; }
     clearHints();

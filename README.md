@@ -16,7 +16,9 @@ HTML, API responses, and static UI assets are served with `Cache-Control: no-sto
 
 ## Using the workspace
 
+- **Milestone planning:** switch **Board / Gantt** within the current project. The **Milestones / tasks** header has separate **Manage** and **＋** actions; Manage also supports creation. Click a milestone information block to show/hide its tasks without hiding its basic information. Its upper-right **Settings** combines task selection, editing, completion, visibility, history and inline deletion confirmation in one content layer. Tasks sort by status then Start date, with indented children directly below their parent. Child dates automatically update the parent's earliest-start/latest-due envelope; parent summary bars are read-only. Drag task labels to **Independent schedule** to remove only their source milestone reference—no row × or manual reorder arrows. Task pool still supports association-only whole-card drops, and shared references retain one task and schedule. Undated tasks use honest placeholders; bars edit the original task dates. Completion hides milestones by default, without changing their tasks. See [Milestone planning and Gantt](docs/milestone-planning.md).
 - **Projects:** use the tabs to switch, New project to create, and the project menu to rename or delete. Drag tabs to reorder; the insertion line shows where to drop. The order is saved in `data.json` and survives refresh/restart without switching the active project. Keyboard: focus a tab and use Alt + Left/Right. Double-click rename remains available on desktop. Destructive actions require confirmation.
+- **Task dependencies:** in Gantt, drag a predecessor's right finish dot to a waiting task's left start dot, or click the two dots in that order. Arrows point into the waiting task; multiple incoming links are separated and date conflicts use dashed red lines with solid arrowheads. Hover a task or hover/focus a line to highlight its relationship. **Dependencies** opens a searchable multi-select picker for off-screen tasks too. Escape or an invalid drop saves nothing. Overlapping schedules move after the latest predecessor finish, preserving duration; removing links does not pull dates backward. Dependency operations do not add history entries; old link-operation and dependency-scheduling explanation entries are cleaned on load, without changing links, dates or other history.
 - **Tasks:** Backlog has two creation entries: its header plus opens a full form with required Pain/Value, and the input below its cards creates a title-only task with Enter (fill in Pain/Value later). Backlog is visible by default; the compact folder/archive switches control optional columns. On narrow screens, choose Backlog in the status selector to create a task.
 - **Finding work:** search titles, notes, Attention notes, ticket links, and stage answers; combine it with priority, stress, Attention and Scope filters. Stress uses the existing bands (0–3, 4–5, 6–8, 9–10), plus High stress (6–10). For example, combine High stress and Unclear to find concerns worth clarifying first. Filters apply to the current project's board and Today across workflow statuses; matching subtasks keep their parent visible for context and expand automatically. Clear filters resets every filter. Stress summaries and bandwidth still describe the full workload, not just filtered cards. `/` focuses search.
 - **Cards:** priority appears only as a colored left border, not repeated text. Cards show the title, Attention, due date and current-stage check tags. Completion is a thin shaded strip along the actual bottom border, with no extra percentage row. Green means on track/ahead, muted brick red means behind, and gray means dates are missing or invalid. Hover or keyboard-focus the edge for a single-line preview such as `Expected 50% · Current 60% · Δ +10pp`; positive/negative differences mean ahead/behind, and missing dates show `—`. Stress stays off cards. The top-left sun adds an unplanned task to Today; once planned, a blue-purple bottom-right Today badge replaces it and can remove the reference. Each board column scrolls independently.
@@ -67,7 +69,7 @@ Priority (Very high/High/Medium/Low), Attention (Normal/Challenge/Unclear/Align/
 
 Every task/subtask has independently editable completion progress in details (slider and number). New/legacy unfinished tasks default to 0%; legacy Delivering/Archived tasks default to 100%. Existing percentages are preserved. Moving to Delivering sets completion to 100%, including children; setting 100% manually does not bypass workflow checks or change status. Parents do not automatically average child percentages. The percentage does not imply value confirmation or follow-up is finished.
 
-Expected progress is a linear calendar-day estimate between start and due date, clamped to 0–100%; a 5-percentage-point tolerance prevents tiny deviations turning red. Past-due unfinished tasks with a valid schedule remain behind even within that tolerance. Missing, reversed, or same-day date ranges show neutral progress, not invented pace. This is a schedule hint, not a work-effort model. Entering In progress sets the start date if it is empty. Ticket links must use HTTP/HTTPS.
+Expected progress is a linear calendar-day estimate over the task's Start date / Due date, clamped to 0–100%; a 5-percentage-point tolerance prevents tiny deviations turning red. Past-due unfinished tasks with a valid schedule remain behind even within that tolerance. Missing, reversed, or same-day date ranges show neutral progress, not invented pace. Board and Gantt use the same dates. Entering In progress sets Start date if it is empty; editing only Due date does not invent a start. Date changes reject newly reversed ranges while unrelated edits to legacy reversed ranges remain available. Ticket links must use HTTP/HTTPS.
 
 Stress appears in details with a score, band label and band-colored slider: **0–3 Low (gray-teal), 4–5 Medium (blue), 6–8 High (amber), 9–10 Very high (muted purple)**. Hover or focus the Stress label for these score ranges. Stage-header bar previews show only the total and four compact bars with counts and percentages, without score ranges or average explanations. High-stress statistics combine the last two bands (6–10). Pressure is distinct from urgency and completion.
 
@@ -87,13 +89,15 @@ Stress appears in details with a score, band label and band-colored slider: **0�
 | `static/js/scope.mjs` / `scope-panel.mjs` | Shared agreement notice, optional alignment reflection and history |
 | `static/js/history.mjs` | Shared four-column Action log tables, ordering and agreement-only filtering |
 | `static/js/app.mjs` | Menus, forms and workspace coordination |
+| `static/js/schedule.mjs` | Pure calendar, schedule, reference projection and timing-risk rules |
+| `static/js/gantt.mjs` | Project-local timeline, task-pool cards, milestone display manager and association/date gestures |
 | `static/js/ui.mjs` | Small DOM, icon, dialog and menu helpers |
 
 ## Tests
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
-node --test tests/frontend.test.mjs tests/bandwidth.test.mjs tests/scope.test.mjs tests/project-tabs.test.mjs
+node --test tests/*.test.mjs
 ```
 
 Node is needed only for these frontend tests, not to run the board. Python regressions use temporary JSON files, not personal task data. Frontend tests cover workflow/filter behavior, Today grouping and drag intentions, fixed-choice answers, save snapshots, failed-save recovery, and write serialization.
@@ -106,6 +110,8 @@ For native DOM regressions and safe manual browser checks:
 
 Open http://127.0.0.1:12346/__tests__ for the automated browser results. Open http://127.0.0.1:12346/ to test real mouse dragging and responsive layouts. This server creates isolated temporary task data and never reads or writes personal `data.json`.
 
+For focused milestone/Gantt browser checks, open http://127.0.0.1:12346/__tests__/gantt-checks.html on that same isolated server.
+
 ## API
 
 | Method | Path | Purpose |
@@ -115,6 +121,10 @@ Open http://127.0.0.1:12346/__tests__ for the automated browser results. Open ht
 | POST / PATCH / DELETE | `/api/projects[/{id}]` | Create, rename, delete projects |
 | POST | `/api/projects/{id}/move` | Reorder a project with `{index}` (zero-based final position) |
 | POST / PATCH / DELETE | `/api/tasks[/{id}]` | Create, edit, delete tasks |
+| PUT | `/api/tasks/{id}/dependencies` | Save project-local predecessor links and forward date adjustments atomically; reject cycles/stale links |
+| POST | `/api/projects/{id}/milestones` | Create a project-local milestone |
+| PATCH / DELETE | `/api/projects/{id}/milestones/{milestone_id}` | Edit or delete a milestone, including ordered task references |
+| POST | `/api/projects/{id}/milestones/display` | Atomically select visible milestones with `{milestone_ids: [...]}` |
 | POST | `/api/tasks/{id}/move?new_status=&parent_id=&index=` | Move/nest/reorder; optional `{checks}` is validated atomically |
 | POST | `/api/tasks/{id}/scope` | Legacy scope-note/confirmation endpoint retained for compatibility |
 | POST | `/api/tasks/{id}/agreement` | Record optional alignment reflection with associated three-tag change history |

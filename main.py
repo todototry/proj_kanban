@@ -1,7 +1,4 @@
-"""Local kanban. One JSON file. Columns in one row.
-
-Gantt later can read started_at, estimate_hours, deadline, and updated_at.
-"""
+"""Local project board and milestone planning over one atomic JSON store."""
 
 from __future__ import annotations
 
@@ -57,7 +54,24 @@ def human_now() -> str:
     return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
 
 
+DEPENDENCY_LOG_FIELDS = {"predecessor_ids", "Dependency scheduling"}
+
+
+def remove_dependency_history(task: dict) -> int:
+    """Retire link-operation history without changing links, dates or other logs."""
+    history = task.get("action_log")
+    if not isinstance(history, list):
+        return 0
+    remaining = [row for row in history if not isinstance(row, dict) or row.get("field_name") not in DEPENDENCY_LOG_FIELDS]
+    removed = len(history) - len(remaining)
+    if removed:
+        task["action_log"] = remaining
+    return removed
+
+
 def log_change(task: dict, field: str, origin, new, when: str | None = None) -> None:
+    if field in DEPENDENCY_LOG_FIELDS:
+        return  # Link state is sufficient; do not recreate retired operation noise.
     old_text = "" if origin is None else str(origin)
     new_text = "" if new is None else str(new)
     if old_text == new_text:
@@ -125,6 +139,7 @@ def collect_ids(data: dict) -> set[str]:
     found: set[str] = set()
     for project in data["projects"]:
         found.add(project["id"])
+        found.update(item["id"] for item in project.get("milestones", []))
         for task in project.get("tasks", []):
             found.add(task["id"])
     return found
@@ -224,9 +239,89 @@ def read_state() -> dict:
 def update_state(mutator) -> dict:
     with LOCK:
         data = load_unlocked()
+        before = {task["id"]: (task.get("parent_id"), task.get("started_at"), task.get("deadline"))
+                  for project in data["projects"] for task in project.get("tasks", [])}
         mutator(data)
+        rollup_changed_schedules(data, before)
+        enforce_dependencies(data)
         save_unlocked(data)
         return data
+
+
+def rollup_changed_schedules(data: dict, before: dict) -> None:
+    """Publish child edits and parent date envelopes in the same atomic write."""
+    def valid_calendar_day(value):
+        try:
+            return check_day(value) is not None
+        except ValueError:
+            return False
+
+    for project in data["projects"]:
+        tasks = project.get("tasks", [])
+        after = {task["id"]: (task.get("parent_id"), task.get("started_at"), task.get("deadline")) for task in tasks}
+        affected = set()
+        for task_id in before.keys() | after.keys():
+            old, new = before.get(task_id), after.get(task_id)
+            if old == new:
+                continue
+            affected.add(task_id)
+            for value in (old, new):
+                if value and value[0]:
+                    affected.add(value[0])
+        for parent in tasks:
+            if parent["id"] not in affected:
+                continue
+            children = [task for task in tasks if task.get("parent_id") == parent["id"]]
+            if not children:
+                continue  # A former parent keeps its last schedule when made standalone.
+            starts = sorted(task["started_at"] for task in children if task.get("started_at") and valid_calendar_day(task["started_at"]))
+            ends = sorted(task["deadline"] for task in children if task.get("deadline") and valid_calendar_day(task["deadline"]))
+            previously_dated = any(value[0] == parent["id"] and (value[1] or value[2]) for value in before.values())
+            if not starts and not ends and not previously_dated:
+                continue  # Undated children must not erase an existing manual plan.
+            for key, value in (("started_at", starts[0] if starts else None), ("deadline", ends[-1] if ends else None)):
+                if parent.get(key) != value:
+                    log_change(parent, key, parent.get(key), value)
+                    parent[key] = value
+                    parent["updated_at"] = now_iso()
+                    log_change(parent, "Schedule source", "", "Dates summarized from subtasks (not a dependency)")
+
+
+def enforce_dependencies(data: dict) -> None:
+    """Only saved finish-to-start links constrain dates; shifts preserve duration."""
+    for project in data["projects"]:
+        tasks = project.get("tasks", [])
+        by_id = {task["id"]: task for task in tasks}
+        for _ in range(len(tasks) + 1):
+            before = {task["id"]: (task.get("parent_id"), task.get("started_at"), task.get("deadline")) for task in tasks}
+            shifted = False
+            for task in tasks:
+                predecessors = [by_id[id] for id in task.get("predecessor_ids", []) if id in by_id and by_id[id].get("deadline")]
+                if not predecessors or not task.get("started_at") or not task.get("deadline"):
+                    continue  # Never invent a duration for an incomplete schedule.
+                try:
+                    latest = max(date.fromisoformat(item["deadline"]) for item in predecessors)
+                    begin = date.fromisoformat(task["started_at"])
+                    end = date.fromisoformat(task["deadline"])
+                    if begin > latest or end < begin:
+                        continue
+                    delta = latest + timedelta(days=1) - begin
+                    family = [task, *direct_children(tasks, task["id"])]
+                    for item in family:
+                        for key in ("started_at", "deadline"):
+                            if item.get(key):
+                                value = (date.fromisoformat(item[key]) + delta).isoformat()
+                                log_change(item, key, item[key], value)
+                                item[key] = value
+                        item["updated_at"] = now_iso()
+                    shifted = True
+                except (ValueError, OverflowError) as exc:
+                    raise HTTPException(status_code=400, detail="Dependency scheduling exceeds the supported calendar; correct task dates") from exc
+            rollup_changed_schedules(data, before)
+            if not shifted:
+                break
+        else:
+            raise HTTPException(status_code=400, detail="Dependencies conflict with subtask date summaries")
 
 
 def require_project(data: dict, project_id: str) -> dict:
@@ -251,7 +346,25 @@ def task_stress(task: dict) -> int:
 
 
 def migrate_task(task: dict) -> bool:
-    changed = False
+    changed = bool(remove_dependency_history(task))
+    # Revision-1 planning fields are retired. Keep existing task dates authoritative.
+    for old_key, key in (("planned_start", "started_at"), ("planned_end", "deadline")):
+        if old_key not in task:
+            continue
+        value = task.pop(old_key)
+        if value:
+            try:
+                check_day(value)
+                candidate = {**task, key: value}
+                valid_range = not (candidate.get("started_at") and candidate.get("deadline") and candidate["deadline"] < candidate["started_at"])
+                if not task.get(key) and valid_range:
+                    log_change(task, key, task.get(key), value)
+                    task[key] = value
+                else:
+                    log_change(task, f"Retired {old_key}", value, task.get(key) or "Not set; original retained in this history row")
+            except (ValueError, TypeError):
+                log_change(task, f"Retired {old_key}", value, "Invalid old value retained in history")
+        changed = True
     checks = task.get("checks")
     if isinstance(checks, dict):
         for old, new in (("keep", "value"), ("finish", "criteria")):
@@ -293,6 +406,15 @@ def migrate_task(task: dict) -> bool:
 def migrate_state(data: dict) -> bool:
     changed = False
     for project in data["projects"]:
+        for milestone in project.get("milestones", []):
+            if "hidden" not in milestone:
+                milestone["hidden"] = milestone.get("status") in ("achieved", "cancelled")
+                changed = True
+            if milestone.get("status") == "cancelled":
+                log_change(milestone, "status", "cancelled", "open")
+                milestone["status"] = "open"
+                milestone["hidden"] = True
+                changed = True
         for task in project.get("tasks", []):
             if migrate_task(task):
                 changed = True
@@ -847,6 +969,8 @@ class TaskIn(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def legacy_score(cls, value):
+        if isinstance(value, dict) and any(key in value for key in ("planned_start", "planned_end")):
+            raise ValueError("Use task Start date and Due date; separate planning fields are no longer supported")
         return lift_legacy_score(value)
 
     @field_validator("stress_type", mode="before")
@@ -881,6 +1005,17 @@ class TaskIn(BaseModel):
     def started_day(cls, value):
         return check_day(value)
 
+    @model_validator(mode="after")
+    def schedule_range(self):
+        if self.started_at and self.deadline and self.deadline < self.started_at:
+            raise ValueError("Due date must be on or after Start date")
+        return self
+
+
+class DateSnapshot(BaseModel):
+    started_at: str | None
+    deadline: str | None
+
 
 class TaskPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
@@ -899,6 +1034,7 @@ class TaskPatch(BaseModel):
     agreement_note: str = Field(default="", max_length=4000)
     record_log: bool = False
     log_origin: dict | None = None
+    expected_dates: DateSnapshot | None = None
 
     @field_validator("progress")
     @classmethod
@@ -910,6 +1046,8 @@ class TaskPatch(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def legacy_score(cls, value):
+        if isinstance(value, dict) and any(key in value for key in ("planned_start", "planned_end")):
+            raise ValueError("Use task Start date and Due date; separate planning fields are no longer supported")
         return lift_legacy_score(value)
 
     @field_validator("log_origin", mode="before")
@@ -1080,6 +1218,7 @@ def create_project(body: ProjectIn) -> dict:
                 "name": body.name,
                 "created_at": now_iso(),
                 "tasks": [],
+                "milestones": [],
             }
         )
 
@@ -1113,6 +1252,126 @@ def move_project(project_id: str, body: ProjectMove) -> dict:
         data["projects"].remove(project)
         data["projects"].insert(min(body.index, len(data["projects"])), project)
 
+    return update_state(mutate)
+
+
+class MilestonePatch(BaseModel):
+    model_config = {"extra": "forbid"}
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    target_date: str | None = None
+    criteria: str | None = Field(default=None, max_length=4000)
+    owner: str | None = Field(default=None, max_length=200)
+    status: Literal["open", "achieved"] | None = None
+    hidden: bool | None = None
+    achieved_at: str | None = None
+    achievement_note: str | None = Field(default=None, max_length=4000)
+    task_ids: list[str] | None = None
+
+    @field_validator("title", "criteria", "owner", "achievement_note", mode="before")
+    @classmethod
+    def text(cls, value):
+        if value is None:
+            raise ValueError("Text fields cannot be null")
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("target_date", "achieved_at", mode="before")
+    @classmethod
+    def dates(cls, value):
+        return check_day(blank_to_none(value))
+
+    @field_validator("status", "task_ids", "hidden")
+    @classmethod
+    def not_null(cls, value):
+        if value is None:
+            raise ValueError("Status and task references cannot be null")
+        return value
+
+
+class MilestoneIn(MilestonePatch):
+    title: str = Field(min_length=1, max_length=200)
+
+
+def require_milestone(project: dict, milestone_id: str) -> dict:
+    for item in project.get("milestones", []):
+        if item["id"] == milestone_id:
+            return item
+    raise HTTPException(status_code=404, detail="Milestone not found in this project")
+
+
+def validate_milestone(project: dict, item: dict) -> None:
+    ids = item.get("task_ids", [])
+    if len(ids) != len(set(ids)):
+        raise HTTPException(status_code=400, detail="A task can appear only once in this milestone")
+    local_ids = {task["id"] for task in project.get("tasks", [])}
+    if any(task_id not in local_ids for task_id in ids):
+        raise HTTPException(status_code=400, detail="Select tasks from this project only")
+    if item.get("status") == "achieved" and not all(item.get(key) for key in ("criteria", "achieved_at", "achievement_note")):
+        raise HTTPException(status_code=400, detail="Confirm achievement criteria, actual date and evidence before achieving a milestone")
+
+
+@app.post("/api/projects/{project_id}/milestones")
+def create_milestone(project_id: str, body: MilestoneIn) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        stamp = now_iso()
+        item = {"id": new_id("m", collect_ids(data)), "title": body.title,
+                "target_date": None, "criteria": "", "owner": "", "status": "open", "hidden": False,
+                "achieved_at": None, "achievement_note": "", "task_ids": [],
+                "created_at": stamp, "updated_at": stamp, "action_log": []}
+        item.update(body.model_dump(exclude_unset=True))
+        if item["status"] == "achieved" and "hidden" not in body.model_fields_set:
+            item["hidden"] = True
+        validate_milestone(project, item)
+        for key, value in body.model_dump(exclude_unset=True).items():
+            log_change(item, key, "", value)
+        project.setdefault("milestones", []).append(item)
+    return update_state(mutate)
+
+
+@app.patch("/api/projects/{project_id}/milestones/{milestone_id}")
+def patch_milestone(project_id: str, milestone_id: str, body: MilestonePatch) -> dict:
+    changes = body.model_dump(exclude_unset=True)
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        item = require_milestone(project, milestone_id)
+        if "status" in changes and changes["status"] != item.get("status") and "hidden" not in changes:
+            changes["hidden"] = changes["status"] == "achieved"
+        validate_milestone(project, {**item, **changes})
+        for key, value in changes.items():
+            log_change(item, key, item.get(key), value)
+        item.update(changes)
+        item["updated_at"] = now_iso()
+    return update_state(mutate)
+
+
+@app.delete("/api/projects/{project_id}/milestones/{milestone_id}")
+def delete_milestone(project_id: str, milestone_id: str) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        item = require_milestone(project, milestone_id)
+        project["milestones"].remove(item)
+    return update_state(mutate)
+
+
+class MilestoneDisplay(BaseModel):
+    milestone_ids: list[str] = Field(default_factory=list)
+
+
+@app.post("/api/projects/{project_id}/milestones/display")
+def display_milestones(project_id: str, body: MilestoneDisplay) -> dict:
+    """Atomically select visible milestones without changing completion or references."""
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        ids = set(body.milestone_ids)
+        local_ids = {item["id"] for item in project.get("milestones", [])}
+        if not ids.issubset(local_ids):
+            raise HTTPException(status_code=400, detail="Select milestones from this project only")
+        for item in project.get("milestones", []):
+            hidden = item["id"] not in ids
+            if item.get("hidden", False) != hidden:
+                log_change(item, "hidden", item.get("hidden", False), hidden)
+                item["hidden"] = hidden
+                item["updated_at"] = now_iso()
     return update_state(mutate)
 
 
@@ -1172,6 +1431,7 @@ def create_task(body: TaskIn) -> dict:
 @app.patch("/api/tasks/{task_id}")
 def patch_task(task_id: str, body: TaskPatch) -> dict:
     changes = body.model_dump(exclude_unset=True)
+    expected_dates = changes.pop("expected_dates", None)
     record_log = bool(changes.pop("record_log", False))
     log_origin = changes.pop("log_origin", None)
     if not isinstance(log_origin, dict):
@@ -1180,6 +1440,13 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
     def mutate(data: dict) -> None:
         _project, index = require_task(data, task_id)
         task = _project["tasks"][index]
+        if expected_dates is not None and any(task.get(key) != value for key, value in expected_dates.items()):
+            raise HTTPException(status_code=409, detail="Task dates changed since this action; review the latest schedule before retrying")
+        proposed_start = changes.get("started_at", task.get("started_at"))
+        proposed_end = changes.get("deadline", task.get("deadline"))
+        dates_changed = any(key in changes and changes[key] != task.get(key) for key in ("started_at", "deadline"))
+        if dates_changed and proposed_start and proposed_end and proposed_end < proposed_start:
+            raise HTTPException(status_code=400, detail="Due date must be on or after Start date")
         status_changes = "status" in changes and changes["status"] != task.get("status")
         if status_changes and changes["status"] == "done":
             changes["progress"] = 100
@@ -1214,7 +1481,8 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
         task.update(changes)
         stamp = now_iso()
         task["updated_at"] = stamp
-        if task.get("status") == "doing" and not task.get("started_at") and "started_at" not in changes:
+        date_only = bool(changes) and set(changes).issubset({"started_at", "deadline"})
+        if task.get("status") == "doing" and not task.get("started_at") and "started_at" not in changes and not date_only:
             task["started_at"] = today_iso()
         if status_changes:
             for child in direct_children(_project["tasks"], task["id"]):
@@ -1230,12 +1498,64 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
     return update_state(mutate)
 
 
+class DependenciesIn(BaseModel):
+    predecessor_ids: list[str] = Field(max_length=1000)
+    expected_predecessor_ids: list[str] | None = None
+
+
+@app.put("/api/tasks/{task_id}/dependencies")
+def set_dependencies(task_id: str, body: DependenciesIn) -> dict:
+    """Save links and dependent date adjustments together, without workflow changes."""
+    def mutate(data: dict) -> None:
+        project, index = require_task(data, task_id)
+        task = project["tasks"][index]
+        if body.expected_predecessor_ids is not None and body.expected_predecessor_ids != task.get("predecessor_ids", []):
+            raise HTTPException(status_code=409, detail="Dependencies changed; review the latest links before retrying")
+        ids = body.predecessor_ids
+        local = {item["id"] for item in project["tasks"]}
+        if len(ids) != len(set(ids)) or task_id in ids or not set(ids).issubset(local):
+            raise HTTPException(status_code=400, detail="Choose distinct other tasks from this project only")
+        graph = {item["id"]: [*item.get("predecessor_ids", []), *(child["id"] for child in direct_children(project["tasks"], item["id"]))] for item in project["tasks"]}
+        graph[task_id] = [*ids, *(child["id"] for child in direct_children(project["tasks"], task_id))]
+        if task.get("parent_id") in ids:
+            raise HTTPException(status_code=400, detail="A subtask cannot depend on its own date-summary parent")
+        if any(child["id"] in ids for child in direct_children(project["tasks"], task_id)):
+            raise HTTPException(status_code=400, detail="A date-summary parent cannot depend on its own subtask")
+        # Follow each proposed predecessor: none may lead back to this task.
+        visited, queue = set(), list(ids)
+        while queue:
+            current = queue.pop()
+            if current == task_id:
+                raise HTTPException(status_code=400, detail="Dependencies cannot form a cycle")
+            if current not in visited:
+                visited.add(current)
+                queue.extend(graph.get(current, []))
+        previous = task.get("predecessor_ids", [])
+        if previous != ids:
+            task["predecessor_ids"] = ids.copy()
+            task["updated_at"] = now_iso()
+    return update_state(mutate)
+
+
 @app.delete("/api/tasks/{task_id}")
 def delete_task(task_id: str) -> dict:
     def mutate(data: dict) -> None:
         project, _index = require_task(data, task_id)
         gone = {task_id, *(child["id"] for child in direct_children(project["tasks"], task_id))}
         project["tasks"] = [task for task in project["tasks"] if task["id"] not in gone]
+        for task in project["tasks"]:
+            old = task.get("predecessor_ids", [])
+            remaining = [item for item in old if item not in gone]
+            if old != remaining:
+                task["predecessor_ids"] = remaining
+                task["updated_at"] = now_iso()
+        for milestone in project.get("milestones", []):
+            old = milestone.get("task_ids", [])
+            remaining = [item for item in old if item not in gone]
+            if old != remaining:
+                log_change(milestone, "task_ids", old, remaining)
+                milestone["task_ids"] = remaining
+                milestone["updated_at"] = now_iso()
         for entry in plate_of(project)["entries"]:
             if entry.get("task_id") in gone:
                 entry["active"] = False

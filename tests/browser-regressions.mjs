@@ -6,6 +6,7 @@ import { createCheckTooltips } from "../static/js/check-tooltip.mjs?v=compact-pr
 import { KINDS, PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
 import { historyTable } from "../static/js/history.mjs";
 import { createProjectTabSorting } from "../static/js/project-tabs.mjs";
+import { registerGanttTests } from "./gantt-browser.mjs";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -1024,7 +1025,12 @@ test("Current checks are directly editable while Other checks remain collapsed",
   assert(form.querySelector(".work-agreement").matches("section"), "Work agreement is always expanded, not collapsible");
   equal([...form.querySelector(".detail-checks").children].filter((node) => node.matches(".detail-section")).map((node) => node.querySelector("h3").textContent), ["Work agreement", "Current checks", "Other checks", "Subtasks"]);
   assert(!form.querySelector(".agreement-preview, .scope-reference, .subtask-create button"), "Redundant summaries and Add button are absent");
-  assert([...form.querySelectorAll(".required-check-hint")].every(node => node.hidden === !node.parentElement.classList.contains("missing-required")), "Only missing agreement/current fields show error hints");
+  assert([...form.querySelectorAll(".required-check-hint")].every(node => node.hidden === (!node.textContent || !node.parentElement.classList.contains("missing-required"))), "Only meaningful validation hints are shown");
+  assert(!form.textContent.includes("Required in Work agreement in every status. Saving and closing are not blocked."), "Agreement fields do not repeat required-field instructions");
+  for (const field of form.querySelectorAll(".work-agreement .missing-required")) {
+    assert(field.querySelector('[aria-required="true"][aria-invalid="true"]'), "Missing agreement fields retain accessible red-highlight feedback");
+    assert(field.querySelector(".required-check-hint").hidden, "Missing agreement instructions stay hidden");
+  }
   assert(getComputedStyle(form.querySelector(".work-agreement")).borderTopWidth === "2px", "Agreement has a distinct border");
   equal(form.querySelector('[data-check-preview="ship"]').dataset.requirement, "required");
   equal(form.querySelector('[data-check-preview="find"]').dataset.requirement, "review");
@@ -1597,6 +1603,8 @@ test("Real UI: agreement reflection, deferral, persistent history and shared sub
     if (previousProject == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", previousProject);
   }
 });
+
+registerGanttTests(test, assert, equal);
 
 async function run() {
   const results = [];

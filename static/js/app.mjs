@@ -7,12 +7,14 @@ import { createCheckTooltips } from "./check-tooltip.mjs?v=compact-progress";
 import { historyRows, historyTable } from "./history.mjs";
 import { scopeSummary } from "./scope.mjs";
 import { createProjectTabSorting } from "./project-tabs.mjs";
+import { createGantt } from "./gantt.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
 function stored(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function remember(key, value) { try { localStorage.setItem(key, value); } catch { /* Storage preferences are optional; task data lives on the server. */ } }
 const store = createStore();
+let view = stored("proj_kanban_view") === "gantt" ? "gantt" : "board";
 let currentId = stored(KEYS.project), showBacklog = stored(KEYS.backlog) !== "closed", showArchived = stored(KEYS.archive) === "open";
 let folded = stored(KEYS.today) !== "open", mobileStatus = stored(KEYS.status) || "todo";
 if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "todo";
@@ -50,6 +52,11 @@ const board = createBoard({ board: $("board"), todayList: $("today-list"), today
   if (currentId === projectId) { clearFilters(); reveal("backlog"); }
 }, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
 const detail = createTaskDetail({ store, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onDelete: openDeleteTask, onHistory: showTaskHistory });
+const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
+for (const mode of ["board", "gantt"]) $("view-" + mode).addEventListener("click", () => {
+  if (gantt.busy) return;
+  view = mode; remember("proj_kanban_view", mode); render();
+});
 
 function applyFold() {
   $("today-content").hidden = folded;
@@ -63,6 +70,12 @@ function applyFold() {
 function render() {
   if (!project()) currentId = store.state.projects[0]?.id || null;
   const current = project();
+  $("board-workspace").hidden = view !== "board";
+  $("gantt-workspace").hidden = view !== "gantt";
+  $("board-column-switches").hidden = view !== "board";
+  $("mobile-status").hidden = view !== "board";
+  $("view-board").setAttribute("aria-pressed", String(view === "board"));
+  $("view-gantt").setAttribute("aria-pressed", String(view === "gantt"));
   remember(KEYS.project, currentId || "");
   document.title = current ? `${current.name} · Project board` : "Project board";
   const tasks = current?.tasks || [];
@@ -104,6 +117,7 @@ function render() {
   $("finish-today").hidden = !current || Boolean(current.plate?.closed);
   $("reopen-today").hidden = !current?.plate?.closed;
   board.render({ project: current, rules: store.workflow, filters, showBacklog, showArchived, mobileStatus });
+  if (view === "gantt") gantt.render({ project: current, filters, rules: store.workflow });
   applyFold();
 }
 
@@ -275,6 +289,8 @@ function openTaskMenu(id, anchor) {
   for (const column of transitionTargets(task.status, store.workflow)) items.push(item(column.id === "blocked" ? "Mark blocked" : `Move to ${column.name}`, "arrow", () => openMove(id, column.id)));
   items.push({ separator: true });
   const children = project().tasks.filter((child) => child.parent_id === id);
+  const gone = new Set([id, ...children.map((child) => child.id)]);
+  const impacted = (project().milestones || []).filter((m) => m.task_ids?.some((taskId) => gone.has(taskId)));
   if (canAddSubtask(task)) items.push(item("Add a subtask", "plus", () => openCreate("task", { parentId: id })));
   if (task.parent_id) items.push(item("Make top-level task", "folder", () => handleDrop({ id, status: task.status, parentId: null, index: rootsCount(task.status, id) })));
   if (canAddSubtask(task) && !children.length && project().tasks.some((candidate) => !candidate.parent_id && candidate.id !== id && candidate.status === task.status)) items.push(item("Make a subtask…", "folder", () => openOrganize(id)));
@@ -302,7 +318,7 @@ function openDeleteTask(id) {
   const children = project().tasks.filter((child) => child.parent_id === id);
   deleteAction = { path: `/api/tasks/${encodeURIComponent(id)}` };
   $("confirm-title").textContent = "Delete this task?";
-  $("confirm-note").textContent = `“${task.title}”${children.length ? ` and its ${children.length} subtask${children.length === 1 ? "" : "s"}` : ""} will be deleted. This cannot be undone; you can create a backup in Settings first.`;
+  $("confirm-note").textContent = `“${task.title}”${children.length ? ` and its ${children.length} subtask${children.length === 1 ? "" : "s"}` : ""} will be deleted.${impacted.length ? ` References will be removed from: ${impacted.map((m) => m.title).join(" · ")}. Review those milestone criteria afterwards.` : ""} This cannot be undone; you can create a backup in Settings first.`;
   showError("confirm-error"); openDialog("confirm-dialog");
 }
 function openDeleteProject() {
@@ -310,7 +326,7 @@ function openDeleteProject() {
   if (!current) return;
   deleteAction = { path: `/api/projects/${encodeURIComponent(current.id)}` };
   $("confirm-title").textContent = "Delete this project?";
-  $("confirm-note").textContent = `“${current.name}” and all its tasks will be deleted. This cannot be undone; you can create a backup in Settings first.`;
+  $("confirm-note").textContent = `“${current.name}” and all its tasks and milestones will be deleted. This cannot be undone; you can create a backup in Settings first.`;
   showError("confirm-error"); openDialog("confirm-dialog");
 }
 $("confirm-form").addEventListener("submit", (event) => { event.preventDefault(); const action = deleteAction; submitDialog(event.currentTarget, "confirm-error", () => store.mutate(action.path, { method: "DELETE" })); });

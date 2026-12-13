@@ -1,5 +1,6 @@
 import { el, choiceField } from "./ui.mjs";
 import { AGREEMENT_FIELDS, matchesScopeFilter } from "./scope.mjs";
+import { dayNumber } from "./schedule.mjs";
 
 export const COLUMNS = [
   { id: "backlog", name: "Backlog" }, { id: "todo", name: "Defining" },
@@ -76,10 +77,7 @@ export const progressOf = (task) => Math.max(0, Math.min(100, Number(task.progre
 
 /** Local calendar days, not elapsed hours: DST must not change schedule pace. */
 function calendarDay(value) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
-  if (!match) return null;
-  const [, y, m, d] = match.map(Number), stamp = Date.UTC(y, m - 1, d);
-  return new Date(stamp).toISOString().slice(0, 10) === value ? stamp / 86400000 : null;
+  return dayNumber(value);
 }
 export function progressState(task, today = localDay()) {
   const actual = progressOf(task);
@@ -185,7 +183,7 @@ export function detailStage(task, rules) {
 }
 
 export function detailCheckRequirement(id, task, rules) {
-  if (AGREEMENT_FIELDS.includes(id)) return { kind: "required", hint: "Required in Work agreement in every status. Saving and closing are not blocked." };
+  if (AGREEMENT_FIELDS.includes(id)) return { kind: "required", hint: "" };
   const normal = (rules?.normal_flow || ["backlog", "todo", "doing", "done"]).filter((stage) => !["blocked", "archived"].includes(stage));
   const stage = detailStage(task, rules);
   const owner = normal.find((candidate) => questionsFor(candidate, rules).some((item) => item.id === id));

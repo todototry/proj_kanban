@@ -1,0 +1,225 @@
+"""Saved links schedule atomically; workflow and Today stay untouched."""
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import main
+from test_milestones import IsolatedASGIClient
+
+
+class DependencyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.paths = main.DATA_PATH, main.BACKUP_DIR
+        main.DATA_PATH = Path(self.temp.name) / "data.json"
+        main.BACKUP_DIR = Path(self.temp.name) / "backups"
+        main.DATA_PATH.write_text(json.dumps({"projects": [
+            {"id": "p", "name": "Plan", "tasks": [
+                {"id": "a", "title": "A", "status": "doing", "started_at": "2026-12-01", "deadline": "2026-12-03"},
+                {"id": "b", "title": "B", "status": "todo"},
+                {"id": "c", "title": "C", "status": "todo", "parent_id": "b"},
+            ]}, {"id": "q", "name": "Other", "tasks": [{"id": "x", "title": "X", "status": "backlog"}]}
+        ]}))
+        main.read_state()
+        self.client = IsolatedASGIClient()
+
+    def tearDown(self):
+        main.DATA_PATH, main.BACKUP_DIR = self.paths
+        self.temp.cleanup()
+
+    def put(self, task, ids):
+        return self.client.request("PUT", f"/api/tasks/{task}/dependencies", {"predecessor_ids": ids})
+
+    def test_save_remove_and_reload_without_scheduling_or_workflow_changes(self):
+        before = copy.deepcopy(main.read_state()["projects"][0])
+        self.assertEqual(self.put("b", ["a"]).status_code, 200)
+        project = main.read_state()["projects"][0]
+        self.assertEqual(project["tasks"][1]["predecessor_ids"], ["a"])
+        self.assertEqual(project["tasks"][0], before["tasks"][0])
+        for key in ("started_at", "deadline", "status", "parent_id", "progress"):
+            self.assertEqual(project["tasks"][1].get(key), before["tasks"][1].get(key))
+        self.assertEqual(project["plate"], before["plate"])
+        self.assertEqual(self.put("b", []).status_code, 200)
+        self.assertEqual(main.read_state()["projects"][0]["tasks"][1]["predecessor_ids"], [])
+
+    def test_unknown_foreign_self_duplicate_and_cycles_reject_atomically(self):
+        main.move_task("c", new_status="todo", parent_id="", index=0)
+        self.put("b", ["a"])
+        self.put("c", ["b"])
+        for task, ids in [("a", ["c"]), ("a", ["b"]), ("a", ["a"]), ("a", ["x"]), ("a", ["missing"]), ("c", ["a", "a"])]:
+            before = main.DATA_PATH.read_bytes()
+            self.assertEqual(self.put(task, ids).status_code, 400)
+            self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_deleting_parent_cleans_links_to_it_and_children_without_log_noise(self):
+        self.put("a", ["b", "c"])
+        history = copy.deepcopy(main.read_state()["projects"][0]["tasks"][0].get("action_log", []))
+        self.client.delete("/api/tasks/b")
+        task = main.read_state()["projects"][0]["tasks"][0]
+        self.assertEqual(task["predecessor_ids"], [])
+        self.assertEqual(task.get("action_log", []), history)
+
+    def test_repeating_same_links_does_not_duplicate_history(self):
+        self.put("b", ["a"])
+        before = main.DATA_PATH.read_bytes()
+        self.put("b", ["a"])
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_drag_and_undo_date_guards_reject_stale_snapshots_atomically(self):
+        original = {"started_at": "2026-12-01", "deadline": "2026-12-03"}
+        proposed = {"started_at": "2026-12-02", "deadline": "2026-12-04"}
+        response = self.client.patch("/api/tasks/a", {**proposed, "expected_dates": original})
+        self.assertEqual(response.status_code, 200)
+        before = main.DATA_PATH.read_bytes()
+        self.assertEqual(self.client.patch("/api/tasks/a", {**original, "expected_dates": original}).status_code, 409)
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        self.assertEqual(self.client.patch("/api/tasks/a", {**original, "expected_dates": proposed}).status_code, 200)
+
+    def test_links_and_cascaded_dates_reload_together_with_history(self):
+        self.client.patch("/api/tasks/b", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
+        self.client.patch("/api/tasks/c", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
+        main.move_task("c", new_status="todo", parent_id="", index=0)
+        self.assertEqual(self.put("b", ["a"]).status_code, 200)
+        self.assertEqual(self.put("c", ["b"]).status_code, 200)
+        project = main.read_state()["projects"][0]
+        b, c = project["tasks"][1:]
+        self.assertEqual((b["started_at"], b["deadline"]), ("2026-12-04", "2026-12-05"))
+        self.assertEqual((c["started_at"], c["deadline"]), ("2026-12-06", "2026-12-07"))
+        self.client.patch("/api/tasks/a", {"deadline": "2026-12-06"})
+        project = main.read_state()["projects"][0]
+        b, c = project["tasks"][1:]
+        self.assertEqual(b["deadline"], "2026-12-08")
+        self.assertEqual(c["started_at"], "2026-12-09")
+        self.assertEqual(b["predecessor_ids"], ["a"])
+        self.assertTrue(any(row["field_name"] == "deadline" for row in b["action_log"]))
+        self.assertFalse(any(row["field_name"] in main.DEPENDENCY_LOG_FIELDS for row in b["action_log"]))
+        dates = (b["started_at"], b["deadline"])
+        self.put("b", [])
+        b = main.read_state()["projects"][0]["tasks"][1]
+        self.assertEqual((b["started_at"], b["deadline"]), dates)
+        self.assertEqual(b["status"], "todo")
+
+    def test_unlinked_date_edits_do_not_move_other_tasks(self):
+        self.client.patch("/api/tasks/b", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
+        before = copy.deepcopy(main.read_state()["projects"][0]["tasks"][1])
+        self.client.patch("/api/tasks/a", {"deadline": "2026-12-10"})
+        self.assertEqual(main.read_state()["projects"][0]["tasks"][1], before)
+
+    def test_parent_summary_is_not_a_hidden_dependency_and_ancestry_links_reject(self):
+        self.client.patch("/api/tasks/c", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
+        parent = main.read_state()["projects"][0]["tasks"][1]
+        self.assertEqual(parent["deadline"], "2026-12-02")
+        self.assertFalse(parent.get("predecessor_ids"))
+        self.assertTrue(any(row["field_name"] == "Schedule source" for row in parent["action_log"]))
+        for task, ids in [("b", ["c"]), ("c", ["b"])]:
+            before = main.DATA_PATH.read_bytes()
+            self.assertEqual(self.put(task, ids).status_code, 400)
+            self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_stale_link_write_cannot_replace_newer_dependency(self):
+        self.put("b", ["a"])
+        before = main.DATA_PATH.read_bytes()
+        response = self.client.request("PUT", "/api/tasks/b/dependencies", {"predecessor_ids": [], "expected_predecessor_ids": []})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_latest_predecessor_wins_and_manual_early_dates_follow_saved_links(self):
+        main.move_task("c", new_status="todo", parent_id="", index=0)
+        self.client.patch("/api/tasks/b", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
+        self.client.patch("/api/tasks/c", {"started_at": "2026-12-02", "deadline": "2026-12-08"})
+        self.assertEqual(self.put("b", ["a", "c"]).status_code, 200)
+        b = main.read_state()["projects"][0]["tasks"][1]
+        self.assertEqual((b["started_at"], b["deadline"]), ("2026-12-09", "2026-12-10"))
+        self.client.patch("/api/tasks/b", {"started_at": "2026-12-01", "deadline": "2026-12-04"})
+        b = main.read_state()["projects"][0]["tasks"][1]
+        self.assertEqual((b["started_at"], b["deadline"]), ("2026-12-09", "2026-12-12"))
+        self.assertEqual(b["predecessor_ids"], ["a", "c"])
+
+    def test_parent_dependency_moves_children_and_parent_envelope_together(self):
+        self.client.patch("/api/tasks/c", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
+        self.assertEqual(self.put("b", ["a"]).status_code, 200)
+        parent, child = main.read_state()["projects"][0]["tasks"][1:]
+        for task in (parent, child):
+            self.assertEqual((task["started_at"], task["deadline"]), ("2026-12-04", "2026-12-05"))
+        self.assertFalse(child.get("predecessor_ids"))
+        self.assertEqual(child["parent_id"], "b")
+
+    def test_calendar_overflow_does_not_save_a_link_without_its_schedule(self):
+        self.client.patch("/api/tasks/a", {"deadline": "9999-12-31"})
+        self.client.patch("/api/tasks/b", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
+        before = main.DATA_PATH.read_bytes()
+        self.assertEqual(self.put("b", ["a"]).status_code, 400)
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_retrieval_can_depend_on_interpretation_summary_and_latest_other_predecessor(self):
+        # Match the reported topology, using only isolated synthetic task data.
+        project = main.read_state()["projects"][0]
+        project["tasks"] = [
+            {"id": "trace", "title": "Trace explorer", "status": "backlog", "deadline": "2026-12-22"},
+            {"id": "model", "title": "CPS model interpretation", "status": "todo", "predecessor_ids": ["trace"],
+             "started_at": "2026-12-26", "deadline": "2027-01-18"},
+            {"id": "child", "title": "Interpretation subtask", "status": "todo", "parent_id": "model", "predecessor_ids": ["trace"],
+             "started_at": "2026-12-26", "deadline": "2027-01-18"},
+            {"id": "deploy", "title": "New arch deployment", "status": "blocked", "predecessor_ids": ["child"],
+             "started_at": "2027-01-23", "deadline": "2027-01-27"},
+            {"id": "rsi", "title": "RSI retrieval optimization", "status": "backlog",
+             "started_at": "2027-01-10", "deadline": "2027-01-16"},
+        ]
+        main.DATA_PATH.write_text(json.dumps({"projects": [project]}))
+        self.assertEqual(self.put("rsi", ["model"]).status_code, 200)
+        rsi = main.read_state()["projects"][0]["tasks"][-1]
+        self.assertEqual(rsi["predecessor_ids"], ["model"])
+        self.assertEqual((rsi["started_at"], rsi["deadline"]), ("2027-01-19", "2027-01-25"))
+
+        self.assertEqual(self.put("rsi", ["model", "child", "deploy"]).status_code, 200)
+        rsi = main.read_state()["projects"][0]["tasks"][-1]
+        self.assertEqual(rsi["predecessor_ids"], ["model", "child", "deploy"])
+        self.assertEqual((rsi["started_at"], rsi["deadline"]), ("2027-01-28", "2027-02-03"))
+        self.assertEqual(rsi["status"], "backlog")
+        before = main.DATA_PATH.read_bytes()
+        self.assertEqual(self.put("rsi", ["model", "child", "deploy"]).status_code, 200)
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_dependency_operations_keep_other_history_and_never_add_link_logs(self):
+        main.update_state(lambda data: data["projects"][0]["tasks"][1].update(action_log=[
+            {"field_name": "title", "origin_state": "Old", "new_state": "B", "timestamp": "2026-12-01 10:00"}
+        ]))
+        before = main.read_state()["projects"][0]["tasks"][1]["action_log"]
+        for ids in (["a"], [], ["a"]):
+            self.assertEqual(self.put("b", ids).status_code, 200)
+            self.assertEqual(main.read_state()["projects"][0]["tasks"][1]["action_log"], before)
+        task = {}
+        for field in main.DEPENDENCY_LOG_FIELDS:
+            main.log_change(task, field, "old", "new")
+        self.assertEqual(task, {})
+
+    def test_legacy_link_history_is_cleaned_once_with_backup_and_without_task_changes(self):
+        data = main.read_state()
+        task = data["projects"][0]["tasks"][1]
+        task.update(predecessor_ids=["a"], started_at="2026-12-04", deadline="2026-12-05")
+        keep = [{"field_name": field, "origin_state": "old", "new_state": "new", "timestamp": "2026-12-01 10:00"}
+                for field in ("title", "deadline", "started_at", "Schedule source", "Agreement alignment")]
+        task["action_log"] = [keep[0], {"field_name": "predecessor_ids"}, *keep[1:], {"field_name": "Dependency scheduling"}]
+        expected = copy.deepcopy(data)
+        expected["projects"][0]["tasks"][1]["action_log"] = keep
+        main.DATA_PATH.write_text(json.dumps(data))
+        original = main.DATA_PATH.read_bytes()
+        backup = main.BACKUP_DIR / f"daily-{main.today_iso()}.json"
+        backup.unlink()  # Test's temporary marker only: force a fresh pre-cleanup backup.
+        self.assertEqual(main.read_state(), expected)
+        self.assertEqual(backup.read_bytes(), original)
+        cleaned = main.DATA_PATH.read_bytes()
+        self.assertEqual(main.read_state(), expected)
+        self.assertEqual(main.DATA_PATH.read_bytes(), cleaned)
+
+    def test_history_cleanup_is_precise_and_does_not_create_missing_logs(self):
+        task = {"predecessor_ids": ["a"], "deadline": "2026-12-03"}
+        self.assertEqual(main.remove_dependency_history(task), 0)
+        self.assertNotIn("action_log", task)
+        keep = {"field_name": "wait", "new_state": "An external dependency"}
+        task["action_log"] = [keep, {"field_name": "Dependency scheduling"}, {"field_name": "predecessor_ids"}]
+        self.assertEqual(main.remove_dependency_history(task), 2)
+        self.assertEqual(task["action_log"], [keep])
+        self.assertEqual(task["predecessor_ids"], ["a"])
