@@ -140,12 +140,41 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["projects"][0]["tasks"][0]["status"], "blocked")
 
     def test_blocked_can_resume_without_new_questions(self):
-        for destination in ("todo", "doing"):
+        for destination in ("backlog", "todo", "doing"):
             with self.subTest(destination=destination):
                 self.document["projects"][0]["tasks"] = [task(status="blocked")]
                 self.write()
                 result = self.move(destination)
                 self.assertEqual(result["projects"][0]["tasks"][0]["status"], destination)
+
+    def test_non_backlog_statuses_can_enter_blocked_and_preserve_checks_and_source_history(self):
+        for status in (status for status in main.FLOW if status != "backlog"):
+            with self.subTest(status=status):
+                original = task(status=status)
+                original["checks"] = {**answers("backlog"), **answers("todo"), **answers("doing")}
+                self.document["projects"][0]["tasks"] = [original]
+                self.write()
+                moved = self.move("blocked", answers("blocked"))["projects"][0]["tasks"][0]
+                self.assertEqual(moved["status"], "blocked")
+                self.assertEqual(moved["checks"]["scope"], original["checks"]["scope"])
+                if status != "blocked":
+                    row = next(row for row in moved["action_log"] if row["field_name"] == "status")
+                    self.assertEqual((row["origin_state"], row["new_state"]), (status, "blocked"))
+
+    def test_backlog_cannot_enter_blocked_and_explains_undefined_goal(self):
+        for mode in ("required", "hover"):
+            with self.subTest(mode=mode):
+                self.document["settings"]["gate_mode"] = mode
+                self.document["projects"][0]["tasks"] = [task(status="backlog")]
+                self.write()
+                before = main.DATA_PATH.read_bytes()
+                with self.assertRaises(HTTPException) as caught:
+                    self.move("blocked", {**answers("backlog"), **answers("todo"), **answers("blocked")})
+                self.assertEqual(caught.exception.status_code, 400)
+                self.assertIn("Work agreement is not defined", caught.exception.detail)
+                self.assertIn("task goal is not clear", caught.exception.detail)
+                self.assertIn("Defining", caught.exception.detail)
+                self.assertEqual(main.DATA_PATH.read_bytes(), before)
 
     def test_backlog_requires_own_and_input_answers(self):
         self.document["projects"][0]["tasks"] = [task(status="backlog")]

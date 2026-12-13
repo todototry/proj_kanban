@@ -403,9 +403,9 @@ TRANSITIONS = {
     "backlog": {"todo"},
     "todo": {"backlog", "doing", "blocked"},
     "doing": {"todo", "blocked", "done"},
-    "blocked": {"todo", "doing", "done"},
-    "done": {"doing", "archived"},
-    "archived": {"done"},
+    "blocked": {"backlog", "todo", "doing", "done"},
+    "done": {"doing", "blocked", "archived"},
+    "archived": {"done", "blocked"},
 }
 
 
@@ -449,10 +449,12 @@ def ensure_stage(task: dict, new_status: str, enforce: bool = True) -> None:
     current = task.get("status") or "backlog"
     if current == new_status:
         return
+    if current == "backlog" and new_status == "blocked":
+        raise HTTPException(status_code=400, detail="Backlog cannot enter Blocked: Work agreement is not defined, so the task goal is not clear. Move to Defining and clarify Decide, Who, Scope, Deliverable and Criteria first.")
     if new_status not in TRANSITIONS.get(current, set()):
         raise HTTPException(status_code=400, detail="This transition is not available; use the next workflow step")
     returning = (
-        current == "blocked" and new_status in {"todo", "doing"}
+        current == "blocked" and new_status in {"backlog", "todo", "doing"}
     ) or (
         current in NORMAL_FLOW and new_status in NORMAL_FLOW
         and NORMAL_FLOW.index(new_status) < NORMAL_FLOW.index(current)

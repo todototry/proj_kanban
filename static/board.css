@@ -173,8 +173,13 @@ button.today-mark:hover { background: #e3dff0; }
 .column.is-invalid .cards { background: #f5ede4; outline: 1px dashed #caa88c; }
 .card.is-nest { outline: 2px solid #8ea284; background: #f7faf4; }
 .card.is-before::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 2px; border-radius: 2px; background: #78966d; pointer-events: none; }
-.drop-hint { position: absolute; top: 23px; left: 4px; right: 4px; z-index: 2; margin: 0; padding: 2px 4px; border-radius: 4px; background: var(--canvas); color: var(--accent-dark); font-size: 11px; pointer-events: none; }
-.drop-hint.invalid { color: #936445; }
+.drop-hint { position: absolute; top: 28px; left: 2px; right: 2px; z-index: 5; display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid #b8cdb7; border-left: 3px solid #52705b; border-radius: 8px; background: #edf5ec; color: #304e38; box-shadow: 0 4px 14px #34363020; font-size: 13px; line-height: 1.5; pointer-events: none; }
+.drop-hint.invalid { border-color: #e0ad8e; border-left-color: #b54728; background: #fff1e8; color: #85371f; }
+.drop-hint-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.drop-hint strong { display: block; font-weight: 650; }
+.drop-hint p { margin: 3px 0 0; font-size: 12px; }
+.drop-hint-close { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-radius: 5px; background: transparent; color: inherit; pointer-events: auto; }
+.drop-hint-close:hover { background: #85371f12; }
 .empty-workspace { grid-column: 1 / -1; padding: 64px 20px; text-align: center; }
 .empty-workspace h2 { font-size: 20px; font-weight: 550; margin: 12px 0 6px; }
 .empty-workspace p { color: var(--muted); margin: 0 0 18px; }
@@ -223,7 +228,7 @@ button.today-mark:hover { background: #e3dff0; }
 .focus-column-empty { margin: 0; padding: 12px; border: 1px dashed #d1d9c6; border-radius: 9px; text-align: center; color: var(--muted); font-size: 11px; }
 .focus-column.is-over .focus-cards { background: #e2eadb; outline: 1px dashed #9caf91; }
 .focus-column.is-invalid .focus-cards { background: #f5ede4; outline: 1px dashed #caa88c; }
-.focus-panel > .drop-hint { top: 54px; left: 20px; right: auto; }
+.focus-panel > .drop-hint { top: 48px; left: 12px; right: 12px; }
 .focus-list .card { padding: 8px 10px; }
 .focus-list .card-title { font-size: 13px; }
 .focus-list .card-meta { margin-top: 6px; }
@@ -318,18 +323,20 @@ dialog .detail-title-input { flex: 1; width: 100%; padding: 0; border: 0; backgr
 .current-check { min-width: 0; }
 .current-check-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: start; gap: 8px; }
 .current-check-row > .check-tag { justify-content: space-between; margin-top: 4px; }
-.detail-form .check-tag[data-requirement="required"].empty { color: #9b5039; border-color: #bd785e; background: #fff7f2; }
+.detail-form .check-tag[data-requirement="required"].empty { color: #b42318; border-color: #d92d20; background: #fff1f0; }
 .detail-form .check-tag[data-requirement="stage"] { color: #496881; border-color: #bccddd; background: #f0f5fa; }
 .detail-form .check-tag[data-requirement="review"] { color: #72558a; border-color: #d1bfdf; background: #f6f0fa; }
 .detail-form .check-tag[data-requirement="optional"] { color: var(--muted); background: var(--soft); }
+.detail-form .check-tag.check-attention { color: #b42318; border-color: #d92d20; background: #fff1f0; }
+.detail-form .check-attention .required-star { color: inherit; }
 .current-check-row > label { min-width: 0; }
 .current-check-row textarea { field-sizing: content; max-height: 120px; }
-.missing-required > textarea, .missing-required > input, .missing-required .choice-button { border-color: #bd785e; background: #fff7f2; }
+.missing-required > textarea, .missing-required > input, .missing-required .choice-button { border-color: #d92d20; background: #fff1f0; }
 .task-dialog .detail-form .current-check-row .missing-required > input,
 .task-dialog .detail-form .current-check-row .missing-required > textarea,
-.detail-form .missing-required .choice-option:has(input[data-check="class"]) .choice-button { border-color: #bd785e; background: #fff7f2; }
-.missing-required > textarea:focus, .missing-required > input:focus { outline-color: #bd785e; }
-.required-check-hint { display: block; margin-top: 3px; font-size: 11px; color: #9b5039; }
+.detail-form .missing-required .choice-option:has(input[data-check="class"]) .choice-button { border-color: #d92d20; background: #fff1f0; }
+.missing-required > textarea:focus, .missing-required > input:focus { outline-color: #d92d20; }
+.required-check-hint { display: block; margin-top: 3px; font-size: 11px; color: #b42318; }
 .required-check-hint[hidden] { display: none; }
 .current-check > .check-editor { margin-top: 6px; }
 .check-value { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

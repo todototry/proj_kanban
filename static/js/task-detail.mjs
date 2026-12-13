@@ -1,5 +1,5 @@
 import { el, icon, choiceField } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, checkRequirement, checkState, questionField, readChecks, canAddSubtask } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, detailCheckRequirement, detailCheckState, questionField, readChecks, canAddSubtask } from "./workflow.mjs";
 import { historyRows, historyTable } from "./history.mjs";
 import { createScopePanel } from "./scope-panel.mjs";
 import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from "./scope.mjs";
@@ -200,8 +200,8 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     const summaryTags = new Map();
     let selectedField = null;
     const previewButton = (item, isCurrent = false) => {
-      const requirement = checkRequirement(item.id, task.status, store.workflow);
-      const button = el("button", { type: "button", class: "check-tag", "data-requirement": requirement.kind, "data-check-preview": item.id, "data-preview-label": item.label, "data-preview-hint": `${item.hint}\n${requirement.hint}`, "aria-expanded": "false", "aria-controls": "check-editor" }, [item.label, requirement.kind === "required" ? el("span", { class: "required-star", "aria-hidden": "true" }, ["*"]) : null, isCurrent ? icon("history", 12) : el("span", { class: "check-value" })]);
+      const requirement = detailCheckRequirement(item.id, task, store.workflow);
+      const button = el("button", { type: "button", class: "check-tag", "data-requirement": requirement.kind, "data-check-preview": item.id, "data-preview-label": item.label, "data-preview-hint": `${item.hint}\n${requirement.hint}`, "aria-expanded": "false", "aria-controls": "check-editor" }, [item.label, el("span", { class: "required-star", "aria-hidden": "true", hidden: true }, ["*"]), isCurrent ? icon("history", 12) : el("span", { class: "check-value" })]);
       button.addEventListener("click", () => selectCheck(item.id));
       previews.set(item.id, { button, item, isCurrent });
       return button;
@@ -216,7 +216,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       currentFields.set(item.id, { field, hint, item });
       for (const input of field.querySelectorAll("[data-check]")) {
         input.setAttribute("aria-describedby", hint.id);
-        input.setAttribute("aria-required", String(checkRequirement(item.id, task.status, store.workflow).kind === "required"));
+        input.setAttribute("aria-required", String(detailCheckRequirement(item.id, task, store.workflow).kind === "required"));
       }
       return el("div", { class: "current-check" }, [el("div", { class: "current-check-row" }, [button, field])]);
     };
@@ -247,7 +247,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       const summary = el("section", { class: "detail-section defining-checks" }, [el("h3", {}, ["Current checks"])]);
       const tags = el("div", { class: "check-tags" });
       for (const item of agreementQuestions) {
-        const button = el("button", { type: "button", class: "check-tag", "data-definition-check": item.id }, [item.label, checkRequirement(item.id, task.status, store.workflow).kind === "required" ? el("span", { class: "required-star", "aria-hidden": "true" }, ["*"]) : null, el("span", { class: "check-value", "aria-hidden": "true" })]);
+        const button = el("button", { type: "button", class: "check-tag", "data-definition-check": item.id }, [item.label, el("span", { class: "required-star", "aria-hidden": "true", hidden: true }, ["*"]), el("span", { class: "check-value", "aria-hidden": "true" })]);
         button.addEventListener("click", () => {
           const field = currentFields.get(item.id).field;
           field.querySelector("[data-check]")?.focus();
@@ -302,7 +302,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     const editor = el("section", { id: "check-editor", class: "check-editor", hidden: true, "aria-label": "Edit check and view history" });
     checkSection.append(editor);
     const applyFeedback = (field, hint, item, values) => {
-      const state = checkState(item, values[item.id], task.status, store.workflow);
+      const state = detailCheckState(item, values[item.id], task, store.workflow);
       field.classList.toggle("missing-required", state.attention);
       hint.textContent = state.message;
       hint.hidden = !state.attention;
@@ -333,8 +333,9 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
         const preview = checkPreview(item, values[item.id]);
         button.classList.toggle("filled", preview.filled);
         button.classList.toggle("empty", !preview.filled);
-        const state = checkState(item, values[item.id], task.status, store.workflow);
+        const state = detailCheckState(item, values[item.id], task, store.workflow);
         button.classList.toggle("check-attention", state.attention);
+        button.querySelector(".required-star").hidden = !state.attention;
         button.dataset.previewHint = `${item.hint}\n${state.message || state.requirement.hint}`;
         button.dataset.previewValue = preview.value;
         button.setAttribute("aria-label", `${item.label}: ${preview.value}. ${button.dataset.previewHint}. Click ${isCurrent ? "for history" : "to edit and view history"}`);
@@ -342,10 +343,11 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       }
       for (const [id, button] of summaryTags) {
         const item = agreementQuestions.find((item) => item.id === id);
-        const state = checkState(item, values[id], task.status, store.workflow);
+        const state = detailCheckState(item, values[id], task, store.workflow);
         button.classList.toggle("filled", state.filled);
         button.classList.toggle("empty", !state.filled);
         button.classList.toggle("check-attention", state.attention);
+        button.querySelector(".required-star").hidden = !state.attention;
         button.querySelector(".check-value").textContent = state.filled ? "✓" : "—";
         button.setAttribute("aria-label", `${item.label}: ${state.message || (state.filled ? "Defined" : "Not answered")}. Go to field.`);
       }

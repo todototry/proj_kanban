@@ -1,6 +1,6 @@
 import { el, icon } from "./ui.mjs";
 import { scopeSummary } from "./scope.mjs";
-import { COLUMNS, KINDS, STRESS_LEVELS, stressSummary, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, checkState, sortTasks, visibleTaskIds, hasTaskFilters, todayTaskIds, todayEntry, transitionAllowed, progressState, progressSummary, canAddSubtask } from "./workflow.mjs";
+import { COLUMNS, KINDS, STRESS_LEVELS, stressSummary, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, checkState, sortTasks, visibleTaskIds, hasTaskFilters, todayTaskIds, todayEntry, transitionAllowed, transitionHint, progressState, progressSummary, canAddSubtask } from "./workflow.mjs";
 
 export function columnStress(tasks, status) {
   if (!["todo", "doing", "blocked", "done"].includes(status)) return null;
@@ -89,6 +89,7 @@ export function cardView(task, { today = false, planned = false, rules, parent =
 export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onQuickAdd = async () => {}, onSubtask = () => {}, onToday = () => {}, onBandwidth = () => {}, onDragStart = () => {} }) {
   let view = null;
   let drag = null;
+  let lastPlan = null;
   let suppressClickUntil = 0;
   const expanded = new Set();
   const quickDrafts = new Map();
@@ -211,9 +212,25 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     });
   }
 
-  function clearHints() {
+  function clearHints({ keepPersistent = false } = {}) {
     document.querySelectorAll(".is-over, .is-invalid, .is-nest, .is-before").forEach((node) => node.classList.remove("is-over", "is-invalid", "is-nest", "is-before"));
-    for (const host of [board, todayPanel]) host.querySelectorAll(".drop-hint").forEach((node) => node.remove());
+    for (const host of [board, todayPanel]) host.querySelectorAll(".drop-hint").forEach((node) => { if (!keepPersistent || !node.hasAttribute("data-persistent")) node.remove(); });
+  }
+
+  function showDropHint(plan, { persistent = false } = {}) {
+    const task = view.project.tasks.find((item) => item.id === plan.id);
+    const parent = view.project.tasks.find((item) => item.id === plan.parentId);
+    const text = !plan.valid ? transitionHint(task.status, plan.status) || (task.parent_id && (plan.destination === "today" || drag.source === "today") ? "Subtasks keep their parent's status." : plan.nest ? "Move its subtasks out first." : `Choose a next step from the task menu.`) : plan.addToday ? `Add to today${task.status !== plan.status ? " · confirm move next" : ""}` : plan.removeToday ? "Remove from today" : plan.destination === "today" ? "Keep in today" : plan.nest ? `Subtask of “${parent.title}”` : task.status !== plan.status ? "Release to review and confirm" : "Reorder in this column";
+    const hint = el("div", { class: `drop-hint${plan.valid ? "" : " invalid"}`, "data-persistent": persistent ? "true" : null, role: persistent ? "alert" : "status" }, [
+      el("div", { class: "drop-hint-copy" }, [el("strong", {}, [plan.valid ? stageName(plan.status) : `Cannot move to ${stageName(plan.status)}`]), el("p", {}, [text])]),
+    ]);
+    if (persistent) {
+      const close = el("button", { type: "button", class: "drop-hint-close", "aria-label": "Dismiss move hint" }, [icon("x", 14)]);
+      close.addEventListener("click", (event) => { event.stopPropagation(); hint.remove(); });
+      hint.append(close);
+    }
+    const content = [...plan.zone.children].find((node) => node.matches(".cards, .focus-cards"));
+    plan.zone.insertBefore(hint, content || null);
   }
 
   function dropPlan(event) {
@@ -255,6 +272,8 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
   document.querySelector(".main").addEventListener("dragstart", (event) => {
     const card = event.target.closest(".card");
     if (!card || event.target.closest("button, input, textarea, select, a")) { event.preventDefault(); return; }
+    clearHints();
+    lastPlan = null;
     drag = { id: card.dataset.taskId, source: card.dataset.source };
     event.dataTransfer.setData("text/plain", drag.id);
     event.dataTransfer.effectAllowed = "move";
@@ -263,15 +282,12 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
   });
   document.querySelector(".main").addEventListener("dragover", (event) => {
     const plan = dropPlan(event);
+    lastPlan = plan;
     clearHints();
     if (!plan) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = plan.valid ? "move" : "none";
-    const task = view.project.tasks.find((item) => item.id === plan.id);
-    const parent = view.project.tasks.find((item) => item.id === plan.parentId);
-    const text = !plan.valid ? task.parent_id && (plan.destination === "today" || drag.source === "today") ? "A subtask keeps its parent's status." : plan.nest ? "Move its subtasks out before nesting." : `Not available from ${stageName(task.status)}.` : plan.addToday ? `Add to today · ${task.status === plan.status ? `keep ${stageName(task.status)}` : `move to ${stageName(plan.status)} · confirm next`}` : plan.removeToday ? `Remove from today${task.status !== plan.status ? ` and move to ${stageName(plan.status)}` : ""}` : plan.destination === "today" ? `Keep in today · ${stageName(task.status)}` : plan.nest ? `Make a subtask of “${parent.title}”` : task.status !== plan.status ? `Move to ${stageName(plan.status)} · confirm next` : "Reorder in this column";
-    const content = [...plan.zone.children].find((node) => node.matches(".cards, .focus-cards"));
-    plan.zone.insertBefore(el("p", { class: `drop-hint${plan.valid ? "" : " invalid"}` }, [text]), content || null);
+    showDropHint(plan);
     if (plan.valid && plan.nest) plan.nest.classList.add("is-nest");
     else plan.zone.classList.add(plan.valid ? "is-over" : "is-invalid");
     if (plan.valid && plan.before && !plan.parentId) plan.before.classList.add("is-before");
@@ -279,12 +295,21 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
   document.querySelector(".main").addEventListener("drop", (event) => {
     const plan = dropPlan(event);
     if (!plan) return;
+    lastPlan = null;
     event.preventDefault();
     clearHints();
-    if (!plan.valid) { onError(new Error("That drop is not available. Use the task menu to see its next steps.")); return; }
+    if (!plan.valid) {
+      showDropHint(plan, { persistent: true }); return;
+    }
     const { zone, nest, before, ...action } = plan;
     Promise.resolve(onDrop(action)).catch(onError);
   });
-  document.addEventListener("dragend", () => { drag = null; suppressClickUntil = Date.now() + 150; clearHints(); document.querySelectorAll(".is-dragging").forEach((node) => node.classList.remove("is-dragging")); });
+  document.addEventListener("dragend", () => {
+    // Native browsers may omit drop when dropEffect is "none".
+    if (lastPlan && !lastPlan.valid && lastPlan.zone.isConnected) { clearHints(); showDropHint(lastPlan, { persistent: true }); }
+    drag = null; lastPlan = null; suppressClickUntil = Date.now() + 150;
+    clearHints({ keepPersistent: true });
+    document.querySelectorAll(".is-dragging").forEach((node) => node.classList.remove("is-dragging"));
+  });
   return { render, clearHints, expand(id) { expanded.add(id); if (view) render(view); } };
 }

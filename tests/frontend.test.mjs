@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createStore } from "../static/js/api.mjs";
 import { createSaveSession } from "../static/js/task-detail.mjs";
+import { detailCheckState, detailStage, transitionHint } from "../static/js/workflow.mjs";
+import { AGREEMENT_FIELDS } from "../static/js/scope.mjs";
 import { historyRows, historyValue } from "../static/js/history.mjs";
 import { dropIntent, todayGroups } from "../static/js/board.mjs";
 import { COLUMNS, KINDS, kindOf, stageName, fieldName, PRIORITIES, priorityOf, progressState, progressSummary, progressOf, stressLevel, stressSummary, todayStress, todayRelated, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, REQUIRED_CHECKS, questionsFor, checkPreview, checkValueState, checkState, readChecks } from "../static/js/workflow.mjs";
@@ -29,7 +31,7 @@ test("stage stress counts all four bands, including delivered tasks and legacy s
 
 const rules = {
   normal_flow: ["backlog", "todo", "doing", "done", "archived"],
-  transitions: { backlog: ["todo"], todo: ["backlog", "doing", "blocked"], doing: ["todo", "blocked", "done"], blocked: ["todo", "doing", "done"], done: ["doing", "archived"], archived: ["done"] },
+  transitions: { backlog: ["todo"], todo: ["backlog", "doing", "blocked"], doing: ["todo", "blocked", "done"], blocked: ["backlog", "todo", "doing", "done"], done: ["doing", "blocked", "archived"], archived: ["done", "blocked"] },
   check_fields: Object.fromEntries(Object.entries(QUESTIONS).map(([stage, items]) => [stage, items.map((item) => item.id)])),
 };
 const draft = (title = "Original") => ({ title, description: "", checks: { ship: "First" } });
@@ -102,6 +104,63 @@ test("checks reject unknown decisions and impossible dates, not honest no-risk a
   for (const value of ["2026-02-30", "2026-13-01", "0000-01-01", "tomorrow"]) assert.equal(checkValueState(followup, value).valid, false);
   assert.equal(checkValueState(followup, "2028-02-29").filled, true);
   assert.equal(checkState(QUESTIONS.doing[2], "No known risks", "doing").filled, true);
+});
+
+test("detail always checks all five agreement fields without changing card rules", () => {
+  for (const { id: status } of COLUMNS) {
+    for (const id of AGREEMENT_FIELDS) {
+      const item = QUESTIONS.todo.find((item) => item.id === id);
+      assert.equal(detailCheckState(item, "  ", { status }, rules).attention, true, `${status}/${id}`);
+      assert.equal(detailCheckState(item, id === "class" ? "decided" : "Filled", { status }, rules).attention, false);
+      assert.equal(checkState(item, "", status, rules).attention, status === "todo");
+    }
+  }
+});
+
+test("detail accumulates all earlier normal checks, not future or Blocked checks", () => {
+  const stages = ["backlog", "todo", "doing", "done"];
+  for (const [rank, status] of stages.entries()) {
+    for (const [ownerRank, owner] of stages.entries()) {
+      for (const item of QUESTIONS[owner]) {
+        const expected = AGREEMENT_FIELDS.includes(item.id) || ownerRank < rank || owner === status && REQUIRED_CHECKS[status].includes(item.id);
+        assert.equal(detailCheckState(item, "", { status }, rules).attention, expected, `${status}/${item.id}`);
+      }
+    }
+    for (const item of QUESTIONS.blocked) assert.equal(detailCheckState(item, "", { status }, rules).attention, false);
+  }
+  assert.equal(detailCheckState(QUESTIONS.doing[1], "No new findings", { status: "done" }, rules).attention, false);
+});
+
+test("special detail stages follow the latest history chain and tolerate legacy tasks", () => {
+  const row = (origin_state, new_state) => ({ field_name: "status", origin_state, new_state });
+  const blocked = { status: "blocked", action_log: [row("todo", "blocked"), row("doing", "todo"), row("todo", "doing")] };
+  assert.equal(detailStage(blocked, rules), "todo");
+  assert.equal(detailCheckState(QUESTIONS.backlog[0], "", blocked, rules).attention, true);
+  assert.equal(detailCheckState(QUESTIONS.doing[0], "", blocked, rules).attention, false);
+  assert.equal(detailCheckState(QUESTIONS.blocked[0], "", blocked, rules).attention, true);
+  const nested = { status: "blocked", action_log: [row("archived", "blocked"), row("done", "archived")] };
+  assert.equal(detailStage(nested, rules), "done");
+  const archived = { status: "archived", action_log: [row("todo", "archived")] };
+  assert.equal(detailStage(archived, rules), "todo");
+  assert.equal(detailCheckState(QUESTIONS.doing[0], "", archived, rules).attention, false);
+  assert.equal(detailStage({ status: "blocked" }, rules), null);
+  assert.equal(detailCheckState(QUESTIONS.backlog[0], "", { status: "blocked" }, rules).attention, false);
+  assert.equal(detailStage({ status: "archived" }, rules), "done");
+  assert.equal(detailCheckState(QUESTIONS.done[0], "", { status: "archived" }, rules).attention, true);
+});
+
+test("Backlog cannot enter Blocked until defining a goal; other statuses retain their moves", () => {
+  for (const { id } of COLUMNS) assert.equal(transitionAllowed(id, "blocked", rules), id !== "backlog");
+  assert.deepEqual(transitionTargets("backlog", rules).map((column) => column.id), ["todo"]);
+  for (const target of ["doing", "blocked", "done"]) {
+    assert.equal(transitionHint("backlog", target), "Move to Defining first to clarify the goal and Work agreement.");
+  }
+  assert.equal(transitionHint("todo", "blocked"), null);
+  for (const destination of ["board", "today"]) {
+    assert.equal(dropIntent({ id: "a", status: "backlog" }, { source: "board", destination, status: "blocked" }, { tasks: [], plate: {} }, rules).valid, false);
+  }
+  assert.equal(transitionAllowed("blocked", "backlog", rules), true);
+  assert.deepEqual(moveQuestions({ status: "blocked" }, "backlog", rules), []);
 });
 
 test("Defining cannot advance with missing agreement fields; Blocked requires Dependency", () => {

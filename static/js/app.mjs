@@ -1,6 +1,6 @@
 import { api, createStore } from "./api.mjs";
 import { el, icon, createMenu, openDialog, showError, submitDialog } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, KINDS, STRESS_LEVELS, QUESTIONS, hasTaskFilters, stageName, moveQuestions, questionsFor, questionField, readChecks, transitionAllowed, transitionTargets, todayTaskIds, todayRelated, todayStress, todayBandwidth, todayEntry, visibleTaskIds, fieldName, canAddSubtask } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, KINDS, STRESS_LEVELS, QUESTIONS, hasTaskFilters, stageName, moveQuestions, questionsFor, questionField, readChecks, transitionAllowed, transitionHint, transitionTargets, todayTaskIds, todayRelated, todayStress, todayBandwidth, todayEntry, visibleTaskIds, fieldName, canAddSubtask } from "./workflow.mjs";
 import { createBoard, statusLabel } from "./board.mjs";
 import { createTaskDetail } from "./task-detail.mjs";
 import { createCheckTooltips } from "./check-tooltip.mjs?v=compact-progress";
@@ -163,7 +163,7 @@ $("create-form").addEventListener("submit", (event) => {
 function openMove(id, status, options = {}) {
   const task = store.task(id);
   if (!task || task.status === status) return;
-  if (!transitionAllowed(task.status, status, store.workflow)) throw new Error(`That move is not available from ${stageName(task.status)}.`);
+  if (!transitionAllowed(task.status, status, store.workflow)) throw new Error(transitionHint(task.status, status) || `That move is not available from ${stageName(task.status)}.`);
   moveAction = { id, status, ...options };
   $("move-form").reset(); showError("move-error");
   $("move-title").textContent = task.title;
@@ -212,7 +212,7 @@ async function openToday(id, options = {}) {
   if (project().plate?.closed) throw new Error("Start today again before adding tasks.");
   const status = options.status || task.status, checks = options.checks || {};
   if (task.parent_id && status !== task.status) throw new Error("A subtask keeps its parent's status in Today.");
-  if (status === "archived" || !transitionAllowed(task.status, status, store.workflow)) throw new Error("That move is not available for today focus.");
+  if (status === "archived" || !transitionAllowed(task.status, status, store.workflow)) throw new Error(transitionHint(task.status, status) || "That move is not available for today focus.");
   const related = options.edit ? [] : todayRelated(project(), task), capacityCheck = store.state.settings?.plate_check !== false;
   todayAction = { id, status, checks, edit: Boolean(options.edit), capacityCheck, related, replaceRelated: related.length > 0 };
   $("today-form").reset(); showError("today-error");

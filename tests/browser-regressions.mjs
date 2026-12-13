@@ -11,7 +11,7 @@ const assert = (condition, message) => { if (!condition) throw new Error(message
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 const rules = {
   normal_flow: ["backlog", "todo", "doing", "done", "archived"],
-  transitions: { backlog: ["todo"], todo: ["backlog", "doing", "blocked"], doing: ["todo", "blocked", "done"], blocked: ["todo", "doing", "done"], done: ["doing", "archived"], archived: ["done"] },
+  transitions: { backlog: ["todo"], todo: ["backlog", "doing", "blocked"], doing: ["todo", "blocked", "done"], blocked: ["backlog", "todo", "doing", "done"], done: ["doing", "blocked", "archived"], archived: ["done", "blocked"] },
   check_fields: Object.fromEntries(Object.entries(QUESTIONS).map(([status, questions]) => [status, questions.map((item) => item.id)])),
 };
 const initial = {
@@ -36,7 +36,7 @@ function drag(source, target) {
   assert(over.defaultPrevented, "The destination must accept dragover");
   target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
   source.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer }));
-  assert(!document.querySelector(".drop-hint, .is-over, .is-dragging"), "Drag hints must clear on dragend");
+  assert(!document.querySelector('.drop-hint:not([data-persistent]), .is-over, .is-dragging'), "Transient drag visuals must clear on dragend");
   return drops.at(-1);
 }
 const card = (id, source = "board") => document.querySelector(`.card[data-task-id="${id}"][data-source="${source}"]`);
@@ -45,6 +45,40 @@ function clickChoice(host, name, value) { host.querySelector(`input[name="${name
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test("Backlog-to-Blocked drops explain that Work agreement and the goal are undefined", async () => {
+  const next = structuredClone(initial);
+  next.tasks[1].status = "backlog";
+  next.tasks[1].checks = {};
+  next.plate.entries = [{ task_id: "b", active: true }];
+  project = next; drops = []; errors = [];
+  board.render({ project, rules, filters: {}, showBacklog: true, showArchived: false, mobileStatus: "backlog" });
+  for (const source of ["board", "today"]) {
+    const node = card("b", source), target = zone("blocked", source), dataTransfer = new DataTransfer();
+    const cardsTop = target.querySelector(".cards, .focus-cards").getBoundingClientRect().top;
+    node.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }));
+    target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }));
+    const hint = target.querySelector(".drop-hint.invalid");
+    assert(hint?.textContent.includes("Move to Defining first") && hint.textContent.includes("Work agreement"), "Drag preview gives a concise next step");
+    equal(hint.previousElementSibling.className, "column-head");
+    equal(getComputedStyle(hint).position, "absolute");
+    equal(target.querySelector(".cards, .focus-cards").getBoundingClientRect().top, cardsTop);
+    target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+    node.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer }));
+    const retained = target.querySelector('.drop-hint[data-persistent]');
+    assert(retained?.textContent.includes("Move to Defining"), "Rejected drop keeps an actionable message in the column");
+    equal(target.querySelector(".cards, .focus-cards").getBoundingClientRect().top, cardsTop);
+    await pause(1200);
+    assert(retained.isConnected, "Hint stays visible after one second");
+    retained.querySelector("button").click();
+    assert(!target.querySelector(".drop-hint"), "Hint can be dismissed");
+    equal(target.querySelector(".cards, .focus-cards").getBoundingClientRect().top, cardsTop);
+    equal(errors, []);
+  }
+  equal(drops, []);
+  equal(project.tasks[1].status, "backlog");
+  render();
+  await pause(180);
+});
 test("project tabs drag without switching selection, clean up and support keyboard ordering", async () => {
   const tabs = document.getElementById("project-tabs");
   const moves = [], failures = [], clicks = [];
@@ -619,7 +653,8 @@ test("Today-to-board dragging removes the reference", () => {
 test("Invalid stage skipping never dispatches a mutation", () => {
   render();
   drag(card("b"), zone("done"));
-  equal(drops.length, 0); equal(errors.length, 1);
+  equal(drops.length, 0); equal(errors.length, 0);
+  assert(zone("done").querySelector('.drop-hint[data-persistent]'), "Skipped stage leaves a dismissible column hint");
 });
 
 test("Interactive card controls don't start a task drag", () => {
@@ -732,7 +767,7 @@ test("Missing current-stage required checks highlight and preview without blocki
       Object.assign(store.task("b"), { status, checks: {} });
       await detail.open("b");
       const form = document.getElementById("detail-form");
-      equal(form.querySelectorAll(".missing-required").length, ids.length);
+      equal(form.querySelectorAll(".missing-required").length, status === "todo" ? ids.length : ids.length + 5);
       assert(form.checkValidity(), "Required stage hints must not affect native validation");
       const input = form.querySelector(`[data-check="${ids[0]}"]`);
       input.focus();
@@ -752,7 +787,7 @@ test("Missing current-stage required checks highlight and preview without blocki
     store.workflow = { ...rules, required_checks: { doing: ["risk"] } };
     Object.assign(store.task("b"), { status: "doing", checks: {} });
     await detail.open("b");
-    equal(document.querySelectorAll(".missing-required").length, 1);
+    equal(document.querySelectorAll(".missing-required").length, 6);
     assert(document.querySelector('[data-check="risk"]').closest("label").classList.contains("missing-required"), "Use authoritative required-check metadata");
     assert(await detail.close(), "Custom required metadata is also non-blocking");
   } finally {
@@ -771,7 +806,7 @@ test("Defining uses one agreement editor and a five-tag summary; Who input is vi
     const who = form.querySelector('[data-check="who"]');
     equal(who.tagName, "INPUT");
     assert(who.closest("label").classList.contains("missing-required"), "Who field uses the same missing style as other text fields");
-    equal(getComputedStyle(who).borderTopColor, "rgb(189, 120, 94)");
+    equal(getComputedStyle(who).borderTopColor, "rgb(217, 45, 32)");
     equal(who.getAttribute("aria-required"), "true");
     equal(who.getAttribute("aria-invalid"), "true");
     assert(who.closest(".current-check").querySelector(".required-star"), "Who tag explicitly marks required");
@@ -789,8 +824,48 @@ test("Defining uses one agreement editor and a five-tag summary; Who input is vi
     Object.assign(store.task("b"), { status: "doing", checks: {} });
     await detail.open("b");
     assert(!form.querySelector(".defining-checks"), "Other states use ordinary current editors");
-    assert(!form.querySelector('[data-check="who"]').closest("label").classList.contains("missing-required"), "Prior agreement gaps are not current required errors");
+    assert(form.querySelector('[data-check="who"]').closest("label").classList.contains("missing-required"), "Agreement gaps remain highlighted in every status");
     assert(!form.querySelector(".agreement-gap") && !form.textContent.includes("Previous agreement incomplete"), "No extra agreement-gap reminder in any status");
+  } finally { await detail.close(); store.state = original; tooltips.hide(); }
+});
+
+test("Detail marks past checks and universal agreement gaps; cards stay current-only", async () => {
+  const original = structuredClone(store.state);
+  try {
+    for (const status of ["backlog", "todo", "doing", "blocked", "done", "archived"]) {
+      Object.assign(store.task("b"), { status, checks: {}, action_log: status === "blocked" ? [{ field_name: "status", origin_state: "todo", new_state: "blocked" }] : [] });
+      await detail.open("b");
+      const form = document.getElementById("detail-form");
+      for (const button of form.querySelectorAll(".work-agreement [data-check-preview]")) {
+        assert(button.classList.contains("check-attention"), `${status}: agreement gap is red`);
+        assert(!button.querySelector(".required-star").hidden, `${status}: agreement gap has a star`);
+      }
+      const pain = form.querySelector('[data-check-preview="pain"]');
+      equal(pain.classList.contains("check-attention"), true);
+      const find = form.querySelector('[data-check-preview="find"]');
+      equal(find.classList.contains("check-attention"), ["done", "archived"].includes(status));
+      const stuck = form.querySelector('[data-check-preview="stuck"]');
+      equal(stuck.classList.contains("check-attention"), status === "blocked");
+      const taskCard = cardView(store.task("b"), { rules });
+      equal([...taskCard.querySelectorAll("[data-check-id]")].map((node) => node.dataset.checkId), (QUESTIONS[status] || []).map((item) => item.id));
+      assert(await detail.close(), "Missing checks never block closing");
+    }
+    Object.assign(store.task("b"), { status: "done", checks: {}, action_log: [] });
+    await detail.open("b");
+    const form = document.getElementById("detail-form");
+    const past = form.querySelector('[data-check-preview="pain"]');
+    past.click();
+    const input = form.querySelector('[data-check="pain"]');
+    assert(input.closest("label").classList.contains("missing-required"), "Past-check editor is red too");
+    input.value = "Manual work"; input.dispatchEvent(new Event("input", { bubbles: true }));
+    assert(!past.classList.contains("check-attention") && past.querySelector(".required-star").hidden, "Filling a past check clears red and star immediately");
+    const who = form.querySelector('[data-check="who"]');
+    who.value = "Alex"; who.dispatchEvent(new Event("input", { bubbles: true }));
+    const whoTag = form.querySelector('[data-check-preview="who"]');
+    assert(!whoTag.classList.contains("check-attention") && whoTag.querySelector(".required-star").hidden, "Universal agreement highlight clears immediately");
+    assert(await detail.close(), "Other missing checks do not block saving");
+    await detail.open("b");
+    assert(!form.querySelector('[data-check-preview="pain"]').classList.contains("check-attention"), "Filled past checks survive reopening");
   } finally { await detail.close(); store.state = original; tooltips.hide(); }
 });
 
@@ -949,7 +1024,7 @@ test("Current checks are directly editable while Other checks remain collapsed",
   assert(form.querySelector(".work-agreement").matches("section"), "Work agreement is always expanded, not collapsible");
   equal([...form.querySelector(".detail-checks").children].filter((node) => node.matches(".detail-section")).map((node) => node.querySelector("h3").textContent), ["Work agreement", "Current checks", "Other checks", "Subtasks"]);
   assert(!form.querySelector(".agreement-preview, .scope-reference, .subtask-create button"), "Redundant summaries and Add button are absent");
-  assert([...form.querySelectorAll(".required-check-hint")].every(node => node.hidden), "Complete or non-required fields do not show error paragraphs");
+  assert([...form.querySelectorAll(".required-check-hint")].every(node => node.hidden === !node.parentElement.classList.contains("missing-required")), "Only missing agreement/current fields show error hints");
   assert(getComputedStyle(form.querySelector(".work-agreement")).borderTopWidth === "2px", "Agreement has a distinct border");
   equal(form.querySelector('[data-check-preview="ship"]').dataset.requirement, "required");
   equal(form.querySelector('[data-check-preview="find"]').dataset.requirement, "review");

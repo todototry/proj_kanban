@@ -1,5 +1,5 @@
 import { el, choiceField } from "./ui.mjs";
-import { matchesScopeFilter } from "./scope.mjs";
+import { AGREEMENT_FIELDS, matchesScopeFilter } from "./scope.mjs";
 
 export const COLUMNS = [
   { id: "backlog", name: "Backlog" }, { id: "todo", name: "Defining" },
@@ -111,7 +111,7 @@ export function stressSummary(tasks = []) {
 export function transitionTargets(status, rules) {
   const normal = rules?.normal_flow || [];
   const next = normal[normal.indexOf(status) + 1];
-  const rank = (target) => status === "blocked" ? ["doing", "todo", "done"].indexOf(target) : target === next ? 0 : target === "blocked" ? 1 : 2;
+  const rank = (target) => status === "blocked" ? ["doing", "todo", "done", "backlog"].indexOf(target) : target === next ? 0 : target === "blocked" ? 1 : 2;
   return COLUMNS.filter((column) => rules?.transitions?.[status]?.includes(column.id)).sort((a, b) => rank(a.id) - rank(b.id));
 }
 
@@ -137,6 +137,12 @@ export function todayEntry(project, id) {
 }
 export const transitionAllowed = (current, target, rules) => current === target || Boolean(rules?.transitions?.[current]?.includes(target));
 
+export function transitionHint(current, target) {
+  return current === "backlog" && ["doing", "blocked", "done"].includes(target)
+    ? "Move to Defining first to clarify the goal and Work agreement."
+    : null;
+}
+
 export function questionsFor(status, rules) {
   return (QUESTIONS[status] || []).filter((item) => !rules || rules.check_fields?.[status]?.includes(item.id));
 }
@@ -161,6 +167,44 @@ export function checkState(item, raw, status, rules) {
     message: value.error || (missing ? `Required in ${stageName(status)}.` : "") };
 }
 
+/** Special statuses suspend the normal stage, rather than extending its order. */
+export function detailStage(task, rules) {
+  const normal = (rules?.normal_flow || ["backlog", "todo", "doing", "done"]).filter((stage) => !["blocked", "archived"].includes(stage));
+  if (normal.includes(task.status)) return task.status;
+  let status = task.status;
+  // Status history is stored newest first. Follow the latest transition chain,
+  // not the furthest stage ever reached (a task may have moved backwards).
+  for (const row of task.action_log || []) {
+    if (row.field_name !== "status" || row.new_state !== status) continue;
+    status = row.origin_state;
+    if (normal.includes(status)) return status;
+  }
+  // Legacy archives could only be entered from Delivering; a Blocked task
+  // without history has no reliable source stage. Do not invent one.
+  return task.status === "archived" ? "done" : null;
+}
+
+export function detailCheckRequirement(id, task, rules) {
+  if (AGREEMENT_FIELDS.includes(id)) return { kind: "required", hint: "Required in Work agreement in every status. Saving and closing are not blocked." };
+  const normal = (rules?.normal_flow || ["backlog", "todo", "doing", "done"]).filter((stage) => !["blocked", "archived"].includes(stage));
+  const stage = detailStage(task, rules);
+  const owner = normal.find((candidate) => questionsFor(candidate, rules).some((item) => item.id === id));
+  if (owner && stage && (normal.indexOf(owner) < normal.indexOf(stage) || task.status === "archived" && owner === stage)) {
+    return { kind: "required", hint: `Missing answer from ${stageName(owner)}. Saving and closing are not blocked.` };
+  }
+  if (task.status === "blocked" && owner === stage) return checkRequirement(id, stage, rules);
+  return checkRequirement(id, task.status, rules);
+}
+
+/** Detail-only cumulative guidance; card checks and movement gates stay separate. */
+export function detailCheckState(item, raw, task, rules) {
+  const value = checkValueState(item, raw);
+  const requirement = detailCheckRequirement(item.id, task, rules);
+  const missing = requirement.kind === "required" && !value.text;
+  return { ...value, requirement, missing, attention: missing || !value.valid,
+    message: value.error || (missing ? requirement.hint : "") };
+}
+
 export function checkPreview(item, raw = "") {
   const { text, filled } = checkValueState(item, raw);
   const value = item.options?.find(([id]) => id === text)?.[1] || text || "Not answered";
@@ -170,7 +214,7 @@ export function checkPreview(item, raw = "") {
 export function moveQuestions(task, target, rules, settings = {}) {
   if (task.status === target || settings.gate_mode === "hover") return [];
   const normal = rules?.normal_flow || [];
-  const returning = task.status === "blocked" && ["todo", "doing"].includes(target)
+  const returning = task.status === "blocked" && ["backlog", "todo", "doing"].includes(target)
     || normal.includes(task.status) && normal.includes(target) && normal.indexOf(target) < normal.indexOf(task.status);
   if (returning) return [];
   const groups = ["backlog", "todo"].includes(task.status) ? [task.status, target] : [target];
