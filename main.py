@@ -497,14 +497,14 @@ def require_level_one(tasks: list[dict], parent_id: str) -> dict:
 CHECK_FIELDS = {
     "backlog": ("pain", "value"),
     "todo": ("class", "scope", "deliverable", "criteria", "who"),
-    "doing": ("ship", "find", "risk"),
+    "doing": ("ship", "approach", "find", "risk"),
     "blocked": ("stuck", "wait", "when"),
     "done": ("verify", "fit", "next"),
 }
 REQUIRED_CHECKS = {
     "backlog": ("pain", "value"),
     "todo": ("class", "who", "scope", "deliverable", "criteria"),
-    "doing": ("ship",),
+    "doing": ("ship", "approach"),
     "blocked": ("stuck", "wait", "when"),
     "done": ("verify", "fit", "next"),
 }

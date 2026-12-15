@@ -1,0 +1,81 @@
+"""Serve the board and DOM regressions with temporary data, never personal data.
+
+Run: .venv/bin/python tests/browser_server.py [--port 12346]
+Open /__tests__ for DOM regressions, or / for manual drag-and-drop checks.
+"""
+
+import argparse
+import json
+import re
+import sys
+import tempfile
+from datetime import date, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import uvicorn
+from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+import main
+
+
+def seed():
+    checks = {key: "A short answer" for keys in main.CHECK_FIELDS.values() for key in keys}
+    checks.update({"class": "decided", "check": "yes", "when": main.today_iso()})
+    tasks = [
+        {"id": task_id, "title": title, "status": status, "parent_id": None,
+         "priority": index % 4, "stress_type": ["challenge", "normal", "wait", "align"][index], "stress_score": [3, 5, 8, 9][index],
+         "progress": [60, 40, 20, 0][index],
+         "started_at": (date.today() - timedelta(days=5)).isoformat(),
+         "deadline": (date.today() + timedelta(days=5)).isoformat(),
+         "checks": dict(checks), "action_log": [], "sort_order": index}
+        for index, (task_id, title, status) in enumerate([
+            ("doing", "Native drag regression", "doing"),
+            ("todo", "Prepare a change", "todo"),
+            ("blocked", "Waiting for access", "blocked"),
+            ("backlog", "An idea for later", "backlog"),
+        ])
+    ]
+    tasks.append({**tasks[1], "id": "child", "title": "Validate the change", "parent_id": "todo", "priority": 1, "stress_score": 9, "progress": 30})
+    return {"settings": dict(main.DEFAULT_SETTINGS), "projects": [
+        {"id": "browser", "name": "Isolated browser checks", "tasks": tasks,
+         "plate": {"closed": False, "entries": [{"task_id": task_id, "active": True} for task_id in ("doing", "child")], "reviews": []}},
+    ]}
+
+
+@main.app.get("/__tests__", response_class=HTMLResponse)
+def browser_tests():
+    version = (Path(__file__).parent / "browser-regressions.mjs").stat().st_mtime_ns
+    html = re.sub(
+        r'<script type="module" src="/static/js/app\.mjs\?v=[^"]+"></script>',
+        f'<script type="module" src="/__tests__/browser-regressions.mjs?v={version}"></script>',
+        main.ui_html(),
+    )
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+@main.app.middleware("http")
+async def stale_module_regression(request, call_next):
+    # Deliberately cache a pre-upgrade dependency to exercise the failure that
+    # fresh-profile browser checks miss. This exists only on the isolated server.
+    if (request.url.path == "/static/js/workflow.mjs"
+            and request.headers.get("x-kanban-stale-regression") == "true"):
+        return Response("export const legacyCachedWorkflow = true;", media_type="text/javascript",
+                        headers={"Cache-Control": "public, max-age=3600"})
+    return await call_next(request)
+
+
+main.app.mount("/__tests__", StaticFiles(directory=Path(__file__).parent), name="browser-tests")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=12346)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="kanban-browser-") as temporary:
+        main.DATA_PATH = Path(temporary) / "data.json"
+        main.BACKUP_DIR = Path(temporary) / "backups"
+        main.DATA_PATH.write_text(json.dumps(seed()), encoding="utf-8")
+        uvicorn.run(main.app, host="127.0.0.1", port=args.port)

@@ -74,20 +74,25 @@ export function createCheckTooltips(doc = document) {
     if (stress != null) {
       const distribution = JSON.parse(stress);
       tooltip.replaceChildren(
-        el("div", { class: "stress-tooltip-heading" }, [el("strong", {}, [node.dataset.previewLabel]), el("span", {}, [`Total: ${distribution.total}`])]),
-        ...distribution.rows.map((row) => el("div", { class: `stress-tooltip-row stress-${row.id}` }, [
-          el("span", {}, [row.label]),
-          el("span", { class: "stress-tooltip-track", "aria-hidden": "true" }, [el("span", { class: "stress-segment", style: `width:${row.percent}%` })]),
-          el("span", { class: "stress-tooltip-count" }, [String(row.count)]),
-          el("span", { class: "stress-tooltip-percent" }, [`${row.percent}%`]),
-        ])),
+        el("div", { class: "tooltip-question" }, [node.dataset.previewLabel]),
+        el("div", { class: "tooltip-value" }, [
+          el("div", { class: "stress-tooltip-heading" }, [el("strong", {}, [`Total: ${distribution.total}`])]),
+          ...distribution.rows.map((row) => el("div", { class: `stress-tooltip-row stress-${row.id}` }, [
+            el("span", {}, [row.label]),
+            el("span", { class: "stress-tooltip-track", "aria-hidden": "true" }, [el("span", { class: "stress-segment", style: `width:${row.percent}%` })]),
+            el("span", { class: "stress-tooltip-count" }, [String(row.count)]),
+            el("span", { class: "stress-tooltip-percent" }, [`${row.percent}%`]),
+          ])),
+        ]),
       );
-    } else if (summary != null) tooltip.replaceChildren(summary);
-    else if (!node.hasAttribute("data-preview-label")) tooltip.replaceChildren(text);
-    else tooltip.replaceChildren(
-      ...(isCheck ? [el("strong", { class: "tooltip-question" }, [node.dataset.previewHint])] : [el("strong", {}, [node.dataset.previewLabel]), el("p", { class: "tooltip-hint" }, [node.dataset.previewHint])]),
-      el("p", { class: "tooltip-value" }, [node.dataset.previewValue || "Not answered"]),
-    );
+    } else {
+      const question = summary != null ? node.dataset.previewLabel : node.dataset.previewHint || node.dataset.previewLabel || node.getAttribute("aria-label") || node.textContent.trim() || "Details";
+      const answer = summary ?? (node.hasAttribute("data-preview-label") ? node.dataset.previewValue || "Not answered" : text);
+      tooltip.replaceChildren(
+        el("div", { class: "tooltip-question" }, [question]),
+        el("p", { class: "tooltip-value" }, [el("strong", {}, [answer])]),
+      );
+    }
     node.setAttribute("aria-describedby", [node.getAttribute("aria-describedby"), tooltip.id].filter(Boolean).join(" "));
     tooltip.hidden = false;
     // Popovers escape both scrolling columns and a modal dialog's clipping.

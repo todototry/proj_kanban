@@ -34,6 +34,7 @@ export const QUESTIONS = {
   ],
   doing: [
     { id: "ship", label: "Ship", hint: "What will this step deliver toward the task's deliverable and criteria?" },
+    { id: "approach", label: "Approach", hint: "How will you carry out the work? Describe the current approach and what you will try or validate first." },
     { id: "find", label: "Find", hint: "What have we learned, and which assumptions changed? State explicitly if there are no new findings." },
     { id: "risk", label: "Risk", hint: "What risks remain, and who or what could they affect? State explicitly if there are no known risks." },
   ],
@@ -48,7 +49,7 @@ export const QUESTIONS = {
     { id: "next", label: "Next", hint: "What is the next follow-up, and who owns it? If none is needed, explain why." },
   ],
 };
-export const REQUIRED_CHECKS = { backlog: ["pain", "value"], todo: ["class", "who", "scope", "deliverable", "criteria"], doing: ["ship"], blocked: ["stuck", "wait", "when"], done: ["verify", "fit", "next"] };
+export const REQUIRED_CHECKS = { backlog: ["pain", "value"], todo: ["class", "who", "scope", "deliverable", "criteria"], doing: ["ship", "approach"], blocked: ["stuck", "wait", "when"], done: ["verify", "fit", "next"] };
 export const canAddSubtask = (task) => !task.parent_id && ["todo", "doing", "blocked", "done"].includes(task.status);
 
 export function checkRequirement(id, status, rules) {
