@@ -260,6 +260,7 @@ Backlog → Input → In progress → Blocked → Deliver → Archived
 | Input | Time | `time` | How much time can this get this week? | 多行文字 |
 | Input | Who | `who` | Who does it, and who else is needed? | 多行文字 |
 | In progress | Ship | `ship` | What can you hand over when this step is done? | 多行文字 |
+| In progress | Approach | `approach` | How will you carry out the work? Describe the current approach and what you will try or validate first. | 多行文字 |
 | In progress | Find | `find` | What finding have we learned so far? | 多行文字 |
 | In progress | Risk | `risk` | Where is this most likely to stall? | 多行文字 |
 | Blocked | Stuck | `stuck` | What is it stuck on? | 多行文字 |
@@ -279,6 +280,8 @@ Decide 在编辑区里是按钮：Idea / Suggestion / Decided。Check 是下拉�
 旧键如果已经存在，读取和再保存时仍然接受，不要求迁移成新键：`what` `importance` `capacity` `resources` `output` `goal` `reason` `dependency` `resolve_by` `acceptance` `value` `feedback`。未知的键拒绝。
 
 空字符串算「没答」。只有空白也算没答。
+
+In progress 有两个必填项：**Ship**（本步骤交付什么）和 **Approach**（如何执行，以及首先尝试或验证什么）。在必填引导模式下，向前进入 In progress 时两项都必须填写；当前任务仍允许保存草稿和关闭编辑区。Approach 只属于 In progress，不属于 Defining 或 Work agreement。Find 和 Risk 在执行过程中可选，离开 In progress 前往 Blocked 或 Delivering 时须复盘。
 
 ## 9. 父子任务
 

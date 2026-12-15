@@ -64,7 +64,7 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   if (task.ticket_url) meta.append(el("a", { class: "ticket-link", href: task.ticket_url, target: "_blank", rel: "noopener noreferrer", "aria-label": `Open ticket for ${task.title}` }, ["Ticket"]));
   card.append(meta);
   const nextActionNote = task.block_reason?.trim();
-  if (nextActionNote) card.append(el("p", { class: "card-note", title: nextActionNote, "aria-label": `Next Action Note: ${nextActionNote}` }, [nextActionNote]));
+  if (nextActionNote) card.append(el("p", { class: "card-note", "data-preview-label": "next action note:", "data-preview-value": nextActionNote, "aria-label": `Next Action Note: ${nextActionNote}` }, [nextActionNote]));
   const bottom = el("div", { class: "card-bottom" });
   const questions = questionsFor(task.status, rules);
   if (questions.length) {

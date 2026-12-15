@@ -56,7 +56,17 @@ test("Next Action Note sits below attention and due date and truncates to one li
     equal(preview.textContent, note.trim());
     equal(preview.previousElementSibling.className, "card-meta");
     equal(preview.nextElementSibling.className, "card-bottom");
-    equal(preview.title, note.trim());
+    equal(preview.dataset.previewLabel, "next action note:");
+    equal(preview.dataset.previewValue, note.trim());
+    assert(!preview.hasAttribute("title"), "Notes use the shared structured preview");
+    preview.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    const tooltip = document.getElementById("check-tooltip");
+    equal(tooltip.children.length, 2);
+    equal(tooltip.querySelector(".tooltip-question").textContent, "next action note:");
+    equal(getComputedStyle(tooltip.querySelector(".tooltip-question")).fontWeight, "400");
+    equal(tooltip.querySelector(".tooltip-value strong").textContent, note.trim());
+    assert(Number(getComputedStyle(tooltip.querySelector(".tooltip-value strong")).fontWeight) >= 600, "Note value is bold");
+    tooltips.hide();
     const style = getComputedStyle(preview);
     equal(style.whiteSpace, "nowrap");
     equal(style.overflow, "hidden");
