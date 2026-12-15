@@ -176,14 +176,14 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     };
     progressSlider.addEventListener("input", () => { progressInput.value = progressSlider.value; refreshProgress(); });
     progressInput.addEventListener("input", () => { progressSlider.value = progressInput.value; refreshProgress(); });
-    const attentionNote = el("label", { class: "detail-wide-field" }, ["Attention note", el("textarea", { name: "block_reason", rows: 1, maxlength: 500, placeholder: "Explain the concern, dependency or follow-up, if needed." }, [initial.block_reason])]);
+    const nextActionNote = el("label", { class: "detail-wide-field" }, ["Next Action Note", el("textarea", { name: "block_reason", rows: 1, maxlength: 500, placeholder: "Describe the next action or follow-up, if needed." }, [initial.block_reason])]);
     const effortField = el("label", {}, [
       el("span", { tabindex: "0", "data-tooltip": "Total work hours, not calendar duration or today's allocation." }, ["Estimated effort (hours)"]),
       el("input", { name: "estimate_hours", value: initial.estimate_hours ?? "", type: "number", min: 0, max: 10000, step: "any" }),
     ]);
     const grid = el("div", { class: "detail-grid" }, [
       choiceField("Priority", "priority", PRIORITIES, initial.priority),
-      el("section", { class: "detail-attention-group", "aria-label": "Task attention" }, [choiceField("Attention", "stress_type", KINDS, initial.stress_type, { groupLabel: "Attention" }), attentionNote]),
+      el("section", { class: "detail-attention-group", "aria-label": "Task attention" }, [choiceField("Attention", "stress_type", KINDS, initial.stress_type, { groupLabel: "Attention" }), nextActionNote]),
       textField("Start date", "started_at", initial.started_at, { type: "date" }),
       textField("Due date", "deadline", initial.deadline, { type: "date" }),
       stressField, progressField,
@@ -205,7 +205,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     let selectedField = null;
     const previewButton = (item, isCurrent = false) => {
       const requirement = detailCheckRequirement(item.id, task, store.workflow);
-      const button = el("button", { type: "button", class: "check-tag", "data-requirement": requirement.kind, "data-check-preview": item.id, "data-preview-label": item.label, "data-preview-hint": `${item.hint}\n${requirement.hint}`, "aria-expanded": "false", "aria-controls": "check-editor" }, [item.label, el("span", { class: "required-star", "aria-hidden": "true", hidden: true }, ["*"]), isCurrent ? icon("history", 12) : el("span", { class: "check-value" })]);
+      const button = el("button", { type: "button", class: "check-tag", "data-requirement": requirement.kind, "data-check-preview": item.id, "data-preview-label": item.label, "data-preview-hint": item.hint, "aria-expanded": "false", "aria-controls": "check-editor" }, [item.label, el("span", { class: "required-star", "aria-hidden": "true", hidden: true }, ["*"]), isCurrent ? icon("history", 12) : el("span", { class: "check-value" })]);
       button.addEventListener("click", () => selectCheck(item.id));
       previews.set(item.id, { button, item, isCurrent });
       return button;
@@ -225,7 +225,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       return el("div", { class: "current-check" }, [el("div", { class: "current-check-row" }, [button, field])]);
     };
     agreement = el("section", { class: "work-agreement detail-section", "aria-label": "Work agreement" });
-    const agreementHeader = el("div", { class: "agreement-header" }, [el("h3", {}, ["Work agreement"]), el("span", { class: "agreement-notice", "data-tooltip": "Review changed fields below. Drafts remain editable and do not block status changes." })]);
+    const agreementHeader = el("div", { class: "agreement-header" }, [el("h3", {}, ["Work agreement"]), el("span", { class: "agreement-notice", "data-tooltip": "Review changed fields below." })]);
     agreement.append(agreementHeader, el("div", { class: "agreement-fields check-rows" }, agreementQuestions.map(editableCheck)));
     scopePanel = createScopePanel({ task, readAgreement: () => readForm().checks, onHistoryOpen: commit, onOperation: async (note) => {
       decidingScope = true;
@@ -315,7 +315,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
         input.setAttribute("aria-required", String(state.requirement.kind === "required"));
         input.setAttribute("aria-invalid", String(state.attention));
         input.setAttribute("aria-describedby", hint.id);
-        if (state.attention && state.message) input.dataset.tooltip = `${state.message} Saving and closing are not blocked.`;
+        if (!state.valid) input.dataset.tooltip = state.error;
         else input.removeAttribute("data-tooltip");
       }
     };
@@ -340,7 +340,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
         const state = detailCheckState(item, values[item.id], task, store.workflow);
         button.classList.toggle("check-attention", state.attention);
         button.querySelector(".required-star").hidden = !state.attention;
-        button.dataset.previewHint = `${item.hint}\n${state.message || state.requirement.hint}`;
+        button.dataset.previewHint = item.hint;
         button.dataset.previewValue = preview.value;
         button.setAttribute("aria-label", `${item.label}: ${preview.value}. ${button.dataset.previewHint}. Click ${isCurrent ? "for history" : "to edit and view history"}`);
         if (!isCurrent) button.querySelector(".check-value").textContent = preview.filled ? "•" : "—";

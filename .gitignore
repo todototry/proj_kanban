@@ -6,6 +6,7 @@ backups/
 *.tmp
 .DS_Store
 .env*
+/scripts/personal-git.sh
 
 # BEGIN AI-NATIVE-DEV SDLC OUTPUTS
 # Track only SDLC stage documents and run summaries/metadata.

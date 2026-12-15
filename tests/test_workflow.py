@@ -85,6 +85,26 @@ class WorkflowTests(unittest.TestCase):
         quick = main.create_task(main.TaskIn(project_id="p1", title="Quick idea"))["projects"][0]["tasks"][-1]
         self.assertEqual(quick["checks"], {})
 
+    def test_approach_is_required_on_forward_entry_to_doing(self):
+        self.assertIn("approach", main.CHECK_FIELDS["doing"])
+        self.assertNotIn("approach", main.CHECK_FIELDS["todo"])
+        self.document["projects"][0]["tasks"] = [task(status="todo")]
+        self.document["projects"][0]["tasks"][0]["checks"] = answers("todo")
+        self.write()
+        before = main.DATA_PATH.read_bytes()
+        with self.assertRaises(HTTPException) as caught:
+            self.move("doing", {"ship": "A working prototype", "approach": "  "})
+        self.assertIn("Approach", caught.exception.detail)
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        moved = self.move("doing", {"ship": "A working prototype", "approach": "  Validate a small prototype first  "})["projects"][0]["tasks"][0]
+        self.assertEqual(moved["checks"]["approach"], "Validate a small prototype first")
+
+    def test_approach_draft_saves_with_history_without_agreement_changes(self):
+        updated = main.patch_task("t1", main.TaskPatch(checks={"approach": "Try a small prototype"}, record_log=True))["projects"][0]["tasks"][0]
+        self.assertEqual(updated["checks"]["approach"], "Try a small prototype")
+        self.assertTrue(any(row["field_name"] == "approach" for row in updated["action_log"]))
+        self.assertNotIn("agreement_pending", updated)
+
     def test_creation_validates_initial_checks(self):
         for checks in ({"unknown": "no"}, {"pain": "x" * 4001}, {"class": "invalid"}):
             with self.subTest(checks=list(checks)):
@@ -521,7 +541,7 @@ class WorkflowTests(unittest.TestCase):
         self.document["projects"][0]["tasks"] = [task(status="todo")]
         self.document["projects"][0]["tasks"][0]["checks"] = answers("todo")
         self.write()
-        self.move("doing", {"ship": "First increment"})
+        self.move("doing", {"ship": "First increment", "approach": "Validate a small prototype first"})
         for destination in ("blocked", "done"):
             body = {key: value for key, value in answers(destination).items() if key not in ("find", "risk")}
             before = main.DATA_PATH.read_bytes()

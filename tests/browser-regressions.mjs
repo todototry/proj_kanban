@@ -46,6 +46,32 @@ function clickChoice(host, name, value) { host.querySelector(`input[name="${name
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test("Next Action Note sits below attention and due date and truncates to one line", () => {
+  const next = structuredClone(initial);
+  const note = "Confirm the next action with the team.\n" + "Follow up on the dependency. ".repeat(30);
+  next.tasks[0].block_reason = note;
+  render(next);
+  for (const source of ["board", "today"]) {
+    const node = card("a", source), preview = node.querySelector(".card-note");
+    equal(preview.textContent, note.trim());
+    equal(preview.previousElementSibling.className, "card-meta");
+    equal(preview.nextElementSibling.className, "card-bottom");
+    equal(preview.title, note.trim());
+    const style = getComputedStyle(preview);
+    equal(style.whiteSpace, "nowrap");
+    equal(style.overflow, "hidden");
+    equal(style.textOverflow, "ellipsis");
+    equal(style.fontSize, "12px");
+    equal(style.fontWeight, "600");
+    assert(preview.scrollWidth > preview.clientWidth, "Long notes overflow within the card, not outside it");
+    assert(preview.getBoundingClientRect().height <= parseFloat(style.lineHeight) + 1, "Notes occupy only one line");
+  }
+  assert(!card("b").querySelector(".card-note"), "Empty notes do not leave a blank row");
+  next.tasks[0].block_reason = " \n ";
+  render(next);
+  assert(!card("a").querySelector(".card-note"), "Whitespace-only notes are hidden");
+  render();
+});
 test("Backlog-to-Blocked drops explain that Work agreement and the goal are undefined", async () => {
   const next = structuredClone(initial);
   next.tasks[1].status = "backlog";
@@ -479,8 +505,9 @@ test("Completion hugs the card bottom border, with a distinct Today badge and ho
   hoverPreview(progress);
   const tooltip = document.getElementById("check-tooltip");
   assert(!tooltip.hidden, "Progress preview appears after resting");
-  equal(tooltip.textContent, "Expected — · Current 40% · Δ —");
-  equal(tooltip.children.length, 0);
+  equal(tooltip.querySelector(".tooltip-question").textContent, "Completion progress");
+  equal(tooltip.querySelector(".tooltip-value strong").textContent, "Expected — · Current 40% · Δ —");
+  equal(tooltip.children.length, 2);
   equal(getComputedStyle(tooltip).whiteSpace, "nowrap");
   tooltips.hide();
   const badge = taskCard.querySelector(".today-mark");
@@ -540,12 +567,50 @@ test("Cards expose every current check and route clicks to that specific editor"
   hoverPreview(scope);
   const tooltip = document.getElementById("check-tooltip");
   assert(!tooltip.hidden && tooltip.textContent.includes("Not answered") && tooltip.textContent.includes(QUESTIONS.todo[1].hint), "Hover visibly includes both explanation and full value");
-  assert(tooltip.querySelector("strong").textContent.startsWith(QUESTIONS.todo[1].hint), "Preview retains the question and adds the requirement");
+  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.todo[1].hint);
   equal(tooltip.children.length, 2);
-  assert(tooltip.querySelector(".tooltip-question"), "The question, not the tag name, is emphasized");
+  equal(getComputedStyle(tooltip.querySelector(".tooltip-question")).fontWeight, "400");
+  equal(tooltip.querySelector("strong").textContent, "Not answered");
   scope.click();
   equal(opened.at(-1), { id: "b", checks: true, checkId: "scope" });
   assert(tooltip.hidden, "Click dismisses preview before opening the editor");
+});
+
+test("Every card status previews only check explanations and answers, including Attention and subtasks", () => {
+  const tooltip = document.getElementById("check-tooltip");
+  for (const status of [...Object.keys(QUESTIONS), "archived"]) {
+    for (const today of [false, true]) {
+      for (const parent_id of [null, "parent"]) {
+        for (const filled of [false, true]) {
+          const checks = filled ? Object.fromEntries((QUESTIONS[status] || []).map(item => [item.id, item.options?.[0][0] || (item.type === "date" ? "2026-12-15" : "A full answer")])) : {};
+          for (const attention of KINDS) {
+            const node = cardView({ id: "preview", title: "Preview task", status, parent_id, checks, stress_type: attention.id, block_reason: "Confirm the next action" }, { today, rules });
+            document.body.append(node);
+            try {
+              for (const tag of node.querySelectorAll(".check-tag")) {
+                const item = QUESTIONS[status].find(item => item.id === tag.dataset.checkId);
+                hoverPreview(tag);
+                equal(tooltip.querySelector(".tooltip-question").textContent, item.hint);
+                equal(tooltip.querySelector(".tooltip-value").textContent, tag.dataset.previewValue);
+                assert(!/Required in|Missing answer from|Saving and closing|not required in|Optional in this stage|Optional while working/.test(tooltip.textContent), "Card hover never adds workflow instructions");
+                equal(tag.getAttribute("aria-label"), `${item.label}: ${tag.dataset.previewValue}. ${item.hint}`);
+                tag.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+                equal(tooltip.querySelector(".tooltip-question").textContent, item.hint);
+              }
+              hoverPreview(node.querySelector(".hold-mark"));
+              equal(tooltip.children.length, 2);
+              equal(tooltip.querySelector(".tooltip-question").textContent, attention.hint);
+              equal(tooltip.querySelector(".tooltip-value strong").textContent, `${attention.label}\nConfirm the next action`);
+              equal(getComputedStyle(tooltip.querySelector(".tooltip-question")).fontWeight, "400");
+              assert(Number(getComputedStyle(tooltip.querySelector(".tooltip-value strong")).fontWeight) >= 600, "Answer is bold");
+              equal(getComputedStyle(tooltip.querySelector(".tooltip-value")).borderTopWidth, "1px");
+              assert(!/Required in|Saving and closing|Missing answer from/.test(tooltip.textContent), "Attention hover remains a definition and note in every status");
+            } finally { tooltips.hide(); node.remove(); }
+          }
+        }
+      }
+    }
+  }
 });
 
 test("Dragging a child onto any Today column selects the step without changing status", () => {
@@ -589,9 +654,10 @@ test("Native title hints and progress previews appear above the pointer and foll
   const tooltip = document.getElementById("check-tooltip");
   const hint = card("a").querySelector(".hold-mark");
   await Promise.resolve();
-  assert(!hint.hasAttribute("title") && hint.dataset.tooltip, "Native hints use the shared positioned tooltip");
+  assert(!hint.hasAttribute("title") && hint.dataset.previewHint, "Attention uses the shared two-part positioned tooltip");
   hoverPreview(hint, { clientX: 200, clientY: 200 });
-  equal(tooltip.textContent, hint.dataset.tooltip);
+  equal(tooltip.querySelector(".tooltip-question").textContent, hint.dataset.previewHint);
+  equal(tooltip.querySelector(".tooltip-value strong").textContent, hint.dataset.previewValue);
   assert(tooltip.getBoundingClientRect().bottom <= 194, "Title hint stays above the pointer");
   hint.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 220, clientY: 240 }));
   equal(tooltip.getBoundingClientRect().bottom, 234);
@@ -730,7 +796,8 @@ test("Attention has six hover explanations, saves Unclear and At risk and previe
     for (const item of KINDS) {
       const option = group.querySelector(`input[value="${item.id}"]`).closest("label");
       hoverPreview(option);
-      equal(document.getElementById("check-tooltip").textContent, item.hint);
+      equal(document.getElementById("check-tooltip").querySelector(".tooltip-question").textContent, item.label);
+      equal(document.getElementById("check-tooltip").querySelector(".tooltip-value strong").textContent, item.hint);
     }
     clickChoice(form, "stress_type", "unclear");
     assert(await detail.close(), "Unclear must save and close");
@@ -749,7 +816,7 @@ test("Attention has six hover explanations, saves Unclear and At risk and previe
       equal(badge.textContent, "At risk");
       hoverPreview(badge);
       const text = document.getElementById("check-tooltip").textContent;
-      assert(text.includes("Attention · At risk") && text.includes("acceptance goals") && text.includes("Confirm acceptance with owner"), "Preview combines definition and note");
+      assert(text.includes("At risk") && text.includes("acceptance goals") && text.includes("Confirm acceptance with owner"), "Preview combines definition and note");
       badge.focus();
       assert(!document.getElementById("check-tooltip").hidden, "Keyboard focus also previews attention");
     } finally { taskCard.remove(); }
@@ -764,7 +831,7 @@ test("Attention has six hover explanations, saves Unclear and At risk and previe
 test("Missing current-stage required checks highlight and preview without blocking save or close", async () => {
   const original = structuredClone(store.state);
   try {
-    for (const [status, ids] of Object.entries({ backlog: ["pain", "value"], todo: ["scope", "deliverable", "criteria", "class", "who"], doing: ["ship"], blocked: ["stuck", "wait", "when"], done: ["verify", "fit", "next"] })) {
+    for (const [status, ids] of Object.entries({ backlog: ["pain", "value"], todo: ["scope", "deliverable", "criteria", "class", "who"], doing: ["ship", "approach"], blocked: ["stuck", "wait", "when"], done: ["verify", "fit", "next"] })) {
       Object.assign(store.task("b"), { status, checks: {} });
       await detail.open("b");
       const form = document.getElementById("detail-form");
@@ -773,7 +840,14 @@ test("Missing current-stage required checks highlight and preview without blocki
       const input = form.querySelector(`[data-check="${ids[0]}"]`);
       input.focus();
       input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-      assert(document.getElementById("check-tooltip").textContent.includes("Required"), "Focus opens required hint");
+      assert(!input.hasAttribute("data-tooltip"), "Focus does not open required-stage instructions");
+      assert(document.getElementById("check-tooltip").hidden, "Missing input has no required popup");
+      const tag = form.querySelector(`[data-check-preview="${ids[0]}"]`);
+      const item = Object.values(QUESTIONS).flat().find((question) => question.id === ids[0]);
+      hoverPreview(tag);
+      equal(document.getElementById("check-tooltip").querySelector(".tooltip-question").textContent, item.hint);
+      equal(document.getElementById("check-tooltip").querySelector(".tooltip-value").textContent, "Not answered");
+      tooltips.hide();
       input.value = "A short answer";
       input.dispatchEvent(new Event("input", { bubbles: true }));
       assert(!input.closest("label").classList.contains("missing-required"), "Answer removes highlight immediately");
@@ -954,6 +1028,7 @@ test("Detail groups attention, pairs task properties and keeps the save footer c
   const grid = form.querySelector(".detail-grid");
   const obstacle = form.elements.stress_type[0].closest("fieldset");
   const note = form.elements.block_reason.closest("label");
+  equal(note.firstChild.textContent, "Next Action Note");
   assert(obstacle.nextElementSibling === note, "Obstacle note immediately follows Obstacle");
   const attention = form.querySelector(".detail-attention-group");
   assert(note.parentElement === attention && attention.parentElement === grid, "Attention and its note share a group inside task properties");
@@ -972,7 +1047,8 @@ test("Detail groups attention, pairs task properties and keeps the save footer c
   const titleBounds = effortTitle.getBoundingClientRect();
   hoverPreview(effortTitle, { clientX: titleBounds.left + 10, clientY: titleBounds.top + 5 });
   const tooltip = document.getElementById("check-tooltip");
-  equal(tooltip.textContent, "Total work hours, not calendar duration or today's allocation.");
+  equal(tooltip.querySelector(".tooltip-question").textContent, "Estimated effort (hours)");
+  equal(tooltip.querySelector(".tooltip-value strong").textContent, "Total work hours, not calendar duration or today's allocation.");
   assert(tooltip.matches(":popover-open"), "Effort hint escapes the modal clipping");
   assert(tooltip.getBoundingClientRect().bottom < form.elements.estimate_hours.getBoundingClientRect().top, "Effort hint does not cover the hours input");
   tooltips.hide();
@@ -1043,7 +1119,23 @@ test("Current checks are directly editable while Other checks remain collapsed",
   hoverPreview(pain);
   const tooltip = document.getElementById("check-tooltip");
   assert(!tooltip.hidden && tooltip.textContent.includes("Not answered") && tooltip.textContent.includes(QUESTIONS.backlog[0].hint), "Hover must explain empty checks above the modal");
-  assert(tooltip.querySelector("strong").textContent.startsWith(QUESTIONS.backlog[0].hint), "Preview includes question and requirement");
+  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.backlog[0].hint);
+  for (const tag of form.querySelectorAll("[data-check-preview]")) {
+    const item = Object.values(QUESTIONS).flat().find((question) => question.id === tag.dataset.checkPreview);
+    hoverPreview(tag);
+    equal(tooltip.querySelector(".tooltip-question").textContent, item.hint);
+    assert(!tooltip.textContent.includes("Saving and closing are not blocked."), "Hover omits workflow instructions");
+  }
+  const ship = form.querySelector('[data-check="ship"]');
+  ship.value = "";
+  ship.dispatchEvent(new Event("input", { bubbles: true }));
+  assert(ship.getAttribute("aria-invalid") === "true", "Missing required checks retain accessible feedback");
+  assert(!ship.hasAttribute("data-tooltip"), "Missing inputs do not show required-stage hover instructions");
+  hoverPreview(form.querySelector('[data-check-preview="ship"]'));
+  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.doing[0].hint);
+  equal(tooltip.querySelector(".tooltip-value").textContent, "Not answered");
+  ship.value = "Keep this note";
+  ship.dispatchEvent(new Event("input", { bubbles: true }));
   equal(tooltip.children.length, 2);
   assert(tooltip.matches(":popover-open"), "The preview must be in the top layer, not behind task details");
   assert(document.getElementById("check-editor").hidden, "Hover must never open history or editing");
@@ -1060,11 +1152,11 @@ test("Current tag text, history icon and keyboard show question plus the live an
   const tooltip = document.getElementById("check-tooltip");
   hoverPreview(tag);
   assert(!tooltip.hidden, "Hovering the tag text shows the question after resting");
-  assert(tooltip.querySelector("strong").textContent.startsWith(QUESTIONS.doing[0].hint), "Preview includes question and requirement");
+  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.doing[0].hint);
   equal(tooltip.querySelector(".tooltip-value").textContent, "Keep this note");
   tag.querySelector("svg").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
   equal(tooltip.children.length, 2);
-  assert(tooltip.querySelector("strong").textContent.startsWith(QUESTIONS.doing[0].hint), "Icon hover retains question and requirement");
+  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.doing[0].hint);
   equal(writes.length, 0);
   tooltips.hide();
   tag.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
@@ -1579,7 +1671,7 @@ test("Real UI: agreement reflection, deferral, persistent history and shared sub
     equal(saved.action_log.filter((row) => row.field_name === "Agreement alignment").length, 2);
     assert(!("agreement_shifts" in saved) && !("scope_shifts" in saved), "New history is stored only in action_log");
     equal(saved.scope_initial, "Original");
-    await request(`/api/tasks/${id}/move?new_status=doing`, "POST", { checks: { class: "decided", who: "Alex", ship: "Export" } });
+    await request(`/api/tasks/${id}/move?new_status=doing`, "POST", { checks: { class: "decided", who: "Alex", ship: "Export", approach: "Validate the export first" } });
     await request(`/api/tasks/${id}`, "PATCH", { checks: { scope: "Another scope update", find: "Reviewed findings", risk: "Reviewed risks" } });
     const reloaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
     frame.contentWindow.location.reload(); await reloaded;

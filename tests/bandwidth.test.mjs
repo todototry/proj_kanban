@@ -41,7 +41,7 @@ test("reviews are prompted on exit even when findings and risks already exist", 
   const task = { status: "doing", checks: { find: "Learned", risk: "None", verify: "Delivered", fit: "Solved", next: "None needed" } };
   assert.deepEqual(moveQuestions(task, "done", rules).map((item) => item.id), ["find", "risk"]);
   const defining = { status: "todo", checks: { class: "decided", who: "Alex", scope: "Scope", deliverable: "Export", criteria: "Pass" } };
-  assert.deepEqual(moveQuestions(defining, "doing", rules).map((item) => item.id), ["ship"]);
+  assert.deepEqual(moveQuestions(defining, "doing", rules).map((item) => item.id), ["ship", "approach"]);
   assert.deepEqual(moveQuestions(defining, "blocked", rules).map((item) => item.id), ["stuck", "wait", "when"]);
 });
 

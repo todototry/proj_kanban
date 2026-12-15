@@ -272,7 +272,7 @@ svg { flex: none; vertical-align: middle; }
 .card-actions { display: flex; flex: none; align-items: center; gap: 1px; margin: -3px -5px 0 0; }
 .card-menu { width: 24px; height: 24px; }
 .card-menu svg { width: 16px; height: 16px; }
-.card-note { margin: 7px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-note { margin: 7px 0 0; font-size: 12px; font-weight: 600; line-height: 1.5; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; color: var(--muted); font-size: 11px; }
 .due.overdue { color: var(--danger); }
 .hold-mark { color: #626b61; background: #f2f3ee; border-radius: 4px; padding: 0 4px; }
@@ -300,8 +300,8 @@ svg { flex: none; vertical-align: middle; }
 .stress-tooltip-count, .stress-tooltip-percent { text-align: right; font-variant-numeric: tabular-nums; }
 .stress-tooltip-percent { color: var(--muted); }
 .tooltip-hint { color: var(--muted); white-space: pre-line; }
-.tooltip-question { display: block; color: var(--text); font-weight: 600; white-space: pre-wrap; }
-.tooltip-value { white-space: pre-wrap; border-top: 1px solid var(--line); padding-top: 6px; }
+.tooltip-question { display: block; color: var(--text); font-weight: 400; white-space: pre-wrap; }
+.tooltip-value { white-space: pre-wrap; font-weight: 600; border-top: 1px solid var(--line); margin-top: 5px; padding-top: 6px; }
 .check-tag.filled { color: var(--accent-dark); background: #edf3eb; border-color: #d4e2ce; }
 .check-tag.empty { border-style: dashed; }
 .check-tag[aria-expanded="true"] { border-color: var(--accent); color: var(--accent-dark); }

@@ -67,6 +67,19 @@ test("normal delivery does not require a Blocked detour", () => {
   assert.deepEqual(moveQuestions({ status: "doing", checks: {} }, "done", rules).map((item) => item.id), ["find", "risk", "verify", "fit", "next"]);
 });
 
+test("Approach belongs only to In progress and is required there, not agreement", () => {
+  const item = QUESTIONS.doing.find(item => item.id === "approach");
+  assert.ok(item);
+  for (const [stage, items] of Object.entries(QUESTIONS)) {
+    assert.equal(items.some(item => item.id === "approach"), stage === "doing");
+  }
+  assert.equal(AGREEMENT_FIELDS.includes("approach"), false);
+  assert.equal(checkState(item, "  ", "doing", rules).missing, true);
+  assert.equal(checkState(item, "Validate a prototype first", "doing", rules).missing, false);
+  assert.equal(checkState(item, "", "todo", rules).missing, false);
+  assert.equal(fieldName("approach"), "Approach");
+});
+
 test("resuming from Blocked does not require new answers", () => {
   assert.deepEqual(moveQuestions({ status: "blocked", checks: {} }, "doing", rules), []);
   assert.deepEqual(moveQuestions({ status: "blocked", checks: {} }, "todo", rules), []);
@@ -94,7 +107,7 @@ test("all stages share required, optional and invalid check detection", () => {
   }
   assert.equal(checkState(QUESTIONS.todo[4], "", "doing").attention, false);
   assert.equal(checkState(QUESTIONS.todo[4], "", "archived").attention, false);
-  assert.equal(checkState(QUESTIONS.doing[1], "", "doing").requirement.kind, "review");
+  assert.equal(checkState(QUESTIONS.doing.find(item => item.id === "find"), "", "doing").requirement.kind, "review");
 });
 
 test("checks reject unknown decisions and impossible dates, not honest no-risk answers", () => {
@@ -103,7 +116,7 @@ test("checks reject unknown decisions and impossible dates, not honest no-risk a
   const followup = QUESTIONS.blocked[2];
   for (const value of ["2026-02-30", "2026-13-01", "0000-01-01", "tomorrow"]) assert.equal(checkValueState(followup, value).valid, false);
   assert.equal(checkValueState(followup, "2028-02-29").filled, true);
-  assert.equal(checkState(QUESTIONS.doing[2], "No known risks", "doing").filled, true);
+  assert.equal(checkState(QUESTIONS.doing.find(item => item.id === "risk"), "No known risks", "doing").filled, true);
 });
 
 test("detail always checks all five agreement fields without changing card rules", () => {
@@ -128,7 +141,7 @@ test("detail accumulates all earlier normal checks, not future or Blocked checks
     }
     for (const item of QUESTIONS.blocked) assert.equal(detailCheckState(item, "", { status }, rules).attention, false);
   }
-  assert.equal(detailCheckState(QUESTIONS.doing[1], "No new findings", { status: "done" }, rules).attention, false);
+  assert.equal(detailCheckState(QUESTIONS.doing.find(item => item.id === "find"), "No new findings", { status: "done" }, rules).attention, false);
 });
 
 test("special detail stages follow the latest history chain and tolerate legacy tasks", () => {
@@ -164,7 +177,7 @@ test("Backlog cannot enter Blocked until defining a goal; other statuses retain 
 });
 
 test("Defining cannot advance with missing agreement fields; Blocked requires Dependency", () => {
-  assert.deepEqual(moveQuestions({ status: "todo", checks: { class: "invalid", scope: "Scope", deliverable: "Output", criteria: "Pass", ship: "Ship" } }, "doing", rules).map(x => x.id), ["class", "who"]);
+  assert.deepEqual(moveQuestions({ status: "todo", checks: { class: "invalid", scope: "Scope", deliverable: "Output", criteria: "Pass", ship: "Ship" } }, "doing", rules).map(x => x.id), ["class", "who", "approach"]);
   assert.deepEqual(moveQuestions({ status: "doing", checks: { stuck: "Stuck", when: "2026-12-13" } }, "blocked", rules).map(x => x.id), ["find", "risk", "wait"]);
 });
 
