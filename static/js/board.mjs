@@ -59,10 +59,12 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   const meta = el("div", { class: "card-meta" });
   const attention = KINDS.find((item) => item.id === kind);
   const attentionHint = `Attention · ${attention.label}\n${attention.hint}${task.block_reason ? `\n${task.block_reason}` : ""}`;
-  meta.append(el("span", { class: "hold-mark", tabindex: "0", "data-tooltip": attentionHint, "aria-label": attentionHint }, [attention.label]));
+  meta.append(el("span", { class: "hold-mark", tabindex: "0", "data-preview-label": "Attention", "data-preview-hint": attention.hint, "data-preview-value": `${attention.label}${task.block_reason ? `\n${task.block_reason}` : ""}`, "aria-label": attentionHint }, [attention.label]));
   if (task.deadline) meta.append(el("span", { class: `due${overdue(task) ? " overdue" : ""}`, title: task.deadline }, [`${overdue(task) ? "Overdue · " : "Due "}${formatDay(task.deadline)}`]));
   if (task.ticket_url) meta.append(el("a", { class: "ticket-link", href: task.ticket_url, target: "_blank", rel: "noopener noreferrer", "aria-label": `Open ticket for ${task.title}` }, ["Ticket"]));
   card.append(meta);
+  const nextActionNote = task.block_reason?.trim();
+  if (nextActionNote) card.append(el("p", { class: "card-note", "data-preview-label": "next action note:", "data-preview-value": nextActionNote, "aria-label": `Next Action Note: ${nextActionNote}` }, [nextActionNote]));
   const bottom = el("div", { class: "card-bottom" });
   const questions = questionsFor(task.status, rules);
   if (questions.length) {
@@ -70,7 +72,7 @@ export function cardView(task, { today = false, planned = false, rules, parent =
         const preview = checkPreview(item, task.checks?.[item.id]);
         const state = checkState(item, task.checks?.[item.id], task.status, rules);
         const decision = item.id === "class" && preview.filled ? ` decision-${task.checks.class}` : "";
-        bottom.append(el("button", { type: "button", class: `check-tag ${preview.filled ? "filled" : "empty"}${decision}${state.attention ? " check-attention" : ""}`, "data-requirement": state.requirement.kind, "data-action": "checks", "data-check-id": item.id, "data-preview-label": item.label, "data-preview-hint": `${item.hint}\n${state.message || state.requirement.hint}`, "data-preview-value": preview.value, "aria-label": `${item.label}: ${preview.value}. ${state.message || state.requirement.hint}. ${item.hint}` }, [item.label, state.requirement.kind === "required" ? el("span", { class: "required-star", "aria-hidden": "true" }, ["*"]) : null, el("span", { class: "tag-value", "aria-hidden": "true" }, [preview.filled ? item.id === "class" || preview.value.length <= 12 ? preview.value : "…" : "—"])]));
+        bottom.append(el("button", { type: "button", class: `check-tag ${preview.filled ? "filled" : "empty"}${decision}${state.attention ? " check-attention" : ""}`, "data-requirement": state.requirement.kind, "data-action": "checks", "data-check-id": item.id, "data-preview-label": item.label, "data-preview-hint": item.hint, "data-preview-value": preview.value, "aria-label": `${item.label}: ${preview.value}. ${item.hint}` }, [item.label, state.requirement.kind === "required" ? el("span", { class: "required-star", "aria-hidden": "true" }, ["*"]) : null, el("span", { class: "tag-value", "aria-hidden": "true" }, [preview.filled ? item.id === "class" || preview.value.length <= 12 ? preview.value : "…" : "—"])]));
     }
   }
   if (bottom.childNodes.length) card.append(bottom);
