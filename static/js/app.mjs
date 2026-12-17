@@ -289,8 +289,6 @@ function openTaskMenu(id, anchor) {
   for (const column of transitionTargets(task.status, store.workflow)) items.push(item(column.id === "blocked" ? "Mark blocked" : `Move to ${column.name}`, "arrow", () => openMove(id, column.id)));
   items.push({ separator: true });
   const children = project().tasks.filter((child) => child.parent_id === id);
-  const gone = new Set([id, ...children.map((child) => child.id)]);
-  const impacted = (project().milestones || []).filter((m) => m.task_ids?.some((taskId) => gone.has(taskId)));
   if (canAddSubtask(task)) items.push(item("Add a subtask", "plus", () => openCreate("task", { parentId: id })));
   if (task.parent_id) items.push(item("Make top-level task", "folder", () => handleDrop({ id, status: task.status, parentId: null, index: rootsCount(task.status, id) })));
   if (canAddSubtask(task) && !children.length && project().tasks.some((candidate) => !candidate.parent_id && candidate.id !== id && candidate.status === task.status)) items.push(item("Make a subtask…", "folder", () => openOrganize(id)));
@@ -316,9 +314,12 @@ function openDeleteTask(id) {
   const task = store.task(id);
   if (!task) return;
   const children = project().tasks.filter((child) => child.parent_id === id);
+  const gone = new Set([id, ...children.map((child) => child.id)]);
+  const impacted = (project().milestones || []).filter((m) => m.task_ids?.some((taskId) => gone.has(taskId)));
+  const dependents = project().tasks.filter((candidate) => !gone.has(candidate.id) && candidate.predecessor_ids?.some((taskId) => gone.has(taskId)));
   deleteAction = { path: `/api/tasks/${encodeURIComponent(id)}` };
   $("confirm-title").textContent = "Delete this task?";
-  $("confirm-note").textContent = `“${task.title}”${children.length ? ` and its ${children.length} subtask${children.length === 1 ? "" : "s"}` : ""} will be deleted.${impacted.length ? ` References will be removed from: ${impacted.map((m) => m.title).join(" · ")}. Review those milestone criteria afterwards.` : ""} This cannot be undone; you can create a backup in Settings first.`;
+  $("confirm-note").textContent = `“${task.title}”${children.length ? ` and its ${children.length} subtask${children.length === 1 ? "" : "s"}` : ""} will be deleted.${impacted.length ? ` References will be removed from: ${impacted.map((m) => m.title).join(" · ")}. Review those milestone criteria afterwards.` : ""}${dependents.length ? ` Dependency links to the deleted tasks will be removed from: ${dependents.map((item) => item.title).join(" · ")}. Those tasks will not be deleted; removing a dependency does not pull their dates earlier. Review their dependencies afterwards.` : ""} This cannot be undone; you can create a backup in Settings first.`;
   showError("confirm-error"); openDialog("confirm-dialog");
 }
 function openDeleteProject() {

@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import main
 from test_milestones import IsolatedASGIClient
@@ -60,6 +61,91 @@ class DependencyTests(unittest.TestCase):
         task = main.read_state()["projects"][0]["tasks"][0]
         self.assertEqual(task["predecessor_ids"], [])
         self.assertEqual(task.get("action_log", []), history)
+
+    def deletion_fixture(self):
+        def mutate(data):
+            project = data["projects"][0]
+            project["tasks"] = [
+                {"id": "parent", "title": "Parent", "status": "todo"},
+                {"id": "child", "title": "Child", "status": "todo", "parent_id": "parent",
+                 "started_at": "2026-12-01", "deadline": "2026-12-05"},
+                {"id": "sibling", "title": "Sibling", "status": "todo", "parent_id": "parent",
+                 "started_at": "2026-12-02", "deadline": "2026-12-03"},
+                {"id": "other", "title": "Other", "status": "todo",
+                 "started_at": "2026-12-01", "deadline": "2026-12-02"},
+                {"id": "dependent", "title": "Dependent", "status": "todo",
+                 "predecessor_ids": ["child", "other", "parent"],
+                 "started_at": "2026-12-06", "deadline": "2026-12-08"},
+                {"id": "next", "title": "Next", "status": "todo", "predecessor_ids": ["dependent"],
+                 "started_at": "2026-12-09", "deadline": "2026-12-10"},
+            ]
+            project["milestones"] = [
+                {"id": "m1", "title": "Shared", "status": "open", "task_ids": ["parent", "child", "other"], "criteria": "Review manually"},
+                {"id": "m2", "title": "Child only", "status": "open", "task_ids": ["child"]},
+            ]
+            project["plate"] = {"closed": False, "entries": [
+                {"task_id": "child", "active": True, "bandwidth": 2},
+                {"task_id": "dependent", "active": True, "bandwidth": 1},
+            ]}
+        main.update_state(mutate)
+        return main.read_state()
+
+    def test_deletion_cleans_dependencies_milestones_and_today_together_after_reload(self):
+        for deleted in ("child", "parent"):
+            with self.subTest(deleted=deleted):
+                before = self.deletion_fixture()
+                response = self.client.delete(f"/api/tasks/{deleted}")
+                self.assertEqual(response.status_code, 200)
+                state = main.read_state()
+                self.assertEqual(response.json(), state)
+                self.assertEqual(json.loads(main.DATA_PATH.read_text()), state)
+                self.assertEqual(state["projects"][1], before["projects"][1])
+                project = state["projects"][0]
+                tasks = {task["id"]: task for task in project["tasks"]}
+                gone = {"child"} if deleted == "child" else {"parent", "child", "sibling"}
+                self.assertEqual(set(tasks), {task["id"] for task in before["projects"][0]["tasks"]} - gone)
+                for task in tasks.values():
+                    self.assertTrue(set(task.get("predecessor_ids", [])).issubset(tasks))
+                    if task.get("parent_id"):
+                        self.assertIn(task["parent_id"], tasks)
+                self.assertEqual(tasks["dependent"]["predecessor_ids"], ["other", "parent"] if deleted == "child" else ["other"])
+                for task_id in ("dependent", "next", "other"):
+                    original = next(task for task in before["projects"][0]["tasks"] if task["id"] == task_id)
+                    for key in ("started_at", "deadline", "status", "action_log"):
+                        self.assertEqual(tasks[task_id].get(key), original.get(key))
+                if deleted == "child":
+                    self.assertEqual((tasks["parent"]["started_at"], tasks["parent"]["deadline"]), ("2026-12-02", "2026-12-03"))
+                self.assertEqual(project["milestones"][0]["task_ids"], ["parent", "other"] if deleted == "child" else ["other"])
+                self.assertEqual(project["milestones"][0]["criteria"], "Review manually")
+                self.assertEqual(project["milestones"][1]["task_ids"], [])
+                for milestone in project["milestones"]:
+                    self.assertEqual(milestone["status"], "open")
+                    self.assertTrue(set(milestone["task_ids"]).issubset(tasks))
+                    self.assertEqual(milestone["action_log"][0]["field_name"], "task_ids")
+                self.assertFalse(project["plate"]["entries"][0]["active"])
+                self.assertTrue(project["plate"]["entries"][0]["left_at"])
+                self.assertEqual(project["plate"]["entries"][1], before["projects"][0]["plate"]["entries"][1])
+
+    def test_stale_dependency_write_after_deletion_cannot_restore_deleted_reference(self):
+        self.deletion_fixture()
+        self.assertEqual(self.client.delete("/api/tasks/child").status_code, 200)
+        before = main.DATA_PATH.read_bytes()
+        self.assertEqual(self.put("dependent", ["child", "other", "parent"]).status_code, 400)
+        response = self.client.request("PUT", "/api/tasks/dependent/dependencies", {
+            "predecessor_ids": [], "expected_predecessor_ids": ["child", "other", "parent"],
+        })
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_failed_delete_publish_leaves_tasks_and_all_references_unchanged(self):
+        original = self.deletion_fixture()
+        before = main.DATA_PATH.read_bytes()
+        with patch.object(main.os, "replace", side_effect=OSError("Simulated write failure")):
+            with self.assertRaises(OSError):
+                main.delete_task("parent")
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        self.assertEqual(main.read_state(), original)
+        self.assertEqual(list(main.DATA_PATH.parent.glob(".data-*.tmp")), [])
 
     def test_repeating_same_links_does_not_duplicate_history(self):
         self.put("b", ["a"])
