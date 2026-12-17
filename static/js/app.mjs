@@ -8,6 +8,7 @@ import { historyRows, historyTable } from "./history.mjs";
 import { scopeSummary } from "./scope.mjs";
 import { createProjectTabSorting } from "./project-tabs.mjs";
 import { createGantt } from "./gantt.mjs";
+import { createTodayResize } from "./today-resize.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -379,6 +380,7 @@ $("finish-form").addEventListener("submit", (event) => {
 $("reopen-today").addEventListener("click", () => safe(() => store.mutate(`/api/projects/${encodeURIComponent(currentId)}/plate/open`, { method: "POST" })));
 $("open-reviews").addEventListener("click", showReviews);
 $("fold-today").addEventListener("click", () => { folded = !folded; remember(KEYS.today, folded ? "closed" : "open"); applyFold(); });
+createTodayResize({ panel: $("today-panel"), handle: $("today-resize"), workspace: () => $(view === "gantt" ? "gantt-workspace" : "board-workspace"), expand: () => { folded = false; applyFold(); } });
 $("today-panel").querySelector(".focus-header").addEventListener("click", (event) => {
   // Folding replaces the arrow icon before the click bubbles to the header.
   if (event.composedPath().some((node) => node instanceof HTMLButtonElement)) return;

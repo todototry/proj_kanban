@@ -349,6 +349,14 @@ button.today-mark:hover { background: #e3dff0; }
 .empty-workspace p { color: var(--muted); margin: 0 0 18px; }
 .empty-workspace svg { color: #9dac91; width: 30px; height: 30px; }
 .focus-panel { position: relative; flex: none; min-height: 48px; margin-top: 4px; background: #eeefe7; border: 1px solid #e4e7db; border-radius: 12px; box-shadow: 0 -3px 16px #34363006; }
+.focus-resize { position: absolute; top: -5px; left: 0; right: 0; height: 10px; z-index: 2; cursor: ns-resize; touch-action: none; }
+.focus-resize::after { content: ""; position: absolute; top: 4px; left: 50%; width: 44px; height: 3px; transform: translateX(-50%); border-radius: 3px; background: #b9c3ae; }
+.focus-resize:hover::after, .focus-resize:focus-visible::after, .is-resizing .focus-resize::after { background: var(--accent); }
+.focus-panel.is-resized:not(.is-folded) { display: flex; flex-direction: column; height: var(--focus-height); }
+.focus-panel.is-resized .focus-header { flex: none; }
+.focus-panel.is-resized #today-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.focus-panel.is-resized .focus-list { flex: 1; min-height: 0; max-height: none; margin-bottom: 2px; }
+body.is-focus-resizing, body.is-focus-resizing * { cursor: ns-resize !important; user-select: none !important; }
 .focus-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; cursor: pointer; }
 #today-content { padding-bottom: 8px; }
 .focus-panel.is-folded .focus-heading p, .focus-panel.is-folded .focus-actions > button:not(#fold-today) { display: none; }
