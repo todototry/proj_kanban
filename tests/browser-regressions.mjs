@@ -46,6 +46,26 @@ function clickChoice(host, name, value) { host.querySelector(`input[name="${name
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test("Stakeholder card previews keep names, roles and complete notes separate without changing other cards", () => {
+  const note = "Confirm scope\n" + "A long communication note. ".repeat(30);
+  const task = { ...initial.tasks[0], stakeholders: [{ stakeholder_id: "alice", role: "decision", reason: note }, { stakeholder_id: "bob", role: "review", reason: "Check compatibility" }] };
+  const options = { rules, stakeholders: [{ id: "alice", name: "Alice" }, { id: "bob", name: "Bob" }], stakeholderIds: ["alice"] };
+  const card = cardView(task, options);
+  equal(card.querySelectorAll(".card-communication").length, 1);
+  equal(card.querySelector(".card-communication-heading").textContent, "AliceDecision");
+  equal(card.querySelector(".card-communication-note").dataset.previewValue, note.trim());
+  equal(card.querySelector(".card-communication-note").tabIndex, 0);
+  assert(!card.textContent.includes("Check compatibility"), "Unselected person's note is omitted");
+  equal(cardView(task, { ...options, stakeholderIds: ["alice", "bob"] }).querySelectorAll(".card-communication").length, 2);
+  assert(!cardView(task, { rules }).querySelector(".card-communications"), "Ordinary cards are unchanged");
+  const host = el("div"), today = el("div"), panel = el("section"), opened = [];
+  panel.append(today);
+  const local = createBoard({ board: host, todayList: today, todayPanel: panel, onOpen: (id) => opened.push(id), onMenu() {}, onDrop() {}, onAdd() {}, onError() {} });
+  local.render({ project: { ...initial, stakeholders: options.stakeholders, tasks: [task] }, rules, filters: { stakeholder: ["alice"] }, stakeholderIds: ["alice"], showBacklog: false, showArchived: false, mobileStatus: "doing" });
+  host.querySelector(".card-communication-note").click();
+  equal(opened, [task.id]);
+  assert(!today.querySelector(".card-communications"), "Today remains unchanged");
+});
 test("Selected communication tags and task choices have a dark fill, white text and a checkmark", () => {
   const selected = el("button", { class: "button quiet selection-tag", "aria-pressed": "true" }, ["Weekly"]);
   const unselected = el("button", { class: "button quiet selection-tag", "aria-pressed": "false" }, ["Review"]);

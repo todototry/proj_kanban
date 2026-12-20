@@ -49,8 +49,12 @@
             <option value="backlog">Backlog</option><option value="todo" selected>Defining</option><option value="doing">In progress</option><option value="blocked">Blocked</option><option value="done">Delivering</option><option value="archived">Archived</option>
           </select>
         </div>
+        <div id="perspective-filters" class="perspective-filters" hidden>
+          <div id="stakeholder-filter-row" class="tag-filter-row" hidden><span>Stakeholders</span><div id="stakeholder-filter" class="collaboration-tags" role="group" aria-label="Filter by stakeholders"></div></div>
+          <div id="meeting-filter-row" class="tag-filter-row" hidden><span>Meeting types</span><div id="meeting-view-filter" class="collaboration-tags" role="group" aria-label="Filter by meeting types"></div></div>
+        </div>
         <div id="filter-panel" class="filter-panel" hidden>
-          <div class="tag-filter-row"><span>Meeting types</span><div id="scene-filter" class="collaboration-tags" role="group" aria-label="Filter by meeting types"></div></div>
+          <div id="scene-filter-row" class="tag-filter-row"><span>Meeting types</span><div id="scene-filter" class="collaboration-tags" role="group" aria-label="Filter by meeting types"></div></div>
           <div class="filter-properties">
             <select id="priority-filter" class="filter-select" aria-label="Filter by priority"><option value="">All priorities</option></select>
             <select id="stress-filter" class="filter-select" aria-label="Filter by stress"></select>
@@ -62,7 +66,6 @@
       <div id="message" class="notice" role="status" hidden></div>
       <div id="board-workspace" class="board-scroll"><div id="board" class="board" aria-label="Project board" aria-busy="true"></div></div>
       <section id="gantt-workspace" class="gantt-workspace" aria-label="Project milestone planning" hidden></section>
-      <section id="discussion-workspace" class="discussion-workspace" aria-label="Project communication" hidden></section>
 
       <section id="today-panel" class="focus-panel" aria-labelledby="today-title">
         <div id="today-resize" class="focus-resize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize Today focus" aria-controls="today-content" title="Drag up to enlarge · ↑ / ↓ to resize · Double-click to reset"></div>

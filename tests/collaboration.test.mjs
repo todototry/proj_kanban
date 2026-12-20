@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { discussionTasks, discussionGroups } from "../static/js/collaboration.mjs";
+import { discussionTasks, discussionGroups, stakeholderCardNotes } from "../static/js/collaboration.mjs";
 import { visibleTaskIds, hasTaskFilters } from "../static/js/workflow.mjs";
 import { taskPayload, createSaveSession } from "../static/js/task-detail.mjs";
 
@@ -13,6 +13,27 @@ const project = {
     { id: "archived", title: "Old", status: "archived", scene_ids: ["weekly"], stakeholders: [{ stakeholder_id: "alice", role: "informed" }] },
   ],
 };
+
+test("card communication shows only selected relationships in selection order without mutation", () => {
+  const before = structuredClone(project);
+  assert.deepEqual(stakeholderCardNotes(project.tasks[1], project.stakeholders, ["bob", "alice"]), [
+    { id: "bob", name: "Bob", role: "Review", note: "API risk" },
+    { id: "alice", name: "Alice", role: "Decision", note: "Confirm scope" },
+  ]);
+  assert.deepEqual(stakeholderCardNotes(project.tasks[1], project.stakeholders, "alice").map((item) => item.name), ["Alice"]);
+  assert.deepEqual(stakeholderCardNotes(project.tasks[1], project.stakeholders), []);
+  assert.deepEqual(stakeholderCardNotes(project.tasks[0], project.stakeholders, ["alice"]), []);
+  assert.deepEqual(stakeholderCardNotes(project.tasks[1], project.stakeholders, ["unassigned", "missing"]), []);
+  assert.deepEqual(project, before);
+});
+
+test("card communication keeps complete multiline notes and honest missing-value labels", () => {
+  const note = "First line\n" + "Long communication note. ".repeat(100);
+  assert.equal(stakeholderCardNotes({ stakeholders: [{ stakeholder_id: "alice", reason: ` ${note} ` }] }, project.stakeholders, ["alice"])[0].note, note.trim());
+  assert.deepEqual(stakeholderCardNotes({ stakeholders: [{ stakeholder_id: "old", role: "unknown", reason: "  " }] }, [], ["old"]), [
+    { id: "old", name: "Unknown stakeholder", role: "Unspecified", note: "No communication note" },
+  ]);
+});
 
 test("meeting filters preserve parent context in Board/Gantt but never invent meeting membership", () => {
   assert.deepEqual([...visibleTaskIds(project.tasks, { scene: "weekly" })], ["child", "parent", "archived"]);

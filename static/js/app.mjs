@@ -9,7 +9,6 @@ import { scopeSummary } from "./scope.mjs";
 import { createProjectTabSorting } from "./project-tabs.mjs";
 import { createGantt } from "./gantt.mjs";
 import { createTodayResize } from "./today-resize.mjs";
-import { createDiscussionView } from "./discussion-view.mjs";
 import { filterValues } from "./workflow.mjs";
 import { createCatalogManager } from "./catalog-manager.mjs";
 
@@ -62,16 +61,16 @@ const detail = createTaskDetail({ store, onToday: (id, add) => safe(() => add ? 
 }) });
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
 const catalogs = createCatalogManager({ store });
-const discussion = createDiscussionView({ host: $("discussion-workspace"), onOpen: (id) => safe(() => detail.open(id)), onFilter: toggleFilter, onManage: (id, kind) => catalogs.open(id, kind) });
 function toggleFilter(key, value) {
   const selected = filterValues(filters[key]);
   filters[key] = !value ? [] : selected.includes(value) ? selected.filter((id) => id !== value) : [...selected, value];
   render();
-  (document.querySelector(`#discussion-workspace:not([hidden]) [data-filter-value="${CSS.escape(value)}"]`) || $("scene-filter").querySelector(`[data-filter-value="${CSS.escape(value)}"]`) || $("toggle-filters"))?.focus({ preventScroll: true });
+  const host = key === "stakeholder" ? $("stakeholder-filter") : $(view === "scenes" ? "meeting-view-filter" : "scene-filter");
+  (host.querySelector(`[data-filter-value="${CSS.escape(value)}"]`) || $("toggle-filters"))?.focus({ preventScroll: true });
 }
-function renderTagFilter(key, options) {
+function renderTagFilter(key, options, host = $(`${key}-filter`)) {
   const selected = filterValues(filters[key]);
-  $(`${key}-filter`).replaceChildren(...[["", "All"], ...options].map(([id, label]) => {
+  host.replaceChildren(...[["", "All"], ...options].map(([id, label]) => {
     const button = el("button", { class: "button quiet selection-tag", type: "button", "data-filter-value": id, "aria-pressed": id ? selected.includes(id) : !selected.length }, [label]);
     button.addEventListener("click", () => toggleFilter(key, id)); return button;
   }));
@@ -93,22 +92,29 @@ function applyFold() {
 function render() {
   if (!project()) currentId = store.state.projects[0]?.id || null;
   const current = project();
-  $("board-workspace").hidden = view !== "board";
+  const boardView = view !== "gantt";
+  $("board-workspace").hidden = !boardView;
   $("gantt-workspace").hidden = view !== "gantt";
-  $("discussion-workspace").hidden = !["stakeholders", "scenes"].includes(view);
-  $("board-column-switches").hidden = view !== "board";
-  $("mobile-status").hidden = view !== "board";
+  $("board-column-switches").hidden = !boardView;
+  $("mobile-status").hidden = !boardView;
   for (const mode of VIEW_MODES) $("view-" + mode).setAttribute("aria-pressed", String(view === mode));
   for (const [key, collection] of [["stakeholder", "stakeholders"], ["scene", "scenes"]]) {
     filters[key] = filterValues(filters[key]).filter((id) => id === "unassigned" || current?.[collection]?.some((item) => item.id === id));
   }
-  renderTagFilter("scene", [...(current?.scenes || []).map((item) => [item.id, item.name]), ["unassigned", "No meeting type"]]);
+  const meetingOptions = [...(current?.scenes || []).map((item) => [item.id, item.name]), ["unassigned", "No meeting type"]];
+  renderTagFilter("scene", meetingOptions);
+  renderTagFilter("scene", meetingOptions, $("meeting-view-filter"));
+  renderTagFilter("stakeholder", [...(current?.stakeholders || []).map((item) => [item.id, item.name]), ["unassigned", "No stakeholder"]]);
+  $("perspective-filters").hidden = !["stakeholders", "scenes"].includes(view);
+  $("stakeholder-filter-row").hidden = view !== "stakeholders";
+  $("meeting-filter-row").hidden = view !== "scenes";
+  $("scene-filter-row").hidden = view === "scenes";
+  if (!current?.stakeholders?.length) $("stakeholder-filter").append(el("span", { class: "field-hint" }, ["No stakeholders configured. Use the project menu → Manage stakeholders."]));
+  if (!current?.scenes?.length) $("meeting-view-filter").append(el("span", { class: "field-hint" }, ["No meeting types configured. Use the project menu → Manage meetings."]));
   if (!current?.scenes?.length) $("scene-filter").append(el("span", { class: "field-hint" }, ["No meeting types configured. Use the project menu → Manage meetings."]));
-  const planningView = ["board", "gantt"].includes(view);
-  $("toggle-filters").hidden = !planningView;
   $("toggle-filters").disabled = !current;
-  $("toggle-filters").setAttribute("aria-expanded", String(planningView && filterExpanded));
-  $("filter-panel").hidden = !planningView || !filterExpanded;
+  $("toggle-filters").setAttribute("aria-expanded", String(filterExpanded));
+  $("filter-panel").hidden = !filterExpanded;
   renderActiveFilters(current);
   remember(KEYS.project, currentId || "");
   document.title = current ? `${current.name} · Project board` : "Project board";
@@ -150,9 +156,8 @@ function render() {
   $("today-bandwidth").title = "Shared daily allocation across all projects. Completed tasks keep their allocation until removed; entries without hours are unallocated.";
   $("finish-today").hidden = !current || Boolean(current.plate?.closed);
   $("reopen-today").hidden = !current?.plate?.closed;
-  board.render({ project: current, rules: store.workflow, filters, showBacklog, showArchived, mobileStatus });
+  board.render({ project: current, rules: store.workflow, filters, showBacklog, showArchived, mobileStatus, stakeholderIds: view === "stakeholders" ? filterValues(filters.stakeholder) : [] });
   if (view === "gantt") gantt.render({ project: current, filters, rules: store.workflow });
-  if (["stakeholders", "scenes"].includes(view)) discussion.render({ project: current, kind: view, filters });
   applyFold();
 }
 
@@ -414,7 +419,7 @@ $("finish-form").addEventListener("submit", (event) => {
 $("reopen-today").addEventListener("click", () => safe(() => store.mutate(`/api/projects/${encodeURIComponent(currentId)}/plate/open`, { method: "POST" })));
 $("open-reviews").addEventListener("click", showReviews);
 $("fold-today").addEventListener("click", () => { folded = !folded; remember(KEYS.today, folded ? "closed" : "open"); applyFold(); });
-createTodayResize({ panel: $("today-panel"), handle: $("today-resize"), workspace: () => $(view === "gantt" ? "gantt-workspace" : ["stakeholders", "scenes"].includes(view) ? "discussion-workspace" : "board-workspace"), expand: () => { folded = false; applyFold(); } });
+createTodayResize({ panel: $("today-panel"), handle: $("today-resize"), workspace: () => $(view === "gantt" ? "gantt-workspace" : "board-workspace"), expand: () => { folded = false; applyFold(); } });
 $("today-panel").querySelector(".focus-header").addEventListener("click", (event) => {
   // Folding replaces the arrow icon before the click bubbles to the header.
   if (event.composedPath().some((node) => node instanceof HTMLButtonElement)) return;

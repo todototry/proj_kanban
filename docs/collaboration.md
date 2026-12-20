@@ -9,7 +9,7 @@ Open the project menu beside its tabs:
 - **Manage stakeholders** opens a dedicated project-level list and editor. Add people, edit their name and optional team/role description, or delete them.
 - **Manage meetings** opens the same management layout for meeting types. New projects start empty: configure the categories you actually use here. Existing categories are kept.
 
-Saving keeps management open. Selecting an item edits it; **New stakeholder / New meeting type** opens an empty editor. Delete requires inline confirmation showing the affected task count and removes only that catalog item's associations, not tasks. IDs remain stable when names change. The Stakeholders/Meetings views also offer shortcuts to these same project management pages.
+Saving keeps management open. Selecting an item edits it; **New stakeholder / New meeting type** opens an empty editor. Delete requires inline confirmation showing the affected task count and removes only that catalog item's associations, not tasks. IDs remain stable when names change.
 
 ## Task communication
 
@@ -26,9 +26,9 @@ Task edits use existing autosave, retry and Save & close. Collaboration is optio
 
 ## Find discussion topics
 
-Board/Gantt show a compact **Filter** button, closed by default. Open it for multi-select meeting tags and existing priority/stress/attention/scope filters. Meeting options come only from the current project's configured catalog. Collapsing it keeps selected conditions visible as removable chips. There are no permanent Stakeholders/Meetings/Roles filter rows and no global role filter. Stakeholders uses its left person list; Meetings uses its left meeting-type list. Multiple selections use OR within a group and AND across groups. Clear filters resets everything; selections survive switching views, and active chips expose any retained conditions. There is no saved-filter feature.
+All views show a compact **Filter** button, closed by default, for shared priority/stress/attention/scope filters and meeting tags. Stakeholders adds a top person-filter row; Meetings adds a top meeting-type row without duplicating it in the collapsed filter panel. Board/Gantt have no permanent person/meeting rows. Options come only from the current project's catalog, plus an unassigned option. Multiple selections use OR within a group and AND across groups. Clear filters resets everything; selections survive switching views, and active removable chips expose retained conditions. There is no global role filter or saved-filter feature.
 
-Stakeholders groups exact matches by person and shows their role/note. Meetings groups exact matches by meeting type and shows related people, notes, next actions and dates. Click a task to edit its original record. Zero-result entries and unassigned groups stay discoverable; archived tasks are hidden unless Show archived is checked. Board/Gantt/Today may retain a matching child's parent as context, but communication views never infer parent membership.
+Stakeholders and Meetings use the same status columns, cards, drag-and-drop, Backlog/Archive controls and mobile column selector as Board. Tasks appear once, even when they match multiple selected people or meeting types. Matching subtasks retain and expand their parent for context, without inheriting associations. In Stakeholders, selected people get separate named card sections showing their role and a two-line communication-note preview. Hover or keyboard-focus reveals the complete note; click the card to edit the original record. Unspecified roles and empty notes have explicit placeholders. No selection means no extra card sections; Board, Meetings and Today cards remain unchanged. Catalog options stay discoverable even with zero matching tasks.
 
 ## Data and API
 
