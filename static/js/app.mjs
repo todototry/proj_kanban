@@ -9,18 +9,23 @@ import { scopeSummary } from "./scope.mjs";
 import { createProjectTabSorting } from "./project-tabs.mjs";
 import { createGantt } from "./gantt.mjs";
 import { createTodayResize } from "./today-resize.mjs";
+import { createDiscussionView } from "./discussion-view.mjs";
+import { filterValues } from "./workflow.mjs";
+import { createCatalogManager } from "./catalog-manager.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
 function stored(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function remember(key, value) { try { localStorage.setItem(key, value); } catch { /* Storage preferences are optional; task data lives on the server. */ } }
 const store = createStore();
-let view = stored("proj_kanban_view") === "gantt" ? "gantt" : "board";
+const VIEW_MODES = ["board", "gantt", "stakeholders", "scenes"];
+let view = VIEW_MODES.includes(stored("proj_kanban_view")) ? stored("proj_kanban_view") : "board";
 let currentId = stored(KEYS.project), showBacklog = stored(KEYS.backlog) !== "closed", showArchived = stored(KEYS.archive) === "open";
 let folded = stored(KEYS.today) !== "open", mobileStatus = stored(KEYS.status) || "todo";
 if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "todo";
 let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null;
-const filters = { query: "", priority: "", stress: "", attention: "", scope: "" };
+const filters = { query: "", priority: "", stress: "", attention: "", scope: "", stakeholder: "", scene: "" };
+let filterExpanded = false;
 $('priority-filter').replaceChildren(el("option", { value: "" }, ["All priorities"]), ...PRIORITIES.map((item) => el("option", { value: item.id }, [`${item.label} priority`])));
 $("stress-filter").replaceChildren(el("option", { value: "" }, ["All stress levels"]), el("option", { value: "high-plus" }, ["High stress · 6–10"]), ...STRESS_LEVELS.map((item, index) => el("option", { value: item.id }, [`${item.label} · ${["0–3", "4–5", "6–8", "9–10"][index]}`])));
 $("attention-filter").replaceChildren(el("option", { value: "" }, ["All attention"]), ...KINDS.map((item) => el("option", { value: item.id, title: item.hint }, [item.label])));
@@ -29,7 +34,7 @@ $("scope-filter").replaceChildren(...[
   ["history", "Changes / history"], ["none", "No changes / history"],
 ].map(([value, label]) => el("option", { value }, [label])));
 function clearFilters() {
-  for (const key of Object.keys(filters)) { filters[key] = ""; $(key === "query" ? "search" : `${key}-filter`).value = ""; }
+  for (const key of Object.keys(filters)) { filters[key] = ""; if (!["stakeholder", "scene"].includes(key)) $(key === "query" ? "search" : `${key}-filter`).value = ""; }
 }
 const project = () => store.project(currentId);
 
@@ -52,11 +57,28 @@ const board = createBoard({ board: $("board"), todayList: $("today-list"), today
   await store.mutate("/api/tasks", { method: "POST", body: { project_id: projectId, title, status: "backlog" } });
   if (currentId === projectId) { clearFilters(); reveal("backlog"); }
 }, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
-const detail = createTaskDetail({ store, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onDelete: openDeleteTask, onHistory: showTaskHistory });
+const detail = createTaskDetail({ store, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
+  currentId = projectId; view = "gantt"; remember("proj_kanban_view", view); render(); gantt.openMilestone(milestoneId);
+}) });
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
-for (const mode of ["board", "gantt"]) $("view-" + mode).addEventListener("click", () => {
+const catalogs = createCatalogManager({ store });
+const discussion = createDiscussionView({ host: $("discussion-workspace"), onOpen: (id) => safe(() => detail.open(id)), onFilter: toggleFilter, onManage: (id, kind) => catalogs.open(id, kind) });
+function toggleFilter(key, value) {
+  const selected = filterValues(filters[key]);
+  filters[key] = !value ? [] : selected.includes(value) ? selected.filter((id) => id !== value) : [...selected, value];
+  render();
+  (document.querySelector(`#discussion-workspace:not([hidden]) [data-filter-value="${CSS.escape(value)}"]`) || $("scene-filter").querySelector(`[data-filter-value="${CSS.escape(value)}"]`) || $("toggle-filters"))?.focus({ preventScroll: true });
+}
+function renderTagFilter(key, options) {
+  const selected = filterValues(filters[key]);
+  $(`${key}-filter`).replaceChildren(...[["", "All"], ...options].map(([id, label]) => {
+    const button = el("button", { class: "button quiet selection-tag", type: "button", "data-filter-value": id, "aria-pressed": id ? selected.includes(id) : !selected.length }, [label]);
+    button.addEventListener("click", () => toggleFilter(key, id)); return button;
+  }));
+}
+for (const mode of VIEW_MODES) $("view-" + mode).addEventListener("click", () => {
   if (gantt.busy) return;
-  view = mode; remember("proj_kanban_view", mode); render();
+    view = mode; filterExpanded = false; remember("proj_kanban_view", mode); render();
 });
 
 function applyFold() {
@@ -73,10 +95,21 @@ function render() {
   const current = project();
   $("board-workspace").hidden = view !== "board";
   $("gantt-workspace").hidden = view !== "gantt";
+  $("discussion-workspace").hidden = !["stakeholders", "scenes"].includes(view);
   $("board-column-switches").hidden = view !== "board";
   $("mobile-status").hidden = view !== "board";
-  $("view-board").setAttribute("aria-pressed", String(view === "board"));
-  $("view-gantt").setAttribute("aria-pressed", String(view === "gantt"));
+  for (const mode of VIEW_MODES) $("view-" + mode).setAttribute("aria-pressed", String(view === mode));
+  for (const [key, collection] of [["stakeholder", "stakeholders"], ["scene", "scenes"]]) {
+    filters[key] = filterValues(filters[key]).filter((id) => id === "unassigned" || current?.[collection]?.some((item) => item.id === id));
+  }
+  renderTagFilter("scene", [...(current?.scenes || []).map((item) => [item.id, item.name]), ["unassigned", "No meeting type"]]);
+  if (!current?.scenes?.length) $("scene-filter").append(el("span", { class: "field-hint" }, ["No meeting types configured. Use the project menu → Manage meetings."]));
+  const planningView = ["board", "gantt"].includes(view);
+  $("toggle-filters").hidden = !planningView;
+  $("toggle-filters").disabled = !current;
+  $("toggle-filters").setAttribute("aria-expanded", String(planningView && filterExpanded));
+  $("filter-panel").hidden = !planningView || !filterExpanded;
+  renderActiveFilters(current);
   remember(KEYS.project, currentId || "");
   document.title = current ? `${current.name} · Project board` : "Project board";
   const tasks = current?.tasks || [];
@@ -119,6 +152,7 @@ function render() {
   $("reopen-today").hidden = !current?.plate?.closed;
   board.render({ project: current, rules: store.workflow, filters, showBacklog, showArchived, mobileStatus });
   if (view === "gantt") gantt.render({ project: current, filters, rules: store.workflow });
+  if (["stakeholders", "scenes"].includes(view)) discussion.render({ project: current, kind: view, filters });
   applyFold();
 }
 
@@ -380,7 +414,7 @@ $("finish-form").addEventListener("submit", (event) => {
 $("reopen-today").addEventListener("click", () => safe(() => store.mutate(`/api/projects/${encodeURIComponent(currentId)}/plate/open`, { method: "POST" })));
 $("open-reviews").addEventListener("click", showReviews);
 $("fold-today").addEventListener("click", () => { folded = !folded; remember(KEYS.today, folded ? "closed" : "open"); applyFold(); });
-createTodayResize({ panel: $("today-panel"), handle: $("today-resize"), workspace: () => $(view === "gantt" ? "gantt-workspace" : "board-workspace"), expand: () => { folded = false; applyFold(); } });
+createTodayResize({ panel: $("today-panel"), handle: $("today-resize"), workspace: () => $(view === "gantt" ? "gantt-workspace" : ["stakeholders", "scenes"].includes(view) ? "discussion-workspace" : "board-workspace"), expand: () => { folded = false; applyFold(); } });
 $("today-panel").querySelector(".focus-header").addEventListener("click", (event) => {
   // Folding replaces the arrow icon before the click bubbles to the header.
   if (event.composedPath().some((node) => node instanceof HTMLButtonElement)) return;
@@ -417,6 +451,8 @@ $("open-settings").addEventListener("click", openSettings);
 $("project-menu-button").replaceChildren(icon("more"));
 $("project-menu-button").addEventListener("click", (event) => menu.open(event.currentTarget, [
   { label: "Rename project", icon: "edit", run: () => openCreate("rename"), onError: notify },
+  { label: "Manage stakeholders", icon: "tasks", run: () => catalogs.open(currentId, "stakeholders") },
+  { label: "Manage meetings", icon: "tasks", run: () => catalogs.open(currentId, "scenes") },
   { label: "Review history", icon: "history", run: showReviews },
   { separator: true }, { label: "Delete project…", icon: "trash", danger: true, run: openDeleteProject },
 ]));
@@ -443,6 +479,24 @@ for (const key of ["stress", "attention", "scope"]) {
   });
 }
 $("clear-filters").addEventListener("click", () => { clearFilters(); render(); });
+$("toggle-filters").addEventListener("click", () => { filterExpanded = !filterExpanded; render(); });
+function renderActiveFilters(current) {
+  const chips = [];
+  for (const [key, collection] of [["stakeholder", "stakeholders"], ["scene", "scenes"]]) {
+    for (const id of filterValues(filters[key])) {
+      const name = current?.[collection]?.find((item) => item.id === id)?.name || (key === "scene" ? "No meeting type" : "No stakeholder");
+      const button = el("button", { type: "button", class: "button quiet selection-tag", "aria-label": `Remove filter ${name}`, "data-filter-key": key, "data-filter-id": id }, [`${name} ×`]);
+      button.addEventListener("click", () => { toggleFilter(key, id); }); chips.push(button);
+    }
+  }
+  for (const key of ["priority", "stress", "attention", "scope"]) {
+    if (!filters[key]) continue;
+    const label = $(`${key}-filter`).selectedOptions[0]?.textContent || filters[key];
+    const button = el("button", { type: "button", class: "button quiet selection-tag", "aria-label": `Remove filter ${label}` }, [`${label} ×`]);
+    button.addEventListener("click", () => { filters[key] = ""; $(`${key}-filter`).value = ""; render(); }); chips.push(button);
+  }
+  $("active-filters").replaceChildren(...chips);
+}
 document.addEventListener("keydown", (event) => {
   if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, textarea, select, dialog") || document.querySelector("dialog[open]")) return;
   if (event.key === "/") { event.preventDefault(); $("search").focus(); }

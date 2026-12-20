@@ -1,0 +1,91 @@
+/** Run on a fresh isolated browser_server fixture, never the personal board. */
+export async function runCollaborationChecks() {
+  if (location.hostname !== "127.0.0.1" || !["12346", "12347"].includes(location.port)) throw Error("Use tests/browser_server.py on port 12346/12347 only.");
+  const results = [], $ = (selector) => document.querySelector(selector);
+  const assert = (condition, message) => { if (!condition) throw Error(message); results.push(message); };
+  const wait = async (predicate) => {
+    const until = performance.now() + 10000;
+    while (!predicate()) { if (performance.now() > until) throw Error("Timed out waiting for UI"); await new Promise(requestAnimationFrame); }
+  };
+  const fill = (node, value) => { node.value = value; node.dispatchEvent(new Event("input", { bubbles: true })); };
+  const clickText = (host, text) => [...host.querySelectorAll("button")].find((button) => button.textContent.trim() === text).click();
+  const state = async () => (await fetch("/api/state")).json();
+  const manage = async (label) => {
+    $("#project-menu-button").click(); clickText($("#context-menu"), label); await wait(() => $("#catalog-dialog").open);
+  };
+  const create = async (name) => {
+    $("#catalog-new").click(); fill($("#catalog-form [name=name]"), name); $("#catalog-submit").click();
+    await wait(() => $("#catalog-status").textContent === "Saved locally");
+  };
+  const closeManager = () => $('[data-dismiss="catalog-dialog"]').click();
+  $("#clear-filters").click();
+  await manage("Manage stakeholders");
+  assert($("#catalog-title").textContent === "Manage stakeholders", "Project menu opens a dedicated stakeholder management page");
+  await create("Browser Alice"); await create("Browser Bob");
+  const people = (await state()).projects[0].stakeholders;
+  const alice = people.find((p) => p.name === "Browser Alice"), bob = people.find((p) => p.name === "Browser Bob");
+  assert(Boolean(alice && bob) && $("#catalog-dialog").open, "Management keeps its list and editor open after creating people");
+  closeManager();
+  await manage("Manage meetings"); await create("Customer sync");
+  let project = (await state()).projects[0];
+  const customer = project.scenes.find((scene) => scene.name === "Customer sync");
+  assert(Boolean(customer), "Meeting types are created from project management, not task details");
+  closeManager(); $("#view-stakeholders").click();
+  $("[data-discussion-task-id=child]").click(); await wait(() => $("#task-detail").open);
+  assert(!$(".collaboration-editor select") && !$(".collaboration-quick-create"), "Task communication has no dropdowns or catalog-creation controls");
+  assert(!$(".collaboration-links textarea"), "Communication rows appear only after selecting a person");
+  $(`.collaboration-editor [data-person-id="${alice.id}"]`).click();
+  $(`.collaboration-editor [data-person-id="${bob.id}"]`).click();
+  assert(document.querySelectorAll(".communication-row").length === 2, "Horizontal person tags support multiple selections and create one input row per person");
+  fill($('[aria-label="Communication with Browser Alice"]'), "Confirm scope for the weekly meeting");
+  fill($('[aria-label="Communication with Browser Bob"]'), "Review compatibility risks");
+  const aliceRow = $(`[data-communication-person="${alice.id}"]`), bobRow = $(`[data-communication-person="${bob.id}"]`);
+  aliceRow.querySelector("details").open = true; aliceRow.querySelector('[data-role="decision"]').click();
+  bobRow.querySelector("details").open = true; bobRow.querySelector('[data-role="review"]').click();
+  $('.collaboration-editor [data-scene-id="weekly"]').click();
+  $('.collaboration-editor [data-scene-id="technical"]').click();
+  $(`.collaboration-editor [data-scene-id="${customer.id}"]`).click();
+  assert(document.querySelectorAll('.collaboration-editor [data-scene-id][aria-pressed="true"]').length === 3, "Meeting tags are multi-select, not dropdowns");
+  $(`.collaboration-editor [data-person-id="${bob.id}"]`).click();
+  assert(document.querySelectorAll(".communication-row").length === 1, "Deselecting a person removes only their communication row");
+  $(`.collaboration-editor [data-person-id="${bob.id}"]`).click();
+  assert($('[aria-label="Communication with Browser Bob"]').value === "Review compatibility risks", "Toggling a person preserves their note within the open draft");
+  $("#detail-done").click(); await wait(() => !$("#task-detail").open);
+  project = (await state()).projects[0]; let child = project.tasks.find((task) => task.id === "child");
+  assert(child.stakeholders.length === 2 && child.scene_ids.length === 3 && child.stakeholders[0].reason.includes("Confirm scope"), "Multi-select communication and notes survive save and close");
+  assert(!project.tasks.find((task) => task.id === "todo").scene_ids?.length, "Subtask associations are not inherited by the parent");
+  $("#view-board").click();
+  assert($("#filter-panel").hidden && !$("#stakeholder-filter") && !$("#role-filter"), "Planning views have no permanent people/meeting/role filter rows");
+  $("#toggle-filters").click();
+  assert(!$("#filter-panel").hidden, "Filter reveals project-configured meeting tags on demand");
+  $('#scene-filter [data-filter-value="weekly"]').click();
+  $('#scene-filter [data-filter-value="technical"]').click();
+  assert(document.querySelectorAll('#active-filters [data-filter-key="scene"]').length === 2, "Multiple meeting selections appear as removable active chips");
+  $("#toggle-filters").click();
+  assert($("#filter-panel").hidden && document.querySelectorAll('#active-filters [data-filter-key="scene"]').length === 2, "Collapsing Filter keeps the selected conditions visible");
+  $("#view-scenes").click();
+  assert($("#discussion-workspace").querySelectorAll("[data-discussion-task-id]").length === 2 && !$("#discussion-workspace [data-discussion-task-id=todo]"), "Meeting projection includes exact matches grouped by selected types, not parent context");
+  $("#view-gantt").click();
+  assert($('#scene-filter [data-filter-value="weekly"]').getAttribute("aria-pressed") === "true", "Meeting selection is retained in Gantt");
+  $("#view-board").click();
+  assert($('#scene-filter [data-filter-value="weekly"]').getAttribute("aria-pressed") === "true", "Meeting selection is retained in Board");
+  $("#view-stakeholders").click();
+  $(`#discussion-workspace .discussion-sidebar [data-filter-value="${alice.id}"]`).click();
+  assert($("#toggle-filters").hidden && $("#filter-panel").hidden, "Stakeholders use the person list, not a duplicate top filter");
+  assert($("#discussion-workspace").textContent.includes("Confirm scope"), "Stakeholder view shows the person's communication note");
+  $('#active-filters [data-filter-key="scene"][data-filter-id="technical"]').click();
+  assert(document.querySelectorAll('#active-filters [data-filter-key="scene"]').length === 1, "Removing an active chip clears only that meeting selection");
+  assert(!$("#save-filter") && !$("#saved-filter") && !$("#save-filter-dialog"), "Saved-filter functionality is removed entirely");
+  assert(!/[\u3400-\u9fff]/.test(document.body.textContent), "All built-in communication and meeting UI copy is English");
+
+  await manage("Manage meetings");
+  $(`[data-catalog-id="${customer.id}"]`).click(); fill($("#catalog-form [name=name]"), "Customer review");
+  $("#catalog-submit").click(); await wait(() => $("#catalog-status").textContent === "Saved locally");
+  assert($(`[data-catalog-id="${customer.id}"]`).textContent === "Customer review", "Project management edits names without changing IDs");
+  $("#catalog-delete").click();
+  assert($("#catalog-delete-note").textContent.includes("1 task"), "Management deletion explains the affected task count");
+  $("#catalog-submit").click(); await wait(() => $("#catalog-status").textContent.startsWith("Deleted")); closeManager();
+  child = (await state()).projects[0].tasks.find((task) => task.id === "child");
+  assert(child.scene_ids.length === 2 && child.stakeholders.length === 2, "Deleting a project meeting type keeps tasks and unrelated associations");
+  return results;
+}

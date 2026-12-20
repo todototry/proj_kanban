@@ -863,5 +863,5 @@ export function createGantt({ host, store, onOpen, onError }) {
     dependencyObserver = new ResizeObserver(drawDependencyLines); dependencyObserver.observe(content);
     if (focusedLabel) host.querySelector(`[aria-label="${CSS.escape(focusedLabel)}"]`)?.focus({ preventScroll: true });
   }
-  return { render, get busy() { return pending || Boolean(gesture) || Boolean(drag); } };
+  return { render, openMilestone: (id) => { if (context?.project && !pending) milestoneMore(id); }, get busy() { return pending || Boolean(gesture) || Boolean(drag); } };
 }

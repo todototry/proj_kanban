@@ -57,6 +57,7 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   if (scope.pending) card.append(el("button", { type: "button", class: "card-scope pending", "data-action": "scope", "aria-label": `${scope.label}. Open work agreement.` }, [scope.label]));
   if (today && task.parent_id) card.prepend(el("div", { class: "card-parent", title: parent?.title || "Parent task" }, [`↳ ${parent?.title || "Parent task"}`]));
   const meta = el("div", { class: "card-meta" });
+  if (task.stakeholders?.length) meta.append(el("span", { class: "field-hint", title: "Related stakeholders · Open details for roles and reasons" }, [`People ${task.stakeholders.length}`]));
   const attention = KINDS.find((item) => item.id === kind);
   const attentionHint = `Attention · ${attention.label}\n${attention.hint}${task.block_reason ? `\n${task.block_reason}` : ""}`;
   meta.append(el("span", { class: "hold-mark", tabindex: "0", "data-preview-label": "Attention", "data-preview-hint": attention.hint, "data-preview-value": `${attention.label}${task.block_reason ? `\n${task.block_reason}` : ""}`, "aria-label": attentionHint }, [attention.label]));

@@ -4,6 +4,7 @@ import { historyRows, historyTable } from "./history.mjs";
 import { createScopePanel } from "./scope-panel.mjs";
 import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from "./scope.mjs";
 import { associations } from "./schedule.mjs";
+import { createCollaborationEditor } from "./collaboration-editor.mjs";
 
 const clone = (value) => structuredClone(value);
 const keyOf = (value) => JSON.stringify(value);
@@ -16,6 +17,7 @@ export function taskPayload(task) {
     title: task.title || "", description: task.description || "", block_reason: task.block_reason || "",
     priority: priorityOf(task).id, stress_type: kindOf(task.stress_type), stress_score: stressOf(task),
     progress: progressOf(task),
+    stakeholders: structuredClone(task.stakeholders || []), scene_ids: [...(task.scene_ids || [])],
     started_at: task.started_at || null, deadline: task.deadline || null, estimate_hours: task.estimate_hours ?? null, ticket_url: task.ticket_url || "", checks,
   };
 }
@@ -64,7 +66,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
+export function createTaskDetail({ store, onToday, onHistory, onMilestone = () => {} }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -77,6 +79,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
   let editedChecks = new Set();
   let selectCheck = () => {}, refreshChecks = () => {}, refreshHistory = () => {};
   let scopePanel = null;
+  let collaborationEditor = null;
   let agreement = null, creatingChild = false, decidingScope = false;
 
   const showStatus = (status, error) => {
@@ -90,6 +93,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       title: fields.title.value.trim(), description: fields.description.value.trim(), block_reason: fields.block_reason.value.trim(),
       priority: Number(fields.priority.value), stress_type: fields.stress_type.value, stress_score: Number(fields.stress_score.value),
       progress: Number(fields.progress.value),
+      ...collaborationEditor?.read(),
       started_at: fields.started_at.value || null, deadline: fields.deadline.value || null, estimate_hours: fields.estimate_hours.value === "" ? null : Number(fields.estimate_hours.value), ticket_url: fields.ticket_url.value.trim(),
       checks: { ...baseChecks, ...Object.fromEntries(Object.entries(readChecks(form)).filter(([id, value]) => id in baseChecks || value || editedChecks.has(id))) },
       agreement_note: scopePanel?.getNote() || "",
@@ -103,7 +107,7 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
   }
   async function close({ restoreFocus = true } = {}) {
     if (!dialog.open) return true;
-    if (creatingChild || decidingScope) return false;
+    if (creatingChild || decidingScope || collaborationEditor?.busy) return false;
     if (closing) return false;
     if (!form.reportValidity()) return false;
     closing = true;
@@ -117,7 +121,10 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       const id = taskId;
       session.dispose(); session = null; taskId = null;
       dialog.close();
-      if (restoreFocus) document.querySelector(`.card[data-task-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      if (restoreFocus) {
+        const discussion = document.querySelector(`#discussion-workspace:not([hidden]) [data-discussion-task-id="${CSS.escape(id)}"]`);
+        (discussion || document.querySelector(`.card[data-task-id="${CSS.escape(id)}"]`))?.focus({ preventScroll: true });
+      }
       return true;
     } finally {
       closing = false; closeButton.disabled = false; form.inert = false;
@@ -140,11 +147,14 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     baseChecks = initial.checks;
     editedChecks = new Set();
     scopePanel = null;
+    collaborationEditor = null;
     form.replaceChildren();
     form.append(el("div", { class: "detail-heading" }, [el("textarea", { class: "detail-title-input", name: "title", rows: 1, maxlength: 200, required: true, "aria-label": "Task title" }, [initial.title]), el("span", { class: "detail-status", "data-current-status": task.status }, [el("span", { class: `status-dot ${task.status}`, "aria-hidden": "true" }), stageName(task.status)])]));
     const properties = el("section", { class: "detail-properties", "aria-label": "Task properties" });
     const checkSection = el("section", { class: "detail-checks", "aria-label": "All task checks" });
     form.append(el("div", { class: "detail-layout" }, [properties, checkSection]));
+    const planningProject = store.state.projects.find((item) => item.tasks?.some((t) => t.id === id));
+    const linked = associations(planningProject, id);
     const tools = el("div", { class: "detail-tools" });
     if (task.parent_id && store.task(task.parent_id)) {
       const back = el("button", { type: "button", class: "button quiet detail-parent" }, ["← Back to parent"]);
@@ -157,9 +167,15 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
       button.addEventListener("click", () => { afterClose((savedId) => onToday(savedId, !planned)); });
       tools.append(button);
     }
-    const remove = el("button", { type: "button", class: "button quiet danger-link" }, ["Delete task"]);
-    remove.addEventListener("click", () => { afterClose(onDelete); });
-    tools.append(remove);
+    if (linked.length) {
+      const milestones = el("nav", { class: "detail-milestones", "aria-label": "Associated milestones" });
+      for (const item of linked) {
+        const link = el("button", { type: "button", class: "text-button", "data-detail-milestone": item.id, "aria-label": `Open milestone ${item.title}`, title: item.title }, [item.title]);
+        link.addEventListener("click", () => { afterClose(() => onMilestone(planningProject.id, item.id)); });
+        milestones.append(link);
+      }
+      tools.append(milestones);
+    }
     properties.append(tools);
     const scoreInput = el("input", { type: "range", name: "stress_score", min: 0, max: 10, value: initial.stress_score, "aria-label": "Stress score" });
     const score = el("output");
@@ -191,10 +207,11 @@ export function createTaskDetail({ store, onToday, onDelete, onHistory }) {
     ]);
     grid.addEventListener("input", refreshProgress);
     properties.append(grid);
-    const planningProject = store.state.projects.find((item) => item.tasks?.some((t) => t.id === id));
-    const linked = associations(planningProject, id);
-    properties.append(el("p", { class: "field-hint" }, [linked.length ? `Milestones: ${linked.map((item) => item.title).join(" · ")}` : "No milestone associations."]));
     refreshProgress();
+    collaborationEditor = createCollaborationEditor({ projectId: planningProject.id, initial, store, onChange: () => {
+      if (session) { session.update(readForm(), { autosave: false }); session.save().catch(() => {}); }
+    } });
+    properties.append(collaborationEditor.node);
     properties.append(el("label", {}, ["Notes", el("textarea", { name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description])]));
     const agreementIds = new Set(AGREEMENT_FIELDS);
     const current = questionsFor(task.status, store.workflow).filter((item) => !agreementIds.has(item.id));

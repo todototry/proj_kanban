@@ -6,7 +6,7 @@ import { createCheckTooltips } from "../static/js/check-tooltip.mjs?v=compact-pr
 import { KINDS, PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
 import { historyTable } from "../static/js/history.mjs";
 import { createProjectTabSorting } from "../static/js/project-tabs.mjs";
-import { registerGanttTests } from "./gantt-browser.mjs";
+import { registerGanttTests } from "./gantt-browser.mjs?v=task-milestone-links";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -772,7 +772,7 @@ test("Decide has exactly three choices, even when saving a draft", () => {
   form.remove();
 });
 
-let writes = [], failSave = false, histories = [];
+let writes = [], failSave = false, histories = [], milestoneActions = [];
 const store = {
   state: { projects: [structuredClone(initial)] }, workflow: rules,
   task(id) { return this.state.projects[0].tasks.find((task) => task.id === id); },
@@ -792,7 +792,38 @@ const store = {
     return this.state;
   },
 };
-const detail = createTaskDetail({ store, onToday() {}, onDelete() {}, onHistory: (id) => histories.push(id) });
+const detail = createTaskDetail({ store, onToday() {}, onHistory: (id) => histories.push(id), onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }) });
+
+test("Task milestone links replace deletion below the title and save before navigation", async () => {
+  const original = structuredClone(store.state);
+  milestoneActions = []; writes = [];
+  try {
+    store.state.projects[0].milestones = [
+      { id: "m1", title: "Milestone 1", task_ids: ["a"], status: "open" },
+      { id: "m2", title: "Milestone 2", task_ids: ["a"], status: "achieved", hidden: true },
+      { id: "other", title: "Other milestone", task_ids: [] },
+    ];
+    await detail.open("a");
+    const form = document.getElementById("detail-form"), tools = form.querySelector(".detail-tools");
+    equal([...tools.querySelectorAll("[data-detail-milestone]")].map((link) => link.textContent), ["Milestone 1", "Milestone 2"]);
+    assert(tools.querySelector(".detail-milestones"), "Milestones share the Today actions row below the title");
+    assert(![...form.querySelectorAll("button")].some((button) => button.textContent === "Delete task"), "Deletion stays out of task details");
+    assert(!form.textContent.includes("Milestones:"), "No duplicate milestone paragraph below effort and ticket");
+    form.elements.title.value = "Saved before opening milestone";
+    form.elements.title.dispatchEvent(new Event("input", { bubbles: true }));
+    failSave = true;
+    tools.querySelector('[data-detail-milestone="m2"]').click(); await pause(20);
+    assert(detail.isOpen && detail.dirty, "Failed saving retains the task draft");
+    equal(milestoneActions, []);
+    failSave = false;
+    tools.querySelector('[data-detail-milestone="m2"]').click(); await pause(20);
+    assert(!detail.isOpen, "Successful navigation closes the saved task");
+    equal(milestoneActions, [{ projectId: "test", milestoneId: "m2" }]);
+    equal(store.task("a").title, "Saved before opening milestone");
+    await detail.open("b");
+    assert(!form.querySelector(".detail-milestones") && !form.textContent.includes("No milestone associations."), "Unlinked tasks have no empty milestone row");
+  } finally { failSave = false; await detail.close(); store.state = original; }
+});
 
 test("Attention has six hover explanations, saves Unclear and At risk and previews its note on cards", async () => {
   const original = structuredClone(store.state);
@@ -992,7 +1023,7 @@ test("Task detail shows only its current status and saves a one-click choice", a
   writes = [];
   await detail.open("b");
   const form = document.getElementById("detail-form");
-  equal(form.querySelectorAll("select").length, 0);
+  equal([...form.querySelectorAll("select")].filter((node) => !node.closest(".collaboration-editor")).length, 0);
   equal(form.querySelectorAll("button[data-status]").length, 0);
   equal(form.querySelector("[data-current-status]").dataset.currentStatus, "todo");
   assert(form.querySelector(".detail-heading").contains(form.querySelector("[data-current-status]")), "Status belongs alongside the title");
@@ -1107,7 +1138,8 @@ test("Current checks are directly editable while Other checks remain collapsed",
   const form = document.getElementById("detail-form");
   equal(form.querySelectorAll("[data-check-preview]").length, Object.values(QUESTIONS).flat().length);
   assert(document.getElementById("check-editor").hidden, "Opening details must not open an editor or history");
-  equal(form.querySelectorAll("[data-check]").length, 10);
+  const editableChecks = [...QUESTIONS.todo, ...QUESTIONS.doing];
+  equal(form.querySelectorAll("[data-check]").length, editableChecks.reduce((count, question) => count + (question.options?.length || 1), 0));
   assert(form.querySelector(".work-agreement").matches("section"), "Work agreement is always expanded, not collapsible");
   equal([...form.querySelector(".detail-checks").children].filter((node) => node.matches(".detail-section")).map((node) => node.querySelector("h3").textContent), ["Work agreement", "Current checks", "Other checks", "Subtasks"]);
   assert(!form.querySelector(".agreement-preview, .scope-reference, .subtask-create button"), "Redundant summaries and Add button are absent");

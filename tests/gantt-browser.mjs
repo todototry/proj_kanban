@@ -87,6 +87,19 @@ export function registerGanttTests(test, assert, equal) {
       s.ui.render({ project: s.project, filters: { query: "Undated child" } }); equal(s.project.milestones[0].task_ids, ["g-a", "g-b"]);
     } finally { s.cleanup(); }
   });
+
+  test("Gantt: task-detail milestone links can open hidden completed milestones without changing display", () => {
+    const s = setup();
+    try {
+      s.project.milestones[1].hidden = true; s.project.milestones[1].status = "achieved";
+      s.ui.render({ project: s.project, filters: {} });
+      assert(!s.group("g-m2"), "The completed milestone stays hidden on the timeline");
+      s.ui.openMilestone("g-m2");
+      assert(opened()?.textContent.includes("Demo ready") && opened()?.textContent.includes("Completed"), "Its actions open directly from the association link");
+      equal(s.writes, []);
+      assert(s.project.milestones[1].hidden, "Opening a link does not unhide or reopen the milestone");
+    } finally { s.cleanup(); }
+  });
   test("Gantt: compact mode, calendar context, risk filter and fit navigation preserve task data", () => {
     const s = setup();
     try {
