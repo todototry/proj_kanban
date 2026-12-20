@@ -179,6 +179,10 @@ def load_unlocked() -> dict:
             changed = True
     if changed:
         save_unlocked(data)
+    # Optional catalogs are lazy defaults: a failed operation must not write a migration.
+    for project in data["projects"]:
+        project.setdefault("stakeholders", [])
+        project.setdefault("scenes", [])
     return data
 
 
@@ -406,6 +410,12 @@ def migrate_task(task: dict) -> bool:
 def migrate_state(data: dict) -> bool:
     changed = False
     for project in data["projects"]:
+        legacy_scene_names = {"weekly": "项目周会", "technical": "技术评审", "business": "业务对齐"}
+        scene_names = {"weekly": "Project weekly", "technical": "Technical review", "business": "Business alignment"}
+        for scene in project.get("scenes", []):
+            if scene.get("id") in legacy_scene_names and scene.get("name") == legacy_scene_names[scene["id"]]:
+                scene["name"] = scene_names[scene["id"]]
+                changed = True
         for milestone in project.get("milestones", []):
             if "hidden" not in milestone:
                 milestone["hidden"] = milestone.get("status") in ("achieved", "cancelled")
@@ -900,6 +910,37 @@ class ProjectMove(BaseModel):
     index: int = Field(ge=0, strict=True)
 
 
+class CollaborationItem(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=500)
+
+    @field_validator("name", "description", mode="before")
+    @classmethod
+    def strip_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class StakeholderLink(BaseModel):
+    stakeholder_id: str = Field(min_length=1, max_length=100)
+    role: Literal["", "decision", "information", "coordination", "review", "acceptance", "informed"] = ""
+    reason: str = Field(default="", max_length=1000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def strip_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+def validate_collaboration(project: dict, links: list[dict], scene_ids: list[str]) -> None:
+    people = {item["id"] for item in project.get("stakeholders", [])}
+    scenes = {item["id"] for item in project.get("scenes", [])}
+    ids = [link["stakeholder_id"] for link in links]
+    if len(ids) != len(set(ids)) or len(scene_ids) != len(set(scene_ids)):
+        raise HTTPException(status_code=400, detail="Duplicate stakeholder or meeting scene")
+    if not set(ids).issubset(people) or not set(scene_ids).issubset(scenes):
+        raise HTTPException(status_code=400, detail="Stakeholders and meeting scenes must belong to this project")
+
+
 def blank_to_none(value):
     if value is None:
         return None
@@ -944,6 +985,8 @@ def lift_legacy_score(value):
 
 
 class TaskIn(BaseModel):
+    stakeholders: list[StakeholderLink] = Field(default_factory=list, max_length=100)
+    scene_ids: list[str] = Field(default_factory=list, max_length=100)
     project_id: str = Field(min_length=1)
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=4000)
@@ -1018,6 +1061,8 @@ class DateSnapshot(BaseModel):
 
 
 class TaskPatch(BaseModel):
+    stakeholders: list[StakeholderLink] = Field(default_factory=list, max_length=100)
+    scene_ids: list[str] = Field(default_factory=list, max_length=100)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=4000)
     status: Status | None = None
@@ -1075,6 +1120,14 @@ class TaskPatch(BaseModel):
                 origin[key] = check_day(blank_to_none(value[key]))
         if value.get("checks") is not None:
             origin["checks"] = clean_checks(value["checks"])
+        if "stakeholders" in value:
+            if not isinstance(value["stakeholders"], list):
+                raise ValueError("log_origin stakeholders must be a list")
+            origin["stakeholders"] = [StakeholderLink.model_validate(item).model_dump() for item in value["stakeholders"]]
+        if "scene_ids" in value:
+            if not isinstance(value["scene_ids"], list) or any(not isinstance(item, str) for item in value["scene_ids"]):
+                raise ValueError("log_origin scene_ids must be a list of IDs")
+            origin["scene_ids"] = value["scene_ids"]
         return origin
 
     @field_validator("stress_type", mode="before")
@@ -1219,6 +1272,8 @@ def create_project(body: ProjectIn) -> dict:
                 "created_at": now_iso(),
                 "tasks": [],
                 "milestones": [],
+                "stakeholders": [],
+                "scenes": [],
             }
         )
 
@@ -1231,6 +1286,49 @@ def rename_project(project_id: str, body: ProjectIn) -> dict:
         project = require_project(data, project_id)
         project["name"] = body.name
 
+    return update_state(mutate)
+
+
+@app.post("/api/projects/{project_id}/collaboration/{kind}")
+def create_collaboration_item(project_id: str, kind: Literal["stakeholders", "scenes"], body: CollaborationItem) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        items = project.setdefault(kind, [])
+        if any(item["name"].casefold() == body.name.casefold() for item in items):
+            raise HTTPException(status_code=400, detail="That name already exists in this project")
+        items.append({"id": new_id("person" if kind == "stakeholders" else "scene", {item["id"] for item in items}), **body.model_dump()})
+    return update_state(mutate)
+
+
+@app.patch("/api/projects/{project_id}/collaboration/{kind}/{item_id}")
+def edit_collaboration_item(project_id: str, kind: Literal["stakeholders", "scenes"], item_id: str, body: CollaborationItem) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        items = project.get(kind, [])
+        item = next((item for item in items if item["id"] == item_id), None)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Person or meeting scene not found")
+        if any(other["id"] != item_id and other["name"].casefold() == body.name.casefold() for other in items):
+            raise HTTPException(status_code=400, detail="That name already exists in this project")
+        item.update(body.model_dump())
+    return update_state(mutate)
+
+
+@app.delete("/api/projects/{project_id}/collaboration/{kind}/{item_id}")
+def delete_collaboration_item(project_id: str, kind: Literal["stakeholders", "scenes"], item_id: str) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        if not any(item["id"] == item_id for item in project.get(kind, [])):
+            raise HTTPException(status_code=404, detail="Person or meeting scene not found")
+        project[kind] = [item for item in project[kind] if item["id"] != item_id]
+        for task in project.get("tasks", []):
+            key = "stakeholders" if kind == "stakeholders" else "scene_ids"
+            old = task.get(key, [])
+            new = [link for link in old if (link["stakeholder_id"] if kind == "stakeholders" else link) != item_id]
+            if old != new:
+                task[key] = new
+                log_change(task, key, old, new)
+                task["updated_at"] = now_iso()
     return update_state(mutate)
 
 
@@ -1379,6 +1477,8 @@ def display_milestones(project_id: str, body: MilestoneDisplay) -> dict:
 def create_task(body: TaskIn) -> dict:
     def mutate(data: dict) -> None:
         project = require_project(data, body.project_id)
+        links = [item.model_dump() for item in body.stakeholders]
+        validate_collaboration(project, links, body.scene_ids)
         parent_id = body.parent_id
         if parent_id:
             parent = require_level_one(project["tasks"], parent_id)
@@ -1395,6 +1495,8 @@ def create_task(body: TaskIn) -> dict:
         task = {
             "id": new_id("t", collect_ids(data)),
             "title": body.title,
+            "stakeholders": links,
+            "scene_ids": body.scene_ids.copy(),
             "description": body.description,
             "status": status,
             "stress_type": body.stress_type,
@@ -1431,6 +1533,8 @@ def create_task(body: TaskIn) -> dict:
 @app.patch("/api/tasks/{task_id}")
 def patch_task(task_id: str, body: TaskPatch) -> dict:
     changes = body.model_dump(exclude_unset=True)
+    if "stakeholders" in changes:
+        changes["stakeholders"] = [link.model_dump() for link in body.stakeholders]
     expected_dates = changes.pop("expected_dates", None)
     record_log = bool(changes.pop("record_log", False))
     log_origin = changes.pop("log_origin", None)
@@ -1440,6 +1544,7 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
     def mutate(data: dict) -> None:
         _project, index = require_task(data, task_id)
         task = _project["tasks"][index]
+        validate_collaboration(_project, changes.get("stakeholders", task.get("stakeholders", [])), changes.get("scene_ids", task.get("scene_ids", [])))
         if expected_dates is not None and any(task.get(key) != value for key, value in expected_dates.items()):
             raise HTTPException(status_code=409, detail="Task dates changed since this action; review the latest schedule before retrying")
         proposed_start = changes.get("started_at", task.get("started_at"))

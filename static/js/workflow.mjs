@@ -273,17 +273,24 @@ export function hasTaskFilters(filters = {}) {
   return Object.values(filters).some((value) => String(value ?? "").trim());
 }
 
-export function visibleTaskIds(tasks, { query = "", priority = "", stress = "", attention = "", scope = "" } = {}) {
+export const filterValues = (value) => Array.isArray(value) ? value : value ? [value] : [];
+
+export function visibleTaskIds(tasks, { query = "", priority = "", stress = "", attention = "", scope = "", stakeholder = "", scene = "", role = "" } = {}, { includeParents = true } = {}) {
   const term = query.trim().toLocaleLowerCase();
+  const people = filterValues(stakeholder), scenes = filterValues(scene), roles = filterValues(role);
   const visible = new Set();
   for (const task of tasks) {
-    const text = [task.title, task.description, task.block_reason, task.ticket_url, ...Object.values(task.checks || {})].join(" ").toLocaleLowerCase();
+    const links = task.stakeholders || [];
+    const text = [task.title, task.description, task.block_reason, task.ticket_url, ...Object.values(task.checks || {}), ...links.map((link) => link.reason)].join(" ").toLocaleLowerCase();
     if (term && !text.includes(term) || priority && priorityOf(task).id !== Number(priority)) continue;
     if (stress && (stress === "high-plus" ? stressOf(task) < 6 : stressLevel(stressOf(task)).id !== stress)) continue;
     if (attention && kindOf(task.stress_type) !== attention) continue;
     if (!matchesScopeFilter(task, scope)) continue;
+    if (people.length && !(people.includes("unassigned") && !links.length) && !links.some((link) => people.includes(link.stakeholder_id) && (!roles.length || roles.includes(link.role)))) continue;
+    if (roles.length && !links.some((link) => (!people.length || people.includes(link.stakeholder_id)) && roles.includes(link.role))) continue;
+    if (scenes.length && !(scenes.includes("unassigned") && !(task.scene_ids || []).length) && !(task.scene_ids || []).some((id) => scenes.includes(id))) continue;
     visible.add(task.id);
-    if (task.parent_id) visible.add(task.parent_id);
+    if (includeParents && task.parent_id) visible.add(task.parent_id);
   }
   return visible;
 }
@@ -308,6 +315,6 @@ export function fieldName(key) {
   const legacy = { keep: "Value (formerly Keep)", finish: "Criteria (formerly Done)", time: "Time (legacy)", check: "Check (legacy)", sent: "Sent (legacy)", estimate_hours: "Estimated effort" };
   if (legacy[key]) return legacy[key];
   const question = Object.values(QUESTIONS).flat().find((item) => item.id === key);
-  const names = { title: "Title", description: "Notes", priority: "Priority", progress: "Progress", stress_type: "Attention", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
+  const names = { stakeholders: "Stakeholders", scene_ids: "Meeting scenes", title: "Title", description: "Notes", priority: "Priority", progress: "Progress", stress_type: "Attention", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
   return question?.label || names[key] || key;
 }

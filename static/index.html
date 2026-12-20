@@ -32,6 +32,8 @@
         <div class="workspace-views" role="group" aria-label="Project view">
           <button id="view-board" class="button quiet" type="button" aria-pressed="true">Board</button>
           <button id="view-gantt" class="button quiet" type="button" aria-pressed="false">Gantt</button>
+          <button id="view-stakeholders" class="button quiet" type="button" aria-pressed="false">Stakeholders</button>
+          <button id="view-scenes" class="button quiet" type="button" aria-pressed="false">Meetings</button>
         </div>
         <p id="project-summary" class="project-summary" aria-live="polite"></p>
         <div id="board-column-switches" class="view-switches" aria-label="Board columns">
@@ -40,21 +42,27 @@
         </div>
         <div class="board-filters">
           <label class="search-box"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="Find a task…" aria-label="Find a task" autocomplete="off"></label>
-          <select id="priority-filter" class="filter-select" aria-label="Filter by priority">
-            <option value="">All priorities</option><option value="0">Very high priority</option><option value="1">High priority</option><option value="2">Medium priority</option><option value="3">Low priority</option>
-          </select>
-          <select id="stress-filter" class="filter-select" aria-label="Filter by stress"></select>
-          <select id="attention-filter" class="filter-select" aria-label="Filter by attention"></select>
-           <select id="scope-filter" class="filter-select" aria-label="Filter by scope alignment" title="Decide, Who, Scope, Deliverable and Criteria. Recorded alignment is a saved review, not proof of stakeholder agreement."></select>
+          <div id="active-filters" class="collaboration-tags" aria-label="Selected filters"></div>
+          <button id="toggle-filters" class="button quiet" type="button" aria-expanded="false" aria-controls="filter-panel">Filter</button>
           <button id="clear-filters" class="button quiet" type="button" hidden>Clear filters</button>
           <select id="mobile-status" class="filter-select mobile-status" aria-label="Show status column">
             <option value="backlog">Backlog</option><option value="todo" selected>Defining</option><option value="doing">In progress</option><option value="blocked">Blocked</option><option value="done">Delivering</option><option value="archived">Archived</option>
           </select>
         </div>
+        <div id="filter-panel" class="filter-panel" hidden>
+          <div class="tag-filter-row"><span>Meeting types</span><div id="scene-filter" class="collaboration-tags" role="group" aria-label="Filter by meeting types"></div></div>
+          <div class="filter-properties">
+            <select id="priority-filter" class="filter-select" aria-label="Filter by priority"><option value="">All priorities</option></select>
+            <select id="stress-filter" class="filter-select" aria-label="Filter by stress"></select>
+            <select id="attention-filter" class="filter-select" aria-label="Filter by attention"></select>
+            <select id="scope-filter" class="filter-select" aria-label="Filter by scope alignment" title="Decide, Who, Scope, Deliverable and Criteria. Recorded alignment is a saved review, not proof of stakeholder agreement."></select>
+          </div>
+        </div>
       </div>
       <div id="message" class="notice" role="status" hidden></div>
       <div id="board-workspace" class="board-scroll"><div id="board" class="board" aria-label="Project board" aria-busy="true"></div></div>
       <section id="gantt-workspace" class="gantt-workspace" aria-label="Project milestone planning" hidden></section>
+      <section id="discussion-workspace" class="discussion-workspace" aria-label="Project communication" hidden></section>
 
       <section id="today-panel" class="focus-panel" aria-labelledby="today-title">
         <div id="today-resize" class="focus-resize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize Today focus" aria-controls="today-content" title="Drag up to enlarge · ↑ / ↓ to resize · Double-click to reset"></div>
@@ -75,6 +83,23 @@
   </div>
 
   <div id="context-menu" class="context-menu" role="menu" hidden></div>
+
+  <dialog id="catalog-dialog" class="catalog-dialog" aria-labelledby="catalog-title">
+    <header class="dialog-header"><div><h2 id="catalog-title">Manage stakeholders</h2><p id="catalog-project" class="field-hint"></p></div><button class="icon-button" type="button" data-dismiss="catalog-dialog" aria-label="Close management">×</button></header>
+    <div class="catalog-layout">
+      <aside><button id="catalog-new" class="button secondary" type="button">＋ New stakeholder</button><nav id="catalog-list" aria-label="Project catalog"></nav></aside>
+      <form id="catalog-form">
+        <h3 id="catalog-editor-title">New stakeholder</h3>
+        <div id="catalog-fields" class="collaboration-catalog-fields">
+          <label>Name *<input name="name" maxlength="80" required></label>
+          <label><span id="catalog-description-label">Team or role (optional)</span><textarea name="description" maxlength="500" rows="3"></textarea></label>
+        </div>
+        <div id="catalog-confirmation" hidden><p id="catalog-delete-note"></p><button id="catalog-cancel-delete" class="button quiet" type="button">Keep item</button></div>
+        <p id="catalog-error" class="form-error" role="alert" hidden></p>
+        <footer class="dialog-actions"><span id="catalog-status" role="status"></span><button id="catalog-delete" class="button quiet danger-link" type="button" hidden>Delete…</button><button id="catalog-submit" class="button primary" type="submit">Save</button></footer>
+      </form>
+    </div>
+  </dialog>
 
   <dialog id="task-detail" class="task-dialog" aria-labelledby="detail-title">
     <div class="dialog-shell">

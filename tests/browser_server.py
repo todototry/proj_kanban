@@ -41,6 +41,7 @@ def seed():
     tasks.append({**tasks[1], "id": "child", "title": "Validate the change", "parent_id": "todo", "priority": 1, "stress_score": 9, "progress": 30})
     return {"settings": dict(main.DEFAULT_SETTINGS), "projects": [
         {"id": "browser", "name": "Isolated browser checks", "tasks": tasks,
+         "scenes": [{"id": id, "name": name, "description": ""} for id, name in [("weekly", "Project weekly"), ("technical", "Technical review"), ("business", "Business alignment"), ("one-on-one", "1:1")]],
          "plate": {"closed": False, "entries": [{"task_id": task_id, "active": True} for task_id in ("doing", "child")], "reviews": []}},
     ]}
 
