@@ -6,6 +6,14 @@ export const ROLES = [
 ];
 export const roleName = (id) => ROLES.find(([value]) => value === id)?.[1] || "Unspecified";
 
+/** Only the selected person's own relationship; never inherit parent notes. */
+export function stakeholderCardNotes(task, people = [], selected = []) {
+  return filterValues(selected).filter((id) => id !== "unassigned").flatMap((id) => {
+    const link = (task.stakeholders || []).find((item) => item.stakeholder_id === id);
+    return link ? [{ id, name: people.find((person) => person.id === id)?.name || "Unknown stakeholder", role: roleName(link.role), note: link.reason?.trim() || "No communication note" }] : [];
+  });
+}
+
 /** Exact matches only: parent context in a board must not become a meeting agenda item. */
 export function discussionTasks(project, filters = {}, showArchived = false) {
   const tasks = project?.tasks || [];

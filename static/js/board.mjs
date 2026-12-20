@@ -1,5 +1,6 @@
 import { el, icon } from "./ui.mjs";
 import { scopeSummary } from "./scope.mjs";
+import { stakeholderCardNotes } from "./collaboration.mjs";
 import { COLUMNS, KINDS, STRESS_LEVELS, stressSummary, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, checkState, sortTasks, visibleTaskIds, hasTaskFilters, todayTaskIds, todayEntry, transitionAllowed, transitionHint, progressState, progressSummary, canAddSubtask } from "./workflow.mjs";
 
 export function columnStress(tasks, status) {
@@ -37,7 +38,7 @@ export function dropIntent(task, { source, destination, status = task.status }, 
   };
 }
 
-export function cardView(task, { today = false, planned = false, rules, parent = null, bandwidth = null }) {
+export function cardView(task, { today = false, planned = false, rules, parent = null, bandwidth = null, stakeholders = [], stakeholderIds = [] }) {
   const priority = priorityOf(task);
   const kind = kindOf(task.stress_type);
   const card = el("article", {
@@ -64,6 +65,11 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   if (task.deadline) meta.append(el("span", { class: `due${overdue(task) ? " overdue" : ""}`, title: task.deadline }, [`${overdue(task) ? "Overdue · " : "Due "}${formatDay(task.deadline)}`]));
   if (task.ticket_url) meta.append(el("a", { class: "ticket-link", href: task.ticket_url, target: "_blank", rel: "noopener noreferrer", "aria-label": `Open ticket for ${task.title}` }, ["Ticket"]));
   card.append(meta);
+  const communication = stakeholderCardNotes(task, stakeholders, stakeholderIds);
+  if (communication.length) card.append(el("div", { class: "card-communications", "aria-label": "Selected stakeholder communication" }, communication.map((item) => el("div", { class: "card-communication", "data-stakeholder-id": item.id }, [
+    el("div", { class: "card-communication-heading" }, [el("strong", {}, [item.name]), el("span", { class: "card-communication-role" }, [item.role])]),
+    el("p", { class: "card-communication-note", tabindex: "0", "data-preview-label": `Communication with ${item.name} · ${item.role}`, "data-preview-value": item.note, "aria-label": `Communication with ${item.name}: ${item.note}` }, [item.note]),
+  ]))));
   const nextActionNote = task.block_reason?.trim();
   if (nextActionNote) card.append(el("p", { class: "card-note", "data-preview-label": "next action note:", "data-preview-value": nextActionNote, "aria-label": `Next Action Note: ${nextActionNote}` }, [nextActionNote]));
   const bottom = el("div", { class: "card-bottom" });
@@ -103,7 +109,8 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     const scrolls = new Map([...board.querySelectorAll(".column")].map((column) => [column.dataset.status, column.querySelector(".cards")?.scrollTop || 0]));
     const todayScroll = [todayList.scrollLeft, todayList.scrollTop];
     view = next;
-    const { project, rules, filters, showBacklog, showArchived, mobileStatus } = next;
+    const { project, rules, filters, showBacklog, showArchived, mobileStatus, stakeholderIds = [] } = next;
+    const communicationOptions = { stakeholders: project?.stakeholders || [], stakeholderIds };
     const tasks = project?.tasks || [];
     const planned = todayTaskIds(project);
     const visible = visibleTaskIds(tasks, filters);
@@ -129,7 +136,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       const roots = sortTasks(shown.filter((task) => !task.parent_id || !shown.some((item) => item.id === task.parent_id)), column.id);
       for (const task of roots) {
         housed.add(task.id);
-        const card = cardView(task, { rules, planned: planned.has(task.id) });
+        const card = cardView(task, { rules, planned: planned.has(task.id), ...communicationOptions });
         const kids = sortTasks(shown.filter((child) => child.parent_id === task.id), column.id);
         const group = el("div", { class: "task-group" }, [card]);
         if (kids.length) {
@@ -137,13 +144,13 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
           const plannedKids = tasks.filter((child) => child.parent_id === task.id && planned.has(child.id)).length;
           card.insertBefore(el("button", { type: "button", class: "subtask-toggle", "data-action": "children", "aria-expanded": String(isOpen) }, [icon("chevron"), `${kids.length} subtask${kids.length === 1 ? "" : "s"}`, plannedKids ? el("span", { class: "subtask-today" }, [`· ${plannedKids} subtask${plannedKids === 1 ? "" : "s"} in Today`]) : null]), card.querySelector(".card-footer"));
           const children = el("div", { class: "children", hidden: !isOpen });
-          for (const kid of kids) { housed.add(kid.id); children.append(cardView(kid, { rules, planned: planned.has(kid.id) })); }
+          for (const kid of kids) { housed.add(kid.id); children.append(cardView(kid, { rules, planned: planned.has(kid.id), ...communicationOptions })); }
           group.append(children);
         }
         cards.append(group);
       }
       // Keep legacy/orphaned tasks visible without rewriting the user's data.
-      for (const task of shown) if (!housed.has(task.id)) cards.append(cardView(task, { rules, planned: planned.has(task.id) }));
+      for (const task of shown) if (!housed.has(task.id)) cards.append(cardView(task, { rules, planned: planned.has(task.id), ...communicationOptions }));
       if (!shown.length) cards.append(el("div", { class: "column-empty" }, [el("p", {}, [filtered ? "No matching tasks" : "A little breathing room"]), el("span", {}, [filtered ? "Try another search or clear the filters." : "Drop a task here when it's ready."])]));
       if (column.id === "backlog") {
         const input = el("input", { name: "title", type: "text", maxlength: 200, required: true, autocomplete: "off", placeholder: "+ Add a task · Enter", "aria-label": "Quick task title", value: quickDrafts.get(project.id) || "", disabled: quickPending.has(project.id) });
