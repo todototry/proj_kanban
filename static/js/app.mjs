@@ -25,6 +25,7 @@ if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "todo"
 let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null;
 const filters = { query: "", priority: "", stress: "", attention: "", scope: "", stakeholder: "", scene: "" };
 let filterExpanded = false;
+let filterOverflowExpanded = false;
 $('priority-filter').replaceChildren(el("option", { value: "" }, ["All priorities"]), ...PRIORITIES.map((item) => el("option", { value: item.id }, [`${item.label} priority`])));
 $("stress-filter").replaceChildren(el("option", { value: "" }, ["All stress levels"]), el("option", { value: "high-plus" }, ["High stress · 6–10"]), ...STRESS_LEVELS.map((item, index) => el("option", { value: item.id }, [`${item.label} · ${["0–3", "4–5", "6–8", "9–10"][index]}`])));
 $("attention-filter").replaceChildren(el("option", { value: "" }, ["All attention"]), ...KINDS.map((item) => el("option", { value: item.id, title: item.hint }, [item.label])));
@@ -66,18 +67,21 @@ function toggleFilter(key, value) {
   filters[key] = !value ? [] : selected.includes(value) ? selected.filter((id) => id !== value) : [...selected, value];
   render();
   const host = key === "stakeholder" ? $("stakeholder-filter") : $(view === "scenes" ? "meeting-view-filter" : "scene-filter");
-  (host.querySelector(`[data-filter-value="${CSS.escape(value)}"]`) || $("toggle-filters"))?.focus({ preventScroll: true });
+  const button = host.querySelector(`[data-filter-value="${CSS.escape(value)}"]`);
+  (button?.getClientRects().length ? button : $("toggle-filters"))?.focus({ preventScroll: true });
 }
 function renderTagFilter(key, options, host = $(`${key}-filter`)) {
   const selected = filterValues(filters[key]);
+  const scroll = host.scrollLeft;
   host.replaceChildren(...[["", "All"], ...options].map(([id, label]) => {
     const button = el("button", { class: "button quiet selection-tag", type: "button", "data-filter-value": id, "aria-pressed": id ? selected.includes(id) : !selected.length }, [label]);
     button.addEventListener("click", () => toggleFilter(key, id)); return button;
   }));
+  host.scrollLeft = scroll;
 }
 for (const mode of VIEW_MODES) $("view-" + mode).addEventListener("click", () => {
   if (gantt.busy) return;
-    view = mode; filterExpanded = false; remember("proj_kanban_view", mode); render();
+    view = mode; filterExpanded = false; filterOverflowExpanded = false; remember("proj_kanban_view", mode); render();
 });
 
 function applyFold() {
@@ -114,8 +118,8 @@ function render() {
   if (!current?.scenes?.length) $("scene-filter").append(el("span", { class: "field-hint" }, ["No meeting types configured. Use the project menu → Manage meetings."]));
   $("toggle-filters").disabled = !current;
   $("toggle-filters").setAttribute("aria-expanded", String(filterExpanded));
-  $("filter-panel").hidden = !filterExpanded;
   renderActiveFilters(current);
+  renderFilterPanels();
   remember(KEYS.project, currentId || "");
   document.title = current ? `${current.name} · Project board` : "Project board";
   const tasks = current?.tasks || [];
@@ -484,23 +488,69 @@ for (const key of ["stress", "attention", "scope"]) {
   });
 }
 $("clear-filters").addEventListener("click", () => { clearFilters(); render(); });
-$("toggle-filters").addEventListener("click", () => { filterExpanded = !filterExpanded; render(); });
+$("toggle-filters").addEventListener("click", () => { filterExpanded = !filterExpanded; filterOverflowExpanded = false; render(); });
+function positionFilterPopover(panel, anchor, width) {
+  const rect = anchor.getBoundingClientRect(), available = Math.max(0, window.innerWidth - 16);
+  panel.style.width = `${Math.min(width, available)}px`;
+  panel.style.left = `${Math.max(8, Math.min(rect.right - Math.min(width, available), window.innerWidth - Math.min(width, available) - 8))}px`;
+  panel.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - panel.offsetHeight - 8))}px`;
+}
+function renderFilterPanels() {
+  $("filter-panel").hidden = !filterExpanded;
+  const panel = $("filter-overflow"), anchor = $("more-filters");
+  if (!filterOverflowExpanded || !anchor) {
+    if (panel.matches(":popover-open")) panel.hidePopover();
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  if (!panel.matches(":popover-open")) panel.showPopover();
+  positionFilterPopover(panel, anchor, 360);
+}
+document.addEventListener("click", (event) => {
+  if (event.target.closest("#filter-panel, #toggle-filters, #active-filters, #filter-overflow, #clear-filters")) return;
+  if (filterOverflowExpanded) {
+    filterOverflowExpanded = false;
+    $("more-filters")?.setAttribute("aria-expanded", "false");
+    renderFilterPanels();
+  }
+}, true);
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || (!filterExpanded && !filterOverflowExpanded)) return;
+  event.preventDefault();
+  const anchorId = filterOverflowExpanded ? "more-filters" : "toggle-filters";
+  filterExpanded = false; filterOverflowExpanded = false; render(); $(anchorId)?.focus();
+});
+window.addEventListener("resize", renderFilterPanels);
+document.addEventListener("scroll", renderFilterPanels, true);
 function renderActiveFilters(current) {
   const chips = [];
   for (const [key, collection] of [["stakeholder", "stakeholders"], ["scene", "scenes"]]) {
     for (const id of filterValues(filters[key])) {
       const name = current?.[collection]?.find((item) => item.id === id)?.name || (key === "scene" ? "No meeting type" : "No stakeholder");
-      const button = el("button", { type: "button", class: "button quiet selection-tag", "aria-label": `Remove filter ${name}`, "data-filter-key": key, "data-filter-id": id }, [`${name} ×`]);
-      button.addEventListener("click", () => { toggleFilter(key, id); }); chips.push(button);
+      const label = `${key === "scene" ? "Meeting" : "Stakeholder"}: ${name}`;
+      const button = el("button", { type: "button", class: "button quiet selection-tag", title: label, "aria-label": `Remove filter ${name}`, "data-filter-key": key, "data-filter-id": id }, [`${label} ×`]);
+      button.addEventListener("click", () => { const overflow = filterOverflowExpanded; toggleFilter(key, id); if (overflow) ($("more-filters") || $("toggle-filters")).focus(); }); chips.push(button);
     }
   }
   for (const key of ["priority", "stress", "attention", "scope"]) {
     if (!filters[key]) continue;
-    const label = $(`${key}-filter`).selectedOptions[0]?.textContent || filters[key];
-    const button = el("button", { type: "button", class: "button quiet selection-tag", "aria-label": `Remove filter ${label}` }, [`${label} ×`]);
-    button.addEventListener("click", () => { filters[key] = ""; $(`${key}-filter`).value = ""; render(); }); chips.push(button);
+    const value = $(`${key}-filter`).selectedOptions[0]?.textContent || filters[key];
+    const label = `${{ priority: "Priority", stress: "Stress", attention: "Attention", scope: "Scope" }[key]}: ${value}`;
+    const button = el("button", { type: "button", class: "button quiet selection-tag", title: label, "data-filter-key": key, "aria-label": `Remove filter ${label}` }, [`${label} ×`]);
+    button.addEventListener("click", () => { filters[key] = ""; $(`${key}-filter`).value = ""; render(); ($("more-filters") || $("toggle-filters")).focus(); }); chips.push(button);
   }
-  $("active-filters").replaceChildren(...chips);
+  const count = chips.length + (filters.query ? 1 : 0);
+  $("toggle-filters").textContent = count ? `Filter · ${count}` : "Filter";
+  $("toggle-filters").setAttribute("aria-label", count ? `Filter, ${count} active conditions` : "Filter");
+  const visible = chips.slice(0, 2);
+  if (chips.length > 2) {
+    const more = el("button", { id: "more-filters", type: "button", class: "button quiet", "aria-label": `View ${chips.length - 2} more selected filters`, "aria-expanded": String(filterOverflowExpanded), "aria-controls": "filter-overflow" }, [`+${chips.length - 2}`]);
+    more.addEventListener("click", () => { filterOverflowExpanded = !filterOverflowExpanded; filterExpanded = false; render(); $("more-filters")?.focus(); });
+    visible.push(more);
+  } else filterOverflowExpanded = false;
+  $("active-filters").replaceChildren(...visible);
+  $("filter-overflow").replaceChildren(...chips.slice(2));
 }
 document.addEventListener("keydown", (event) => {
   if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, textarea, select, dialog") || document.querySelector("dialog[open]")) return;
