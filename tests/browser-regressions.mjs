@@ -46,6 +46,30 @@ function clickChoice(host, name, value) { host.querySelector(`input[name="${name
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test("Selected communication tags and task choices have a dark fill, white text and a checkmark", () => {
+  const selected = el("button", { class: "button quiet selection-tag", "aria-pressed": "true" }, ["Weekly"]);
+  const unselected = el("button", { class: "button quiet selection-tag", "aria-pressed": "false" }, ["Review"]);
+  const tags = el("div", { class: "collaboration-tags" }, [selected, unselected]);
+  const priority = choiceField("Priority", "test-priority", PRIORITIES, 1);
+  const attention = choiceField("Attention", "test-attention", KINDS, "align");
+  const decide = questionField(QUESTIONS.todo[0], "idea");
+  const host = el("div", {}, [tags, priority, attention, decide]); document.body.append(host);
+  try {
+    const contrast = (color) => {
+      const channels = color.match(/\d+/g).slice(0, 3).map((channel) => Number(channel) / 255).map((value) => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+      return 1.05 / (.2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2] + .05);
+    };
+    assert(getComputedStyle(selected).backgroundColor !== getComputedStyle(unselected).backgroundColor, "Selected and unselected tags are visibly different");
+    const buttons = [selected, ...host.querySelectorAll("input:checked + .choice-button")];
+    equal(buttons.length, 4);
+    for (const button of buttons) {
+      equal(getComputedStyle(button).color, "rgb(255, 255, 255)");
+      assert(contrast(getComputedStyle(button).backgroundColor) >= 4.5, "Selected text meets 4.5:1 contrast");
+      assert(getComputedStyle(button, "::before").content.includes("✓"), "Selection is not communicated by color alone");
+    }
+    assert(!getComputedStyle(unselected, "::before").content.includes("✓"), "Unselected tags have no checkmark");
+  } finally { host.remove(); }
+});
 test("Next Action Note sits below attention and due date and truncates to one line", () => {
   const next = structuredClone(initial);
   const note = "Confirm the next action with the team.\n" + "Follow up on the dependency. ".repeat(30);
