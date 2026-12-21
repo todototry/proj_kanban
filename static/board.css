@@ -50,8 +50,8 @@ svg { flex: none; vertical-align: middle; }
 .button.danger { color: white; background: var(--danger); }
 .icon-button { display: inline-flex; justify-content: center; align-items: center; flex: none; width: 34px; height: 34px; border-radius: 8px; background: transparent; color: var(--muted); font-size: 22px; line-height: 1; }
 .icon-button:hover { color: var(--text); background: #e9ece3; }
-.card-menu, #project-menu-button { color: #20211e; }
-.card-menu:hover, #project-menu-button:hover { color: #20211e; }
+.card-menu, #project-menu-button { color: var(--faint); }
+.card-menu:hover, #project-menu-button:hover { color: var(--muted); }
 .card-menu svg, #project-menu-button svg { stroke-width: 4; }
 .text-button { padding: 4px 0; color: var(--accent-dark); background: transparent; text-decoration: underline; text-underline-offset: 3px; font-size: 12px; }
 .project-nav { display: flex; flex: none; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
