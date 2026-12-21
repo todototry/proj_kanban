@@ -1,7 +1,7 @@
 import { el, openDialog, showError } from "./ui.mjs";
 
 /** A project-level management page with a persistent list and inline editing. */
-export function createCatalogManager({ store }) {
+export function createCatalogManager({ store, onChange = () => {} }) {
   const dialog = document.getElementById("catalog-dialog"), form = document.getElementById("catalog-form");
   const list = document.getElementById("catalog-list"), fields = document.getElementById("catalog-fields");
   const confirmation = document.getElementById("catalog-confirmation"), remove = document.getElementById("catalog-delete");
@@ -58,6 +58,7 @@ export function createCatalogManager({ store }) {
         ...(isDelete ? {} : { body: { name: form.elements.name.value.trim(), description: form.elements.description.value.trim() } }),
       });
       const collection = state.projects.find((item) => item.id === projectId)[kind];
+      onChange(projectId);
       selectedId = isDelete ? collection[0]?.id || null : id || collection.at(-1).id;
       busy = false; edit(selectedId);
       document.getElementById("catalog-status").textContent = isDelete ? "Deleted. Tasks kept." : "Saved locally";

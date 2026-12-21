@@ -37,15 +37,34 @@ class CollaborationTests(unittest.TestCase):
         before = main.DATA_PATH.read_bytes()
         state = main.read_state()
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
-        self.assertEqual(state["projects"][1]["scenes"], [])
+        self.assertEqual(state["projects"][1]["scenes"], main.default_meeting_scenes())
         self.assertEqual(len(state["projects"][0]["scenes"]), 3)
         self.assertNotIn("stakeholders", state["projects"][0]["tasks"][0])
         self.assertFalse(main.migrate_state(state))
 
-    def test_new_projects_have_no_preconfigured_meeting_types(self):
-        result = self.client.post("/api/projects", json={"name": "Empty meetings"})
-        self.assertEqual(result.json()["projects"][-1]["scenes"], [])
+    def test_new_projects_have_four_persistent_project_local_meeting_types(self):
+        result = self.client.post("/api/projects", json={"name": "Default meetings"})
+        project = result.json()["projects"][-1]
+        self.assertEqual(project["scenes"], main.default_meeting_scenes())
+        self.assertEqual([item["name"] for item in project["scenes"]], ["Project weekly", "Technical review", "Business alignment", "1:1"])
+        self.assertEqual(main.read_state()["projects"][-1]["scenes"], project["scenes"])
         self.assertEqual(len(result.json()["projects"][0]["scenes"]), 3)
+        self.assertEqual(self.client.patch(f"/api/projects/{project['id']}/collaboration/scenes/weekly", json={"name": "Team weekly"}).status_code, 200)
+        self.assertEqual(main.read_state()["projects"][0]["scenes"][0]["name"], "Project weekly")
+        self.assertEqual(main.read_state()["projects"][-1]["scenes"][0]["name"], "Team weekly")
+
+    def test_deleted_defaults_and_explicit_empty_catalogs_stay_deleted(self):
+        project = self.client.post("/api/projects", json={"name": "Delete defaults"}).json()["projects"][-1]
+        for scene in project["scenes"]:
+            self.assertEqual(self.client.delete(f"/api/projects/{project['id']}/collaboration/scenes/{scene['id']}").status_code, 200)
+        self.assertEqual(main.read_state()["projects"][-1]["scenes"], [])
+        self.client.patch(f"/api/projects/{project['id']}", json={"name": "Still empty"})
+        self.assertEqual(main.read_state()["projects"][-1]["scenes"], [])
+
+    def test_default_catalogs_are_independent_objects(self):
+        first, second = main.default_meeting_scenes(), main.default_meeting_scenes()
+        first[0]["name"] = "Customized"
+        self.assertEqual(second[0]["name"], "Project weekly")
 
     def test_only_old_builtin_scene_names_are_translated(self):
         document = {"projects": [{"tasks": [], "scenes": [

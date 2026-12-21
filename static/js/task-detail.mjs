@@ -66,7 +66,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {} }) {
+export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {} }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -80,7 +80,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   let selectCheck = () => {}, refreshChecks = () => {}, refreshHistory = () => {};
   let scopePanel = null;
   let collaborationEditor = null;
-  let agreement = null, creatingChild = false, decidingScope = false;
+  let agreement = null, creatingChild = false, decidingScope = false, managingCatalog = false;
 
   const showStatus = (status, error) => {
     statusNode.dataset.status = status;
@@ -107,7 +107,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   }
   async function close({ restoreFocus = true } = {}) {
     if (!dialog.open) return true;
-    if (creatingChild || decidingScope || collaborationEditor?.busy) return false;
+    if (creatingChild || decidingScope || managingCatalog || collaborationEditor?.busy) return false;
     if (closing) return false;
     if (!form.reportValidity()) return false;
     closing = true;
@@ -133,10 +133,22 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     }
   }
   async function afterClose(action) { const id = taskId; if (await close({ restoreFocus: false })) await action(id); }
+  async function manageCollaboration(projectId, action) {
+    if (managingCatalog || closing || creatingChild || decidingScope) return;
+    managingCatalog = true;
+    try { if (await commit()) await action(projectId); }
+    finally { managingCatalog = false; }
+  }
+  function refreshCollaboration(projectId) {
+    if (!dialog.open || collaborationEditor?.projectId !== projectId || !session) return;
+    collaborationEditor.refresh();
+    session.update(readForm(), { autosave: false });
+    session.save().catch(() => {});
+  }
   async function history(field = null) { if (await commit()) onHistory(taskId, field); }
 
   async function open(id, { checks = false, checkId = null, scope = false } = {}) {
-    if (creatingChild || decidingScope) return;
+    if (creatingChild || decidingScope || managingCatalog) return;
     if (taskId === id && dialog.open) { if (scope) { scopePanel?.focus(); } else if (checkId) selectCheck(checkId); else form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus(); return; }
     if (dialog.open && !await close({ restoreFocus: false })) return;
     const task = store.task(id);
@@ -216,7 +228,9 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     grid.addEventListener("input", refreshProgress);
     properties.append(grid);
     refreshProgress();
-    collaborationEditor = createCollaborationEditor({ projectId: planningProject.id, initial, store, onChange: () => {
+    collaborationEditor = createCollaborationEditor({ projectId: planningProject.id, initial, store,
+      onManageStakeholders: (projectId) => manageCollaboration(projectId, onManageStakeholders),
+      onManageMeetings: (projectId) => manageCollaboration(projectId, onManageMeetings), onChange: () => {
       if (session) { session.update(readForm(), { autosave: false }); session.save().catch(() => {}); }
     } });
     properties.append(collaborationEditor.node);
@@ -452,5 +466,5 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   retry.addEventListener("click", async () => { if (session) { session.update(readForm(), { autosave: false }); try { await session.save(); } catch { /* Status includes retry and keeps the draft visible. */ } } });
   document.getElementById("detail-history").addEventListener("click", () => { history(); });
   window.addEventListener("beforeunload", (event) => { if (session?.dirty || session?.pending) { event.preventDefault(); event.returnValue = ""; } });
-  return { open, close, get isOpen() { return dialog.open; }, get dirty() { return Boolean(session?.dirty); } };
+  return { open, close, refreshCollaboration, get isOpen() { return dialog.open; }, get dirty() { return Boolean(session?.dirty); } };
 }

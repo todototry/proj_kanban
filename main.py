@@ -27,6 +27,18 @@ BACKUP_DIR = ROOT / "backups"
 INDEX = ROOT / "static" / "index.html"
 LOCK = threading.Lock()
 
+DEFAULT_MEETING_TYPES = (
+    ("weekly", "Project weekly"),
+    ("technical", "Technical review"),
+    ("business", "Business alignment"),
+    ("one-on-one", "1:1"),
+)
+
+
+def default_meeting_scenes() -> list[dict]:
+    """Fresh project-local defaults; never refill explicitly edited catalogs."""
+    return [{"id": item_id, "name": name, "description": ""} for item_id, name in DEFAULT_MEETING_TYPES]
+
 Status = Literal["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]
 LEGACY_TASK_STATUSES = {"todo": "defining", "doing": "in_progress", "done": "delivering"}
 Kind = Literal["normal", "challenge", "unclear", "align", "wait", "at-risk"]
@@ -183,7 +195,7 @@ def load_unlocked() -> dict:
     # Optional catalogs are lazy defaults: a failed operation must not write a migration.
     for project in data["projects"]:
         project.setdefault("stakeholders", [])
-        project.setdefault("scenes", [])
+        project.setdefault("scenes", default_meeting_scenes())
     return data
 
 
@@ -1285,7 +1297,7 @@ def create_project(body: ProjectIn) -> dict:
                 "tasks": [],
                 "milestones": [],
                 "stakeholders": [],
-                "scenes": [],
+                "scenes": default_meeting_scenes(),
             }
         )
 

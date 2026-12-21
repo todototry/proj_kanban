@@ -2,6 +2,7 @@
 import { el, choiceField } from "../static/js/ui.mjs";
 import { createBoard, cardView } from "../static/js/board.mjs";
 import { createTaskDetail } from "../static/js/task-detail.mjs";
+import { createCatalogManager } from "../static/js/catalog-manager.mjs";
 import { createCheckTooltips } from "../static/js/check-tooltip.mjs?v=compact-progress";
 import { KINDS, PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
 import { historyTable } from "../static/js/history.mjs";
@@ -851,7 +852,7 @@ test("Decide has exactly three choices, even when saving a draft", () => {
   form.remove();
 });
 
-let writes = [], failSave = false, histories = [], milestoneActions = [];
+let writes = [], failSave = false, histories = [], milestoneActions = [], stakeholderActions = [];
 const store = {
   state: { projects: [structuredClone(initial)] }, workflow: rules,
   task(id) { return this.state.projects[0].tasks.find((task) => task.id === id); },
@@ -871,7 +872,59 @@ const store = {
     return this.state;
   },
 };
-const detail = createTaskDetail({ store, onToday() {}, onHistory: (id) => histories.push(id), onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }) });
+const detail = createTaskDetail({ store, onToday() {}, onHistory: (id) => histories.push(id), onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => detailCatalogs.open(projectId, "scenes") });
+const detailCatalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
+
+test("Small muted Stakeholders plus sits at the right edge and overlays management without closing details", async () => {
+  const original = structuredClone(store.state);
+  stakeholderActions = []; writes = [];
+  try {
+    await detail.open("a");
+    const form = document.getElementById("detail-form"), manage = form.querySelector("[data-manage-stakeholders]");
+    equal(manage.querySelector("svg").getAttribute("width"), "14");
+    equal(manage.previousElementSibling.textContent, "Stakeholders");
+    equal(manage.getAttribute("aria-label"), "Manage project stakeholders");
+    assert(manage.getClientRects().length, "Management is available with an empty catalog");
+    const headingBounds = manage.parentElement.getBoundingClientRect(), buttonBounds = manage.getBoundingClientRect();
+    assert(Math.abs(headingBounds.right - buttonBounds.right) < 1, "Plus sits at the far right of the heading row");
+    equal(buttonBounds.width, 24);
+    equal(buttonBounds.height, 24);
+    const colorProbe = el("span", { style: "color:var(--faint)" }); document.body.append(colorProbe);
+    equal(getComputedStyle(manage).color, getComputedStyle(colorProbe).color); colorProbe.remove();
+    form.elements.title.value = "Saved before managing stakeholders";
+    form.elements.title.dispatchEvent(new Event("input", { bubbles: true }));
+    failSave = true;
+    manage.click(); await pause(20);
+    assert(detail.isOpen && detail.dirty, "Failed saving preserves the draft");
+    assert(!document.getElementById("catalog-dialog").open, "Failed saving does not open management");
+    equal(stakeholderActions, []);
+    failSave = false;
+    manage.click(); await pause(20);
+    assert(detail.isOpen && document.getElementById("catalog-dialog").open, "Management overlays the still-open task details");
+    assert(document.getElementById("catalog-dialog").contains(document.activeElement), "Focus moves into management");
+    equal(stakeholderActions, ["test"]);
+    equal(store.task("a").title, "Saved before managing stakeholders");
+    store.state.projects[0].stakeholders = [{ id: "alice", name: "Alice" }, { id: "bob", name: "Bob" }];
+    detail.refreshCollaboration("test"); await pause(20);
+    document.getElementById("catalog-dialog").close();
+    assert(detail.isOpen && form.elements.title.value === "Saved before managing stakeholders", "Closing management returns to the same task and draft");
+    assert(form.querySelector('[data-person-id="alice"]') && form.querySelector("[data-manage-stakeholders]"), "Catalog additions appear without reopening the task");
+    form.querySelector('[data-person-id="alice"]').click();
+    form.querySelector('[data-person-id="bob"]').click();
+    const reason = form.querySelector('[aria-label="Communication with Bob"]');
+    reason.value = "Keep this communication draft"; reason.dispatchEvent(new Event("input", { bubbles: true }));
+    await pause(20);
+    store.state.projects[0].stakeholders = [{ id: "bob", name: "Robert" }];
+    store.task("a").stakeholders = store.task("a").stakeholders.filter((link) => link.stakeholder_id !== "alice");
+    detail.refreshCollaboration("other-project");
+    assert(form.querySelector('[data-person-id="alice"]'), "Unrelated project updates do not change the editor");
+    detail.refreshCollaboration("test"); await pause(20);
+    assert(!form.querySelector('[data-person-id="alice"]') && !form.querySelector('[data-communication-person="alice"]'), "Deleted people and their associations are removed");
+    equal(form.querySelector('[aria-label="Communication with Robert"]').value, "Keep this communication draft");
+    equal(store.task("a").stakeholders.map((link) => link.stakeholder_id), ["bob"]);
+    assert(await detail.close(), "Task still saves and closes normally after management");
+  } finally { document.getElementById("catalog-dialog").close(); failSave = false; await detail.close(); store.state = original; }
+});
 
 test("Task milestone links replace deletion below the title and save before navigation", async () => {
   const original = structuredClone(store.state);
@@ -902,6 +955,105 @@ test("Task milestone links replace deletion below the title and save before navi
     await detail.open("b");
     assert(!form.querySelector(".detail-milestones") && !form.textContent.includes("No milestone associations."), "Unlinked tasks have no empty milestone row");
   } finally { failSave = false; await detail.close(); store.state = original; }
+});
+
+test("Meetings plus matches stakeholder styling, preserves details and blocks opening on failed save", async () => {
+  const original = structuredClone(store.state);
+  try {
+    await detail.open("a");
+    const form = document.getElementById("detail-form"), manage = form.querySelector("[data-manage-meetings]"), people = form.querySelector("[data-manage-stakeholders]");
+    equal(manage.previousElementSibling.textContent, "Meeting types");
+    equal(manage.querySelector("svg").getAttribute("width"), "14");
+    equal(getComputedStyle(manage).color, getComputedStyle(people).color);
+    equal(manage.getBoundingClientRect().width, 24);
+    assert(Math.abs(manage.getBoundingClientRect().right - manage.parentElement.getBoundingClientRect().right) < 1, "Meetings plus aligns at the far right");
+    form.elements.description.value = "Keep the meeting draft";
+    form.elements.description.dispatchEvent(new Event("input", { bubbles: true }));
+    failSave = true; manage.click(); await pause(20);
+    assert(detail.isOpen && detail.dirty && !document.getElementById("catalog-dialog").open, "Failed save keeps the draft and blocks management");
+    failSave = false; manage.click(); await pause(20);
+    assert(detail.isOpen && document.getElementById("catalog-dialog").open, "Meetings opens over the same details");
+    equal(document.getElementById("catalog-title").textContent, "Manage meetings");
+    document.getElementById("catalog-dialog").close();
+    equal(form.elements.description.value, "Keep the meeting draft");
+  } finally { document.getElementById("catalog-dialog").close(); failSave = false; await detail.close(); store.state = original; }
+});
+
+for (const kind of ["stakeholders", "scenes"]) test(`Real UI: ${kind} management overlays details and synchronizes catalogs without losing notes`, async () => {
+  const person = kind === "stakeholders", manageSelector = person ? "[data-manage-stakeholders]" : "[data-manage-meetings]", tagAttribute = person ? "data-person-id" : "data-scene-id";
+  assert(location.pathname === "/__tests__", "Use the isolated browser test server");
+  const previous = localStorage.getItem("proj_kanban_project");
+  const previousView = localStorage.getItem("proj_kanban_view");
+  let frame, projectId;
+  const request = async (path, method = "GET", body) => {
+    const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    assert(response.ok, `Request failed: ${path}`); return response.json();
+  };
+  try {
+    const state = await request("/api/projects", "POST", { name: "Overlay stakeholder checks" });
+    projectId = state.projects.at(-1).id;
+    const created = await request("/api/tasks", "POST", { project_id: projectId, title: "Keep details open", status: "backlog" });
+    const taskId = created.projects.find((item) => item.id === projectId).tasks[0].id;
+    localStorage.setItem("proj_kanban_project", projectId);
+    localStorage.setItem("proj_kanban_view", "board");
+    frame = el("iframe", { src: "/", title: "Stakeholder overlay integration", style: "width:1100px;height:800px" });
+    const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame); await loaded;
+    const doc = frame.contentDocument, win = frame.contentWindow;
+    const wait = async (predicate) => {
+      const deadline = Date.now() + 5000;
+      while (!predicate()) { assert(Date.now() < deadline, "Timed out waiting for stakeholder overlay"); await pause(20); }
+    };
+    await wait(() => doc.querySelector(`#board .card[data-task-id="${taskId}"]`));
+    doc.querySelector(`#board .card[data-task-id="${taskId}"]`).click();
+    await wait(() => doc.getElementById("task-detail").open);
+    const form = doc.getElementById("detail-form"), title = form.elements.title;
+    if (!person) {
+      equal([...form.querySelectorAll("[data-scene-id]")].map((tag) => tag.textContent), ["Project weekly", "Technical review", "Business alignment", "1:1"]);
+      form.querySelector('[data-scene-id="weekly"]').click();
+    }
+    form.elements.description.value = "Preserve my task notes";
+    form.elements.description.dispatchEvent(new win.Event("input", { bubbles: true }));
+    form.querySelector(manageSelector).click();
+    await wait(() => doc.getElementById("catalog-dialog").open);
+    assert(doc.getElementById("task-detail").open && title.isConnected, "Original task detail DOM stays open beneath management");
+    equal(doc.getElementById("catalog-title").textContent, person ? "Manage stakeholders" : "Manage meetings");
+    const savePerson = async (name) => {
+      const input = doc.querySelector('#catalog-form [name="name"]');
+      input.value = name; input.dispatchEvent(new win.Event("input", { bubbles: true }));
+      doc.getElementById("catalog-submit").click();
+      await wait(() => doc.getElementById("catalog-status").textContent === "Saved locally");
+    };
+    doc.getElementById("catalog-new").click(); await savePerson("Overlay Alice");
+    const newTag = () => [...form.querySelectorAll(`[${tagAttribute}]`)].find((tag) => tag.textContent.startsWith("Overlay"));
+    await wait(() => newTag()?.textContent === "Overlay Alice");
+    const personId = newTag().getAttribute(tagAttribute);
+    doc.querySelector('[data-dismiss="catalog-dialog"]').click();
+    assert(doc.getElementById("task-detail").open && form.elements.title === title, "Closing management restores the same detail session");
+    newTag().click();
+    if (person) {
+      const reason = form.querySelector(".communication-row textarea");
+      reason.value = "Keep this person note"; reason.dispatchEvent(new win.Event("input", { bubbles: true }));
+    }
+    form.querySelector(manageSelector).click();
+    await wait(() => doc.getElementById("catalog-dialog").open);
+    doc.querySelector(`[data-catalog-id="${personId}"]`).click();
+    await savePerson("Overlay Alicia");
+    await wait(() => newTag()?.textContent === "Overlay Alicia");
+    if (person) equal(form.querySelector(".communication-row textarea").value, "Keep this person note");
+    else equal(newTag().getAttribute("aria-pressed"), "true");
+    doc.getElementById("catalog-delete").click(); doc.getElementById("catalog-submit").click();
+    await wait(() => doc.getElementById("catalog-status").textContent.startsWith("Deleted"));
+    assert(!form.querySelector(`[${tagAttribute}="${personId}"]`) && !form.querySelector(".communication-row"), "Deleting the linked catalog item refreshes the open draft");
+    doc.querySelector('[data-dismiss="catalog-dialog"]').click(); doc.getElementById("detail-done").click();
+    await wait(() => !doc.getElementById("task-detail").open);
+    const saved = (await request("/api/state")).projects.find((item) => item.id === projectId).tasks[0];
+    equal(saved.description, "Preserve my task notes"); equal(person ? saved.stakeholders : saved.scene_ids, person ? [] : ["weekly"]);
+  } finally {
+    frame?.remove(); if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
+    if (previous == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", previous);
+    if (previousView == null) localStorage.removeItem("proj_kanban_view"); else localStorage.setItem("proj_kanban_view", previousView);
+  }
 });
 
 test("Attention has six hover explanations, saves Unclear and At risk and previews its note on cards", async () => {

@@ -7,7 +7,7 @@ Each project offers **Board / Gantt / Stakeholders / Meetings**. All views use t
 Open the project menu beside its tabs:
 
 - **Manage stakeholders** opens a dedicated project-level list and editor. Add people, edit their name and optional team/role description, or delete them.
-- **Manage meetings** opens the same management layout for meeting types. New projects start empty: configure the categories you actually use here. Existing categories are kept.
+- **Manage meetings** opens the same management layout for meeting types. New projects start with four editable defaults: **Project weekly / Technical review / Business alignment / 1:1**. Older projects without a meeting catalog receive the same defaults; existing catalogs (including deliberately empty ones) are kept. Deleted defaults are not automatically recreated.
 
 Saving keeps management open. Selecting an item edits it; **New stakeholder / New meeting type** opens an empty editor. Delete requires inline confirmation showing the affected task count and removes only that catalog item's associations, not tasks. IDs remain stable when names change.
 
@@ -20,7 +20,11 @@ Open a task. **Communication** appears before Notes in the properties column:
 3. An optional collapsed **Role** control offers single-choice tags (Decision, Information, Coordination, Review, Acceptance, Informed, or Unspecified).
 4. Click multiple **Meeting types** tags to mark suitable discussion contexts.
 
-No dropdowns and no catalog creation live in this section. Deselecting a person removes their row; reselecting during the same open draft restores their note. Only selected associations are saved. Missing catalogs point to the project menu.
+The small, muted **＋** at the right edge of the **Stakeholders** heading opens the task's project-level stakeholder manager, even when no people are configured. It saves the draft without closing task details, then overlays management. A failed save keeps the draft and prevents opening management. Catalog changes update the open task's tags and names; deleting a person removes only their association and preserves the remaining draft. Closing management returns to the same task details.
+
+The matching **＋** at the right edge of **Meeting types** opens **Manage meetings** with the same overlay and draft-preserving behavior. Added or renamed meeting types update immediately; deleting one removes only its task association.
+
+No dropdowns and no inline catalog creation live in this section. Deselecting a person removes their row; reselecting during the same open draft restores their note. Only selected associations are saved. Empty catalogs point to their heading's **＋**.
 
 Task edits use existing autosave, retry and Save & close. Collaboration is optional and does not change workflow gates or Work agreement Who. Subtasks have independent associations. A meeting type indicates discussion suitability, not a meeting date, invitation or confirmed agenda.
 

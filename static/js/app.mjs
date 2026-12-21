@@ -60,9 +60,9 @@ const board = createBoard({ board: $("board"), todayList: $("today-list"), today
 }, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onMove: openMove, onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
 const detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
   currentId = projectId; view = "gantt"; remember("proj_kanban_view", view); render(); gantt.openMilestone(milestoneId);
-}) });
+}), onManageStakeholders: (projectId) => catalogs.open(projectId, "stakeholders"), onManageMeetings: (projectId) => catalogs.open(projectId, "scenes") });
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
-const catalogs = createCatalogManager({ store });
+const catalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 function toggleFilter(key, value) {
   const selected = filterValues(filters[key]);
   filters[key] = !value ? [] : selected.includes(value) ? selected.filter((id) => id !== value) : [...selected, value];

@@ -93,6 +93,9 @@ svg { flex: none; vertical-align: middle; }
 .collaboration-editor h3, .collaboration-editor h4 { margin: 0; }
 .collaboration-link { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 8px; }
 .collaboration-heading strong { flex: 1; }
+.collaboration-heading h4 { margin-right: auto; }
+.collaboration-heading .collaboration-manage { width: 24px; height: 24px; padding: 0; border-radius: 5px; color: var(--faint); }
+.collaboration-heading .collaboration-manage:hover { color: var(--muted); background: var(--soft); }
 .collaboration-editor label, .collaboration-catalog-fields label { display: grid; gap: 4px; }
 .collaboration-editor select, .collaboration-editor input, .collaboration-editor textarea, .collaboration-catalog-fields input, .collaboration-catalog-fields textarea { min-width: 0; width: 100%; padding: 7px 9px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; }
 .collaboration-tags { display: flex; flex-wrap: wrap; gap: 4px; }
