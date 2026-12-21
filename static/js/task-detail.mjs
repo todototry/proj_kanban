@@ -327,7 +327,9 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       try {
         if (!await commit()) throw new Error("Save the parent task before adding a subtask.");
         const parentProject = store.state.projects.find((project) => project.tasks.some((candidate) => candidate.id === id));
-        await store.mutate("/api/tasks", { method: "POST", body: { project_id: parentProject.id, parent_id: id, title } });
+        const parent = store.task(id);
+        if (!parentProject || !parent) throw new Error("The parent task is no longer available. Reload the board and try again.");
+        await store.mutate("/api/tasks", { method: "POST", body: { project_id: parentProject.id, parent_id: id, title, status: parent.status } });
         childInput.value = ""; refreshChildren();
       } catch (error) { childError.textContent = error.message; childError.hidden = false; }
       finally { creatingChild = false; childInput.disabled = false; if (taskId === id) childInput.focus(); }

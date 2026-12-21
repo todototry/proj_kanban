@@ -212,7 +212,9 @@ $("create-form").addEventListener("submit", (event) => {
     else {
       const checks = action.parentId ? {} : readChecks(event.currentTarget);
       if (!action.parentId && (!checks.pain || !checks.value)) throw new Error("Please answer Pain and Value.");
-      const next = await store.mutate("/api/tasks", { method: "POST", body: { project_id: action.projectId, title: name, ...(action.parentId ? {} : { status: "backlog" }), parent_id: action.parentId || null, checks } });
+      const parent = action.parentId ? store.task(action.parentId) : null;
+      if (action.parentId && !parent) throw new Error("The parent task is no longer available. Reload the board and try again.");
+      const next = await store.mutate("/api/tasks", { method: "POST", body: { project_id: action.projectId, title: name, status: parent ? parent.status : "backlog", parent_id: action.parentId || null, checks } });
       const created = next.projects.find((item) => item.id === action.projectId).tasks.at(-1);
       clearFilters();
       if (action.parentId) board.expand(action.parentId);

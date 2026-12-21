@@ -509,7 +509,7 @@ test("Quick Backlog creation preserves failed drafts and guards duplicate submit
   host.remove(); today.remove(); panel.remove();
 });
 
-test("Real UI: menus and top-right shortcuts create children in every supported stage", async () => {
+test("Real UI: Board/Today plus, menus and details explicitly create children in the parent's stage", async () => {
   assert(location.pathname === "/__tests__", "Only use isolated task data");
   const previousProject = localStorage.getItem("proj_kanban_project");
   const request = async (path, method, body) => {
@@ -525,6 +525,7 @@ test("Real UI: menus and top-right shortcuts create children in every supported 
     for (const status of ["defining", "in_progress", "blocked", "delivering"]) {
       const next = await request("/api/tasks", "POST", { project_id: projectId, title: `Parent ${status}`, status });
       parents.push(next.projects.find((item) => item.id === projectId).tasks.at(-1));
+      await request(`/api/tasks/${parents.at(-1).id}/plate`, "POST", { bandwidth: .25 });
       await request("/api/tasks", "POST", { project_id: projectId, title: `Peer ${status}`, status });
     }
     let archivedId;
@@ -539,6 +540,12 @@ test("Real UI: menus and top-right shortcuts create children in every supported 
     const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
     document.body.append(frame); await loaded;
     const doc = frame.contentDocument;
+    const creationRequests = [];
+    const originalFetch = frame.contentWindow.fetch.bind(frame.contentWindow);
+    frame.contentWindow.fetch = (path, options) => {
+      if (path === "/api/tasks" && options?.method === "POST") creationRequests.push(JSON.parse(options.body));
+      return originalFetch(path, options);
+    };
     const wait = async (predicate) => {
       const deadline = Date.now() + 5000;
       while (!predicate()) {
@@ -546,6 +553,8 @@ test("Real UI: menus and top-right shortcuts create children in every supported 
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
     };
+    await wait(() => doc.querySelector('.card[data-source="today"]'));
+    if (doc.getElementById("today-content").hidden) doc.getElementById("fold-today").click();
     for (const parent of parents) {
       const selector = `.card[data-source="board"][data-task-id="${parent.id}"]`;
       await wait(() => doc.querySelector(selector));
@@ -557,16 +566,39 @@ test("Real UI: menus and top-right shortcuts create children in every supported 
       await wait(() => doc.getElementById("create-dialog").open);
       assert(doc.getElementById("create-dialog").open, "Menu opens subtask creation");
       doc.getElementById("create-dialog").close();
-      doc.querySelector(`${selector} [data-action="add-subtask"]`).click();
-      assert(doc.getElementById("create-dialog").open, "Shortcut opens creation, not details");
-      assert(doc.getElementById("create-note").textContent.includes({ defining: "Defining", in_progress: "In progress", blocked: "Blocked", delivering: "Delivering" }[parent.status]), "Creation note matches the parent stage");
-      doc.getElementById("create-name").value = `Child ${parent.status}`;
-      doc.getElementById("create-form").requestSubmit();
-      await wait(() => !doc.getElementById("create-dialog").open);
-      const state = await (await fetch("/api/state")).json();
-      const child = state.projects.find((item) => item.id === projectId).tasks.find((task) => task.parent_id === parent.id);
-       assert(child && child.status === parent.status && child.progress === (parent.status === "delivering" ? 100 : 0), "New child inherits the parent stage at creation with independent progress");
-      assert(doc.getElementById("message").hidden, "Creation has no errors");
+      for (const source of ["board", "menu", "today", "details"]) {
+        const title = `Child ${parent.status} ${source}`, previousRequests = creationRequests.length;
+        if (source === "details") {
+          doc.querySelector(selector).click();
+          await wait(() => doc.getElementById("task-detail").open);
+          const input = doc.querySelector('[name="subtask_title"]');
+          input.value = title;
+          input.dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+          await wait(() => !input.disabled && !input.value);
+          doc.getElementById("detail-close").click();
+          await wait(() => !doc.getElementById("task-detail").open);
+        } else {
+          if (source === "menu") {
+            doc.querySelector(`${selector} .card-menu`).click();
+            [...doc.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes("Add a subtask")).click();
+          } else doc.querySelector(`.card[data-source="${source}"][data-task-id="${parent.id}"] [data-action="add-subtask"]`).click();
+          await wait(() => doc.getElementById("create-dialog").open);
+          assert(doc.getElementById("create-dialog").open, "Shortcut opens creation, not details");
+          assert(doc.getElementById("create-note").textContent.includes({ defining: "Defining", in_progress: "In progress", blocked: "Blocked", delivering: "Delivering" }[parent.status]), "Creation note matches the parent stage");
+          doc.getElementById("create-name").value = title;
+          doc.getElementById("create-form").requestSubmit();
+          await wait(() => !doc.getElementById("create-dialog").open);
+        }
+        equal(creationRequests.length, previousRequests + 1);
+        equal(creationRequests.at(-1)?.status, parent.status);
+        equal(creationRequests.at(-1)?.parent_id, parent.id);
+        const state = await (await fetch("/api/state")).json();
+        const tasks = state.projects.find((item) => item.id === projectId).tasks;
+        const child = tasks.find((task) => task.parent_id === parent.id && task.title === title);
+        assert(child && child.status === parent.status && child.progress === (parent.status === "delivering" ? 100 : 0), "New child inherits the parent stage at creation with independent progress");
+        equal(tasks.find((task) => task.id === parent.id).status, parent.status);
+        assert(doc.getElementById("message").hidden, "Creation has no errors");
+      }
     }
     doc.getElementById("toggle-backlog").click();
     if (!doc.querySelector('.column[data-status="backlog"]')) doc.getElementById("toggle-backlog").click();
