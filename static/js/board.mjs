@@ -53,7 +53,7 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   }, [icon("sun", 14)]) : null;
   const addSubtask = canAddSubtask(task) ? el("button", { type: "button", class: "icon-button card-add-subtask", "data-action": "add-subtask", "aria-label": "Add a subtask", title: "Add a subtask" }, [icon("plus", 14)]) : null;
   let completion = null;
-  if (task.parent_id && (transitionAllowed(task.status, "delivering", rules) || task.status === "delivering")) {
+  if (task.parent_id && task.status !== "archived" && (transitionAllowed(task.status, "delivering", rules) || task.status === "delivering")) {
     const reopen = task.status === "delivering";
     completion = el("button", { type: "button", class: "icon-button card-complete", "data-action": reopen ? "reopen" : "deliver", "aria-label": `${reopen ? "Reopen" : "Mark delivered"}: ${task.title}`, title: reopen ? "Reopen this subtask · parent stays unchanged" : "Mark execution complete · move to Delivering" }, [icon(reopen ? "history" : "check", 14)]);
   }
@@ -158,7 +158,16 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
           const plannedKids = tasks.filter((child) => child.parent_id === task.id && planned.has(child.id)).length;
           card.querySelector(".subtask-count").replaceWith(el("button", { type: "button", class: "subtask-toggle", "data-action": "children", "aria-expanded": String(isOpen) }, [icon("chevron"), `${kids.length} subtask${kids.length === 1 ? "" : "s"}`, plannedKids ? el("span", { class: "subtask-today" }, [`· ${plannedKids} subtask${plannedKids === 1 ? "" : "s"} in Today`]) : null]));
           const children = el("div", { class: "children", hidden: !isOpen });
-          for (const kid of kids) { housed.add(kid.id); children.append(cardView(kid, { rules, tasks, parent: task, nested: true, planned: planned.has(kid.id), ...communicationOptions })); }
+          for (const kid of kids.filter((child) => child.status === task.status)) {
+            housed.add(kid.id);
+            children.append(cardView(kid, { rules, tasks, parent: task, nested: true, planned: planned.has(kid.id), ...communicationOptions }));
+          }
+          // Other-stage children remain real cards in their own columns; these are navigation-only references.
+          for (const kid of kids.filter((child) => child.status !== task.status)) children.append(el("button", {
+            type: "button", class: "subtask-reference", "data-action": "locate-task", "data-target-task-id": kid.id,
+            "aria-label": `Find subtask on board: ${kid.title}. ${stageName(kid.status)}.`,
+            title: "Find this subtask in its status column",
+          }, [el("span", { class: "subtask-reference-title" }, [kid.title]), statusLabel(kid.status)]));
           group.append(children);
         }
         cards.append(group);
@@ -211,13 +220,13 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     if (previousProject === project.id) { todayList.scrollLeft = todayScroll[0]; todayList.scrollTop = todayScroll[1]; }
   }
 
-  function locateParent(id) {
-    const parent = view?.project?.tasks.find((task) => task.id === id);
-    if (!parent) return;
-    // Reveal hidden columns and the parent's mobile stage without changing task data.
-    if (onLocateParent) onLocateParent(parent);
-    else render({ ...view, showBacklog: view.showBacklog || parent.status === "backlog", showArchived: view.showArchived || parent.status === "archived", mobileStatus: parent.status });
-    const target = board.querySelector(`.card[data-task-id="${CSS.escape(id)}"][data-source="board"]`);
+  function locateTask(id) {
+    const task = view?.project?.tasks.find((task) => task.id === id);
+    if (!task) return;
+    // Reveal hidden columns and the task's mobile stage without changing task data.
+    if (onLocateParent) onLocateParent(task);
+    else render({ ...view, showBacklog: view.showBacklog || task.status === "backlog", showArchived: view.showArchived || task.status === "archived", mobileStatus: task.status });
+    const target = board.querySelector(`.column[data-status="${CSS.escape(task.status)}"] .card[data-task-id="${CSS.escape(id)}"][data-source="board"]`);
     if (!target) return;
     target.focus({ preventScroll: true });
     target.scrollIntoView({ behavior: "instant", block: "center", inline: "center" });
@@ -231,9 +240,10 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     const card = event.target.closest(".card");
     const action = event.target.closest("[data-action]");
     if (action?.dataset.action === "add") { onAdd("backlog"); return; }
+    if (action?.dataset.action === "locate-task") { locateTask(action.dataset.targetTaskId); return; }
     if (!card) return;
     const id = card.dataset.taskId;
-    if (action?.dataset.action === "locate-parent") locateParent(card.dataset.parentId);
+    if (action?.dataset.action === "locate-parent") locateTask(card.dataset.parentId);
     else if (action?.dataset.action === "menu") onMenu(id, action);
     else if (action?.dataset.action === "add-subtask") onSubtask(id);
     else if (["deliver", "reopen"].includes(action?.dataset.action)) Promise.resolve(onMove(id, action.dataset.action === "deliver" ? "delivering" : "in_progress")).catch(onError);

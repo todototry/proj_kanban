@@ -163,7 +163,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     form.replaceChildren();
     form.append(el("div", { class: "detail-heading" }, [el("textarea", { class: "detail-title-input", name: "title", rows: 1, maxlength: 200, required: true, "aria-label": "Task title" }, [initial.title]), el("span", { class: "detail-status", "data-current-status": task.status }, [el("span", { class: `status-dot ${task.status}`, "aria-hidden": "true" }), stageName(task.status)])]));
     const completionButton = (child) => {
-      if (!transitionAllowed(child.status, "delivering", store.workflow) && child.status !== "delivering") return null;
+      if (child.status === "archived" || !transitionAllowed(child.status, "delivering", store.workflow) && child.status !== "delivering") return null;
       const reopen = child.status === "delivering";
       const button = el("button", { type: "button", class: "text-button child-complete", "data-child-action": reopen ? "reopen" : "deliver", "data-child-id": child.id, "aria-label": `${reopen ? "Reopen" : "Mark delivered"}: ${child.title}` }, [reopen ? "Reopen" : "Mark delivered"]);
       button.addEventListener("click", () => afterClose(() => onMove(child.id, reopen ? "in_progress" : "delivering")));

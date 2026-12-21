@@ -18,6 +18,8 @@ A personal workspace for executing tasks and planning key project outcomes.
 
 **Subtask**: A task contained by one parent task. Ownership does not bind their stages: each task has independent execution progress and delivery. Its milestone associations are independent; its schedule contributes to its parent's date range. Delivering or reopening a subtask does not change its parent or siblings.
 
+**Parent-directed status synchronization**: An explicit, one-time choice to move a parent and its direct subtasks to the same execution stage. Only the parent's required stage answers apply; subtask answers remain independent. A subtask may later move independently without losing ownership, and follow again on a subsequent parent-directed synchronization.
+
 **Subtask completion summary**: The number of a parent's direct subtasks in Delivering or Archived, out of all its direct subtasks. All subtasks being delivered invites overall parent review, but does not complete the parent automatically. A percentage of 100 alone does not count as delivery.
 
 **Milestone**: A key outcome with a target date and explicit achievement criteria. It is not a task or an execution stage.

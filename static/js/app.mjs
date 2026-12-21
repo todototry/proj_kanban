@@ -242,7 +242,7 @@ function openMove(id, status, options = {}) {
   const questions = moveQuestions(task, status, store.workflow, store.state.settings);
   $("move-fields").replaceChildren(...questions.map((item) => questionField(item, task.checks?.[item.id] || "", { required: true, compact: true })));
   $("move-fields").hidden = !questions.length;
-  moveAction.subtaskMove = createSubtaskMove(task, status, project().tasks, store.workflow, store.state.settings);
+  moveAction.subtaskMove = createSubtaskMove(task, status, project().tasks);
   moveAction.subtaskMove.node.addEventListener("change", (event) => {
     if (event.target.name === "update_subtasks") for (const note of $("move-context").querySelectorAll("[data-family-note]")) note.hidden = event.target.checked;
   });
@@ -290,7 +290,7 @@ async function openToday(id, options = {}) {
   $("today-form").elements.replace_related.required = related.length > 0;
   $("replace-related-text").textContent = `Replace ${related.map((item) => `“${item.title}”`).join(", ")} in Today with this ${task.parent_id ? "subtask" : "task"}. Their task data and parent relationships stay unchanged.`;
   $("today-task-name").textContent = `Allocate today's hours for “${task.title}”. ${status === task.status ? `It keeps its ${stageName(task.status)} status.` : `Confirming also moves it to ${stageName(status)}. Until then, nothing changes.`} This allocation belongs to the Today entry, not to the task's permanent notes.`;
-  if (options.family?.update_subtasks) $("today-task-name").textContent += ` Confirming also updates its subtasks to ${stageName(status)}, using their own checks.`;
+  if (options.family?.update_subtasks) $("today-task-name").textContent += ` Confirming also updates its subtasks to ${stageName(status)}. Only the parent's required checks apply; subtask answers stay unchanged.`;
   $("force-entry-label").hidden = !capacityCheck || !store.state.settings?.plate_force;
   refreshTodayCapacity();
   openDialog("today-dialog");

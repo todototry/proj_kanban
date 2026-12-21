@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi import HTTPException
 
@@ -156,7 +157,10 @@ class SubtaskTests(unittest.TestCase):
             self.assertEqual(after[id]["progress"], 100)
             self.assertTrue(any(row["field_name"] == "status" for row in after[id]["action_log"]))
         self.assertEqual(after["child"]["parent_id"], "parent")
-        self.assertEqual(after["child"]["checks"]["find"], "Child findings")
+        self.assertEqual(after["child"]["checks"]["find"], "Reviewed")
+        status_log = next(row for row in after["child"]["action_log"] if row["field_name"] == "status")
+        self.assertEqual(status_log["followed_parent_id"], "parent")
+        self.assertEqual(status_log["followed_parent_title"], "parent")
         self.assertEqual(after["parent"]["checks"]["find"], "Reviewed")
         self.assertEqual(after["sibling"]["checks"]["find"], "Reviewed")
 
@@ -168,30 +172,46 @@ class SubtaskTests(unittest.TestCase):
                        body=main.StageAnswers(update_subtasks=True))
         self.assertEqual(self.tasks()["child"], before)
 
-    def test_invalid_child_transition_blocks_entire_family_move(self):
+    def test_family_move_allows_children_to_skip_stages(self):
         self.data["projects"][0]["tasks"][2]["status"] = "backlog"
         self.write()
-        self.tasks()
-        before = main.DATA_PATH.read_bytes()
-        with self.assertRaises(HTTPException) as caught:
-            main.move_task("parent", "delivering", parent_id=None, index=None,
-                           body=main.StageAnswers(update_subtasks=True))
-        self.assertIn("sibling", caught.exception.detail)
-        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        main.move_task("parent", "delivering", parent_id=None, index=None,
+                       body=main.StageAnswers(update_subtasks=True))
+        self.assertTrue(all(item["status"] == "delivering" for item in self.tasks().values()))
 
-    def test_missing_child_checks_are_not_copied_from_parent_and_save_is_atomic(self):
+    def test_every_parent_transition_can_synchronize_every_child_stage_without_checks(self):
+        for source, targets in main.TRANSITIONS.items():
+            for target in targets:
+                with self.subTest(source=source, target=target):
+                    self.data["projects"][0]["tasks"] = [task("parent", status=source)] + [
+                        task(f"child-{status}", status=status, parent="parent", progress=100 if status in {"delivering", "archived"} else 30)
+                        for status in main.FLOW
+                    ]
+                    for child in self.data["projects"][0]["tasks"][1:]:
+                        child["checks"] = {}
+                    self.write()
+                    before = copy.deepcopy(self.tasks())
+                    main.move_task("parent", target, parent_id=None, index=None,
+                                   body=main.StageAnswers(update_subtasks=True))
+                    after = self.tasks()
+                    for id, child in after.items():
+                        self.assertEqual(child["status"], target)
+                        if id == "parent":
+                            continue
+                        self.assertEqual(child["checks"], {})
+                        self.assertEqual(child["parent_id"], "parent")
+                        if before[id]["status"] == target:
+                            self.assertEqual(child, before[id])
+
+    def test_family_move_requires_only_parent_checks_and_preserves_child_answers(self):
         self.data["projects"][0]["tasks"][2]["checks"]["risk"] = ""
         self.write()
-        self.tasks()
-        before = main.DATA_PATH.read_bytes()
-        with self.assertRaises(HTTPException) as caught:
-            main.move_task("parent", "delivering", parent_id=None, index=None,
-                           body=main.StageAnswers(update_subtasks=True, checks={"risk": "Parent reviewed"}))
-        self.assertIn("sibling", caught.exception.detail)
-        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        before = copy.deepcopy(self.tasks()["sibling"]["checks"])
         main.move_task("parent", "delivering", parent_id=None, index=None,
-                       body=main.StageAnswers(update_subtasks=True, subtask_checks={"sibling": {"risk": "No known risk"}}))
+                       body=main.StageAnswers(update_subtasks=True, checks={"risk": "Parent reviewed"}))
         self.assertEqual(self.tasks()["sibling"]["status"], "delivering")
+        self.assertEqual(self.tasks()["sibling"]["checks"], before)
+        self.assertEqual(self.tasks()["parent"]["checks"]["risk"], "Parent reviewed")
 
     def test_child_cannot_request_family_move(self):
         before = copy.deepcopy(self.tasks())
@@ -209,13 +229,18 @@ class SubtaskTests(unittest.TestCase):
     def test_family_archive_reconciles_child_today_entries(self):
         main.enter_plate("child", main.PlateIn(bandwidth=1))
         main.move_task("parent", "delivering", parent_id=None, index=None,
-                       body=main.StageAnswers(update_subtasks=True))
+                        body=main.StageAnswers(update_subtasks=True))
+        main.patch_task("sibling", main.TaskPatch(status="in_progress", checks={"verify": "", "fit": "", "next": ""}))
         result = main.move_task("parent", "archived", parent_id=None, index=None,
                                 body=main.StageAnswers(update_subtasks=True))
         self.assertFalse(result["projects"][0]["plate"]["entries"][0]["active"])
         self.assertTrue(all(item["status"] == "archived" for item in self.tasks().values()))
+        self.assertEqual(self.tasks()["sibling"]["progress"], 100)
+        self.assertEqual(self.tasks()["sibling"]["checks"]["verify"], "")
 
     def test_today_entry_and_exit_can_move_family_atomically(self):
+        self.data["projects"][0]["tasks"][2].update(status="backlog", checks={})
+        self.write()
         main.enter_plate("parent", main.PlateIn(bandwidth=1, new_status="blocked", update_subtasks=True))
         self.assertTrue(all(item["status"] == "blocked" for item in self.tasks().values()))
         result = main.leave_plate("parent", main.PlateLeave(new_status="in_progress", update_subtasks=True))
@@ -223,7 +248,7 @@ class SubtaskTests(unittest.TestCase):
         self.assertFalse(result["projects"][0]["plate"]["entries"][0]["active"])
 
     def test_invalid_family_move_does_not_change_today_membership(self):
-        self.data["projects"][0]["tasks"][2]["status"] = "backlog"
+        self.data["projects"][0]["tasks"][0]["checks"]["risk"] = ""
         self.write()
         self.tasks()
         before = main.DATA_PATH.read_bytes()
@@ -236,6 +261,53 @@ class SubtaskTests(unittest.TestCase):
             main.leave_plate("parent", main.PlateLeave(new_status="delivering", update_subtasks=True))
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
 
+    def test_followers_can_move_independently_and_follow_again_later(self):
+        main.move_task("parent", "delivering", parent_id=None, index=None,
+                       body=main.StageAnswers(update_subtasks=True))
+        before = copy.deepcopy(self.tasks())
+        self.move("child", "in_progress")
+        self.assertEqual(self.tasks()["parent"], before["parent"])
+        self.assertEqual(self.tasks()["sibling"], before["sibling"])
+        self.assertEqual(self.tasks()["child"]["parent_id"], "parent")
+        main.move_task("parent", "archived", parent_id=None, index=None,
+                       body=main.StageAnswers(update_subtasks=True))
+        self.assertEqual(self.tasks()["child"]["status"], "archived")
+
+    def test_family_move_reopens_completed_children_and_preserves_progress(self):
+        self.data["projects"][0]["tasks"][1].update(status="archived", progress=100, checks={})
+        self.write()
+        main.move_task("parent", "defining", parent_id=None, index=None,
+                       body=main.StageAnswers(update_subtasks=True))
+        child = self.tasks()["child"]
+        self.assertEqual((child["status"], child["progress"], child["parent_id"]), ("defining", 100, "parent"))
+        self.assertEqual(child["checks"], {})
+
+    def test_family_move_does_not_allow_parent_stage_skipping(self):
+        self.tasks()
+        before = main.DATA_PATH.read_bytes()
+        with self.assertRaises(HTTPException):
+            main.move_task("parent", "archived", parent_id=None, index=None,
+                           body=main.StageAnswers(update_subtasks=True))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_following_in_progress_sets_missing_start_date(self):
+        self.data["projects"][0]["tasks"][0]["status"] = "defining"
+        self.data["projects"][0]["tasks"][1].update(status="backlog", checks={}, started_at="")
+        self.write()
+        main.move_task("parent", "in_progress", parent_id=None, index=None,
+                       body=main.StageAnswers(update_subtasks=True))
+        self.assertEqual(self.tasks()["child"]["started_at"], main.today_iso())
+
+    def test_family_move_preserves_child_order_and_unrelated_tasks(self):
+        self.data["projects"][0]["tasks"][1]["sort_order"] = 7
+        self.data["projects"][0]["tasks"].append(task("unrelated", status="backlog"))
+        self.write()
+        before = copy.deepcopy(self.tasks()["unrelated"])
+        main.move_task("parent", "blocked", parent_id=None, index=None,
+                       body=main.StageAnswers(update_subtasks=True))
+        self.assertEqual(self.tasks()["child"]["sort_order"], 7)
+        self.assertEqual(self.tasks()["unrelated"], before)
+
     def test_invalid_parent_checks_also_roll_back_child_moves(self):
         self.data["projects"][0]["tasks"][0]["checks"]["risk"] = ""
         self.write()
@@ -245,6 +317,19 @@ class SubtaskTests(unittest.TestCase):
             main.move_task("parent", "delivering", parent_id=None, index=None,
                            body=main.StageAnswers(update_subtasks=True))
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+    def test_failed_family_publish_keeps_all_tasks_and_can_retry(self):
+        self.tasks()
+        before = main.DATA_PATH.read_bytes()
+        with patch.object(main.os, "replace", side_effect=OSError("Simulated disk failure")):
+            with self.assertRaises(OSError):
+                main.move_task("parent", "delivering", parent_id=None, index=None,
+                               body=main.StageAnswers(update_subtasks=True))
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        self.assertFalse(list(main.DATA_PATH.parent.glob(".data-*.tmp")))
+        main.move_task("parent", "delivering", parent_id=None, index=None,
+                       body=main.StageAnswers(update_subtasks=True))
+        self.assertTrue(all(item["status"] == "delivering" for item in self.tasks().values()))
 
 
 if __name__ == "__main__":

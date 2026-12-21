@@ -24,7 +24,7 @@ export function agreementHistoryRows(log = []) {
 export function historyTable(rows, label = "Change history") {
   return el("div", { class: "history-table-wrap" }, [el("table", { class: "history-table", "aria-label": label }, [
     el("thead", {}, [el("tr", {}, ["Timestamp", "Field name", "Original state", "New state"].map((text) => el("th", { scope: "col" }, [text])))]),
-    el("tbody", {}, rows.length ? rows.map((row) => el("tr", {}, [row.timestamp ?? "—", fieldName(row.field_name), historyValue(row.field_name, row.origin_state), historyValue(row.field_name, row.new_state)].map((value) => el("td", {}, [value === "" ? "—" : value]))))
+    el("tbody", {}, rows.length ? rows.map((row) => el("tr", {}, [row.timestamp ?? "—", `${fieldName(row.field_name)}${row.followed_parent_id ? ` · Followed parent “${row.followed_parent_title || row.followed_parent_id}”` : ""}`, historyValue(row.field_name, row.origin_state), historyValue(row.field_name, row.new_state)].map((value) => el("td", {}, [value === "" ? "—" : value]))))
       : [el("tr", {}, [el("td", { colspan: 4, class: "history-empty" }, ["No saved changes yet."])])]),
   ])]);
 }

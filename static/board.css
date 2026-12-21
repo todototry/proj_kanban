@@ -449,6 +449,10 @@ button.today-mark:hover { background: #e3dff0; }
 .detail-child-row.is-delivered .detail-child > span:nth-child(2) { color: var(--muted); text-decoration: line-through; }
 .children { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0 8px; padding-left: 7px; border-left: 1px solid #d9ded2; }
 .children .card { padding: 6px 7px; }
+.subtask-reference { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 8px; border: 1px dashed var(--line); border-radius: 7px; background: transparent; color: var(--muted); opacity: .65; text-align: left; font-size: 12px; }
+.subtask-reference-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.subtask-reference .status-label { flex: none; font-size: 10px; }
+.subtask-reference:hover, .subtask-reference:focus-visible { opacity: 1; background: var(--accent-soft); color: var(--accent-dark); }
 .subtask-toggle { display: flex; align-items: center; gap: 4px; margin-top: 10px; padding: 0; background: transparent; color: var(--muted); font-size: 11px; }
 .subtask-toggle svg { width: 12px; height: 12px; transition: transform .15s; }
 .subtask-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }

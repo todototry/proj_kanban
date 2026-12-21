@@ -124,7 +124,49 @@ test("Parent badges reveal hidden columns, locate the Board card, flash three ti
   assert(orphan.querySelector(".card-parent").disabled, "Missing parent is safe and cannot open child details");
   render();
 });
-test("Parent family option defaults off and keeps child checks separate", () => {
+test("Other-stage children are muted references that locate only the actual card and replay three flashes", async () => {
+  for (const status of ["blocked", "backlog", "archived"]) {
+    const parent = { id: `reference-parent-${status}`, title: "Parent", status: "in_progress" };
+    const same = { id: "reference-same", title: "Same stage", parent_id: parent.id, status: parent.status };
+    const child = { id: "reference-child", title: "Different stage", parent_id: parent.id, status };
+    const next = { id: "reference", tasks: [parent, same, child], plate: { closed: false, entries: [{ task_id: child.id, active: true }] } };
+    const before = JSON.stringify(next);
+    opened = []; todayActions = []; moveActions = [];
+    board.render({ project: next, rules, filters: { query: "" }, showBacklog: false, showArchived: false, mobileStatus: parent.status });
+    const group = card(parent.id).closest(".task-group");
+    const children = group.querySelector(".children");
+    assert(children.hidden, "Parent list starts collapsed");
+    card(parent.id).querySelector('[data-action="children"]').click();
+    const getReference = () => card(parent.id).closest(".task-group").querySelector(`[data-target-task-id="${child.id}"]`);
+    const reference = getReference();
+    assert(!reference.closest(".children").hidden, "Expand reveals references");
+    assert(reference.previousElementSibling.matches(`.card[data-task-id="${same.id}"]`), "References follow same-stage children");
+    assert(!reference.matches(".card") && !reference.draggable, "Reference is not an editable/draggable duplicate card");
+    assert(Number(getComputedStyle(reference).opacity) < 1, "Reference is visually muted");
+    assert(reference.textContent.includes(child.title) && reference.querySelector(".status-label"), "Reference shows title and actual status");
+    if (["backlog", "archived"].includes(status)) assert(!zone(status), "Target column starts hidden");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      getReference().click();
+      const target = zone(status).querySelector(`.card[data-task-id="${child.id}"]`);
+      assert(target.classList.contains("is-parent-highlight"), "Actual child in its own column flashes");
+      assert(document.activeElement === target, "Focus lands on the actual child");
+      equal(zone(status).dataset.mobileActive, "true");
+      equal(boardNode.querySelectorAll(`.card[data-task-id="${child.id}"]`).length, 1);
+      assert(!card(child.id, "today")?.classList.contains("is-parent-highlight"), "Today reference does not flash (archived children stay off Today)");
+      assert(!card(parent.id).classList.contains("is-parent-highlight"), "Parent does not flash");
+      equal(getComputedStyle(target).animationIterationCount, matchMedia("(prefers-reduced-motion: reduce)").matches ? "1" : "3");
+      const ended = new Promise((resolve) => target.addEventListener("animationend", resolve, { once: true }));
+      target.getAnimations()[0].finish(); await ended;
+      assert(!target.classList.contains("is-parent-highlight"), "Highlight clears");
+    }
+    equal(opened, []); equal(todayActions, []); equal(moveActions, []);
+    equal(JSON.stringify(next), before);
+    board.render({ project: next, rules, filters: { query: same.title }, showBacklog: false, showArchived: false, mobileStatus: parent.status });
+    assert(!getReference(), "Filters omit nonmatching references");
+  }
+  render();
+});
+test("Parent family option defaults off and needs only parent checks", () => {
   const parent = { id: "parent", title: "Parent", status: "in_progress" };
   const children = ["one", "two"].map((id) => ({ id, title: id, parent_id: parent.id, status: "in_progress", checks: { find: `${id} finding`, risk: `${id} risk` } }));
   const control = createSubtaskMove(parent, "delivering", [parent, ...children], rules, {});
@@ -133,11 +175,11 @@ test("Parent family option defaults off and keeps child checks separate", () => 
   assert(!control.node.querySelector("details").open, "Subtask preview starts collapsed");
   equal(control.read(), { update_subtasks: false, subtask_checks: {} });
   const toggle = control.node.querySelector('[name="update_subtasks"]');
-  assert(!toggle.checked && control.node.querySelector("fieldset").disabled, "Unchecked fields cannot block parent-only move");
+  assert(!toggle.checked && !control.node.querySelector("fieldset"), "Subtasks add no required fields");
   toggle.click();
-  assert(!control.node.querySelector("fieldset").disabled, "Selected child checks are editable");
-  assert([...control.node.querySelectorAll(".question-head .field-hint")].every(hint => hint.hidden), "Check explanations stay out of the compact form");
-  equal(control.read(), { update_subtasks: true, subtask_checks: { one: { find: "one finding", risk: "one risk" }, two: { find: "two finding", risk: "two risk" } } });
+  assert(!control.node.querySelector("[data-check]"), "Selection never asks for child checks");
+  assert([...control.node.querySelectorAll("p")].some(p => !p.hidden && p.textContent.includes("Only the parent's required checks")), "Selected guidance explains the parent gate");
+  equal(control.read(), { update_subtasks: true, subtask_checks: {} });
   const same = createSubtaskMove(parent, "delivering", [parent, { ...children[0], status: "delivering" }], rules, {});
   assert(same.node.querySelector('[name="update_subtasks"]').disabled, "No changes when all children match");
   const childControl = createSubtaskMove(children[0], "delivering", [parent, ...children], rules, {});
@@ -145,10 +187,17 @@ test("Parent family option defaults off and keeps child checks separate", () => 
   const invalid = createSubtaskMove(parent, "delivering", [parent, { ...children[0], status: "backlog" }], rules, {});
   document.body.append(invalid.node);
   invalid.node.querySelector('[name="update_subtasks"]').click();
-  let failed = false;
-  try { invalid.read(); } catch { failed = true; }
-  assert(failed, "Invalid child transitions do not silently skip workflow rules");
-  control.node.remove(); invalid.node.remove();
+  equal(invalid.read(), { update_subtasks: true, subtask_checks: {} });
+  const reopen = createSubtaskMove(parent, "defining", [parent, { ...children[0], status: "archived" }]);
+  document.body.append(reopen.node);
+  const warning = [...reopen.node.querySelectorAll("p")].find(p => p.textContent.includes("This reopens"));
+  assert(warning.hidden, "Reopen warning stays hidden for parent-only moves");
+  reopen.node.querySelector('[name="update_subtasks"]').click();
+  assert(!warning.hidden && warning.textContent.includes("one"), "Selection warns about completed children by title");
+  reopen.node.querySelector('[name="update_subtasks"]').click();
+  assert(warning.hidden, "Unchecking hides the warning again");
+  equal(reopen.read(), { update_subtasks: false, subtask_checks: {} });
+  control.node.remove(); invalid.node.remove(); reopen.node.remove();
 });
 test("Parent completion sits alongside the subtask count and keeps expansion working", () => {
   const next = structuredClone(initial);
@@ -978,6 +1027,30 @@ const store = {
 const detail = createTaskDetail({ store, onToday() {}, onHistory: (id) => histories.push(id), onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => detailCatalogs.open(projectId, "scenes") });
 const detailCatalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 
+test("Archived subtasks hide completion shortcuts on cards and in details", async () => {
+  const original = structuredClone(store.state);
+  try {
+    const parent = { id: "parent", title: "Parent", status: "in_progress", checks: {} };
+    for (const [status, action] of [["in_progress", "deliver"], ["blocked", "deliver"], ["delivering", "reopen"], ["archived", null]]) {
+      const child = { id: "child", title: "Child", parent_id: parent.id, status, checks: {} };
+      store.state.projects[0].tasks = [parent, child];
+      for (const today of [false, true]) {
+        const node = cardView(child, { rules, today, parent });
+        equal(node.querySelector(".card-complete")?.dataset.action || null, action);
+      }
+      await detail.open(child.id);
+      equal(document.querySelector("#detail-form .detail-heading .child-complete")?.dataset.childAction || null, action);
+      await detail.close();
+      await detail.open(parent.id);
+      equal(document.querySelector("#detail-form .child-complete")?.dataset.childAction || null, action);
+      await detail.close();
+    }
+  } finally {
+    await detail.close();
+    store.state = original;
+  }
+});
+
 test("Small muted Stakeholders plus sits at the right edge and overlays management without closing details", async () => {
   const original = structuredClone(store.state);
   stakeholderActions = []; writes = [];
@@ -1607,6 +1680,13 @@ test("Other panels span the whole stage without rearranging any sibling tags", a
   assert(await detail.close(), "Inspecting panels must close cleanly");
 });
 
+test("Parent-directed status history identifies the parent without changing stage values", () => {
+  const row = { timestamp: "2026-12-21 12:00", field_name: "status", origin_state: "backlog", new_state: "delivering", followed_parent_id: "parent", followed_parent_title: "<b>Parent</b>" };
+  const table = historyTable([row]);
+  const cells = [...table.querySelectorAll("tbody td")].map(cell => cell.textContent);
+  equal(cells, [row.timestamp, 'Status · Followed parent “<b>Parent</b>”', "backlog", "delivering"]);
+  assert(!table.querySelector("b"), "Parent titles remain literal text, not markup");
+});
 test("History tables handle empty, cleared and literal multiline states", () => {
   const empty = historyTable([]);
   equal(empty.querySelectorAll("th").length, 4);
@@ -2105,7 +2185,7 @@ test("Real UI: agreement reflection, deferral, persistent history and shared sub
   }
 });
 
-test("Mixed-stage subtasks stay under their parent and have own-column references", () => {
+test("Mixed-stage subtasks stay as muted family references with actual cards in their own columns", () => {
   const next = structuredClone(initial);
   next.tasks.push({ id: "mixed-done", title: "Delivered step", parent_id: "a", status: "delivering", progress: 100, checks: {} });
   next.tasks.push({ id: "mixed-open", title: "Pending step", parent_id: "a", status: "blocked", progress: 100, checks: {} });
@@ -2113,8 +2193,8 @@ test("Mixed-stage subtasks stay under their parent and have own-column reference
   const parent = card("a");
   equal(parent.querySelector("[data-subtask-progress]").textContent, "1/2 completed");
   parent.querySelector(".subtask-toggle").click();
-  const nested = parent.closest(".task-group").querySelector('.children [data-task-id="mixed-done"]');
-  assert(nested && nested.classList.contains("is-delivered"), "Delivered child remains in the family");
+  const nested = parent.closest(".task-group").querySelector('.children [data-target-task-id="mixed-done"]');
+  assert(nested && nested.classList.contains("subtask-reference"), "Delivered child remains as a muted family reference");
   equal(nested.querySelector(".status-label").textContent, "Delivering");
   const reference = zone("delivering").querySelector('[data-task-id="mixed-done"]');
   assert(reference && reference.querySelector(".card-parent").textContent.includes("A task"), "Own-column reference names parent");
@@ -2151,7 +2231,7 @@ test("Real UI: parent drag offers an optional atomic subtask update", async () =
     projectId = state.projects.at(-1).id;
     state = await request("/api/tasks", "POST", { project_id: projectId, title: "Family parent", status: "in_progress" });
     const parentId = state.projects.find(p => p.id === projectId).tasks.at(-1).id;
-    for (const title of ["First child", "Second child"]) await request("/api/tasks", "POST", { project_id: projectId, title, parent_id: parentId });
+    for (const [title, status] of [["First child", "in_progress"], ["Second child", "backlog"]]) await request("/api/tasks", "POST", { project_id: projectId, title, status, parent_id: parentId });
     localStorage.setItem("proj_kanban_project", projectId); localStorage.setItem("proj_kanban_view", "board");
     frame = el("iframe", { src: "/", title: "Optional family moves", style: "width:1200px;height:900px" });
     const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
@@ -2181,7 +2261,7 @@ test("Real UI: parent drag offers an optional atomic subtask update", async () =
     state = await request("/api/state");
     let tasks = state.projects.find(p => p.id === projectId).tasks;
     equal(tasks.find(t => t.id === parentId).status, "blocked");
-    assert(tasks.filter(t => t.parent_id === parentId).every(t => t.status === "in_progress"), "Default leaves children independent");
+    equal(tasks.filter(t => t.parent_id === parentId).map(t => t.status), ["in_progress", "backlog"]);
     await move("blocked", "delivering");
     doc.querySelector('[name="update_subtasks"]').click();
     doc.querySelector('[data-dismiss="move-dialog"]').click();
@@ -2192,22 +2272,21 @@ test("Real UI: parent drag offers an optional atomic subtask update", async () =
     assert(!toggle.checked, "Canceled selection does not become the next default");
     toggle.click();
     equal(doc.querySelectorAll("[data-subtask-move-id]").length, 2);
-    for (const group of doc.querySelectorAll("[data-subtask-checks]")) {
-      for (const input of group.querySelectorAll("[data-check]")) input.value = `${group.dataset.subtaskChecks} ${input.dataset.check}`;
-    }
+    assert(!doc.querySelector("[data-subtask-checks]"), "No child checks are required, even when skipping stages");
+    const childChecks = tasks.filter(t => t.parent_id === parentId).map(t => t.checks);
     const originalFetch = frame.contentWindow.fetch;
     frame.contentWindow.fetch = (path, options) => path.includes("/move?") ? Promise.reject(new Error("Simulated family move failure")) : originalFetch(path, options);
     doc.getElementById("move-form").requestSubmit();
     await wait(() => !doc.getElementById("move-error").hidden);
     assert(toggle.checked, "Failed family move retains the selection");
-    for (const group of doc.querySelectorAll("[data-subtask-checks]")) equal(group.querySelector('[data-check="risk"]').value, `${group.dataset.subtaskChecks} risk`);
     equal((await request("/api/state")).projects.find(p => p.id === projectId).tasks, tasks);
     frame.contentWindow.fetch = originalFetch;
     doc.getElementById("move-form").requestSubmit();
     await wait(() => !doc.getElementById("move-dialog").open);
     state = await request("/api/state"); tasks = state.projects.find(p => p.id === projectId).tasks;
     assert(tasks.every(t => t.status === "delivering" && t.progress === 100), "Selected family move updates every task");
-    for (const child of tasks.filter(t => t.parent_id === parentId)) equal(child.checks.risk, `${child.id} risk`);
+    equal(tasks.filter(t => t.parent_id === parentId).map(t => t.checks), childChecks);
+    for (const child of tasks.filter(t => t.parent_id === parentId)) assert(child.action_log.some(row => row.field_name === "status" && row.followed_parent_id === parentId), "Child status history identifies parent-directed moves");
     equal(tasks.find(t => t.id === parentId).checks.risk, "Parent reviewed");
   } finally {
     frame?.remove();

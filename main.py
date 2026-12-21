@@ -1700,8 +1700,8 @@ class StageAnswers(BaseModel):
         return {task_id: clean_checks(checks) or {} for task_id, checks in value.items()}
 
 
-def apply_subtask_moves(project: dict, task: dict, target: str, body: StageAnswers | None, stamp: str, enforce: bool) -> None:
-    """Explicit family moves share the normal checks and the caller's atomic save."""
+def apply_subtask_moves(project: dict, task: dict, target: str, body: StageAnswers | None, stamp: str) -> None:
+    """Explicit followers share the parent's gate and atomic save, not its answers."""
     if not body or not body.update_subtasks:
         return
     if parent_of(task):
@@ -1714,11 +1714,17 @@ def apply_subtask_moves(project: dict, task: dict, target: str, body: StageAnswe
     for child in children:
         if child.get("status") == target:
             continue
-        try:
-            apply_stage_answers(child, body.subtask_checks.get(child["id"]))
-            assign_place(project["tasks"], child, target, task["id"], None, stamp, enforce)
-        except HTTPException as error:
-            raise HTTPException(status_code=error.status_code, detail=f'Subtask “{child["title"]}”: {error.detail}') from error
+        # This is a parent-directed synchronization, not an independent transition.
+        # Keep ownership, ordering and checks (including legacy subtask_checks) intact.
+        when = human_now()
+        log_change(child, "status", child.get("status"), target, when)
+        child["action_log"][0]["followed_parent_id"] = task["id"]
+        child["action_log"][0]["followed_parent_title"] = task["title"]
+        child["status"] = target
+        if target in {"delivering", "archived"}:
+            log_change(child, "progress", child.get("progress", 0), 100, when)
+            child["progress"] = 100
+        mark_updated(child, stamp)
 
 
 @app.post("/api/tasks/{task_id}/move")
@@ -1736,7 +1742,7 @@ def move_task(
         stamp = now_iso()
         if body and body.update_subtasks and parent_id:
             raise HTTPException(status_code=400, detail="Keep the parent top-level when updating its subtasks")
-        apply_subtask_moves(project, task, new_status, body, stamp, words_enforced(data))
+        apply_subtask_moves(project, task, new_status, body, stamp)
         assign_place(
             project["tasks"],
             task,
@@ -1855,7 +1861,7 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
         ensure_bandwidth(data, body.bandwidth, body.force, {item["id"] for item in overlaps})
         apply_stage_answers(task, body.checks)
         stamp = now_iso()
-        apply_subtask_moves(project, task, target, body, stamp, words_enforced(data))
+        apply_subtask_moves(project, task, target, body, stamp)
         if target != task.get("status"):
             assign_place(project["tasks"], task, target, parent_of(task), None, stamp, words_enforced(data))
         for item in overlaps:
@@ -1912,7 +1918,7 @@ def leave_plate(task_id: str, body: PlateLeave) -> dict:
         apply_stage_answers(task, body.checks)
         target = body.new_status or task.get("status")
         stamp = now_iso()
-        apply_subtask_moves(project, task, target, body, stamp, words_enforced(data))
+        apply_subtask_moves(project, task, target, body, stamp)
         if target != task.get("status"):
             assign_place(project["tasks"], task, target, parent_of(task), None, stamp, words_enforced(data))
         entry["active"] = False
