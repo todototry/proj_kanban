@@ -65,15 +65,14 @@ export function subtaskSummary(tasks, parentId) {
 export function taskMoveNotes(task, target, tasks) {
   const notes = [];
   const children = tasks.filter((child) => child.parent_id === task.id);
-  if (children.length) notes.push("Only this task changes status. Its subtasks keep their own statuses.");
   if (["delivering", "archived"].includes(target)) {
     const unfinished = children.filter((child) => !executionComplete(child));
-    if (unfinished.length) notes.push(`Unfinished subtasks: ${unfinished.map((child) => child.title).join(" · ")}. Review their remaining work; this move will not complete them.`);
-    else if (children.length && target === "delivering") notes.push("All subtasks are delivered. Review the parent's overall delivery separately.");
+    if (unfinished.length) notes.push(`${unfinished.length} unfinished subtask(s). Moving only the parent will not complete them.`);
+    else if (children.length && target === "delivering") notes.push("All subtasks delivered. Review overall delivery.");
   }
   const parent = tasks.find((item) => item.id === task.parent_id);
   if (executionComplete(task) && !["delivering", "archived"].includes(target) && parent && executionComplete(parent)) {
-    notes.push(`Parent “${parent.title}” is ${stageName(parent.status)}. Review its status after reopening this subtask; it will not change automatically.`);
+    notes.push(`Parent stays ${stageName(parent.status)}. Review its status separately.`);
   }
   return notes;
 }
@@ -252,8 +251,8 @@ export function moveQuestions(task, target, rules, settings = {}) {
   return [...questionsFor(task.status, rules).filter((item) => reviews.includes(item.id)), ...missing];
 }
 
-export function questionField(item, value = "", { required = false, history = null } = {}) {
-  const head = el("span", { class: "question-head" }, [el("span", { class: "question-key" }, [item.label]), el("span", { class: "field-hint" }, [item.hint])]);
+export function questionField(item, value = "", { required = false, history = null, compact = false } = {}) {
+  const head = el("span", { class: "question-head", ...(compact ? { title: item.hint } : {}) }, [el("span", { class: "question-key" }, [item.label]), el("span", { class: "field-hint", hidden: compact }, [item.hint])]);
   if (required) head.querySelector(".question-key").append(el("span", { class: "required-star", "aria-hidden": "true" }, [" *"]));
   if (history) {
     const button = el("button", { class: "field-history-button", type: "button", "aria-label": `${item.label} history` }, ["History"]);

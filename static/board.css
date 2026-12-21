@@ -548,6 +548,11 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 .move-route { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--soft); font-size: 12px; }
 .move-route .status-label { font-size: 12px; }
 .move-route svg { color: var(--faint); }
+#move-context { display: flex; flex-direction: column; gap: 10px; }
+#move-context > .field-hint { margin: 0; }
+.move-reference { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.move-reference summary { cursor: pointer; }
+.move-subtask-fields { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
 .task-dialog { width: min(1020px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
 .task-dialog > .dialog-shell { position: relative; height: min(550px, calc(100dvh - 26px)); max-height: calc(100dvh - 26px); }
 .task-dialog .dialog-header { position: absolute; top: 8px; right: 8px; gap: 2px; padding: 0; z-index: 1; }
@@ -559,6 +564,7 @@ dialog .detail-title-input { flex: 1; width: 100%; padding: 0; border: 0; backgr
 .detail-layout { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
 .detail-properties, .detail-checks { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 2px; }
 .detail-properties > *, .detail-checks > * { flex: none; }
+.detail-properties { padding: 6px; } /* Keep the outward focus ring inside the scroll viewport. */
 .detail-checks { border-left: 1px solid var(--line); padding-left: 16px; }
 .card-scope { display: block; width: 100%; padding: 2px 0; border: 0; background: none; text-align: left; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .card-scope.pending { color: #b06408; }

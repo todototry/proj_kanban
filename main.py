@@ -1508,8 +1508,8 @@ def create_task(body: TaskIn) -> dict:
             parent = require_level_one(project["tasks"], parent_id)
             if parent.get("status") not in ("defining", "in_progress", "blocked", "delivering"):
                 raise HTTPException(status_code=400, detail="Subtasks can be created in Defining, In progress, Blocked or Delivering")
-            # New work starts with its own definition, not the parent's progress.
-            status = body.status if "status" in body.model_fields_set else "defining"
+            # Inherit the parent's current stage only at creation; later moves stay independent.
+            status = body.status if "status" in body.model_fields_set else parent["status"]
             ensure_archive(None, status)
         else:
             status = body.status
@@ -1686,11 +1686,39 @@ def delete_task(task_id: str) -> dict:
 
 class StageAnswers(BaseModel):
     checks: dict[str, str] | None = None
+    update_subtasks: bool = False
+    subtask_checks: dict[str, dict[str, str]] = Field(default_factory=dict)
 
     @field_validator("checks", mode="before")
     @classmethod
     def normalize_checks(cls, value):
         return clean_checks(value)
+
+    @field_validator("subtask_checks")
+    @classmethod
+    def normalize_subtask_checks(cls, value):
+        return {task_id: clean_checks(checks) or {} for task_id, checks in value.items()}
+
+
+def apply_subtask_moves(project: dict, task: dict, target: str, body: StageAnswers | None, stamp: str, enforce: bool) -> None:
+    """Explicit family moves share the normal checks and the caller's atomic save."""
+    if not body or not body.update_subtasks:
+        return
+    if parent_of(task):
+        raise HTTPException(status_code=400, detail="Only a top-level task can update its subtasks")
+    if target == task.get("status"):
+        raise HTTPException(status_code=400, detail="Change the parent status before updating its subtasks")
+    children = direct_children(project["tasks"], task["id"])
+    if set(body.subtask_checks) - {child["id"] for child in children}:
+        raise HTTPException(status_code=400, detail="Provide checks for this task's direct subtasks only")
+    for child in children:
+        if child.get("status") == target:
+            continue
+        try:
+            apply_stage_answers(child, body.subtask_checks.get(child["id"]))
+            assign_place(project["tasks"], child, target, task["id"], None, stamp, enforce)
+        except HTTPException as error:
+            raise HTTPException(status_code=error.status_code, detail=f'Subtask “{child["title"]}”: {error.detail}') from error
 
 
 @app.post("/api/tasks/{task_id}/move")
@@ -1705,13 +1733,17 @@ def move_task(
         project, _index = require_task(data, task_id)
         task = next(item for item in project["tasks"] if item["id"] == task_id)
         apply_stage_answers(task, body.checks if body else None)
+        stamp = now_iso()
+        if body and body.update_subtasks and parent_id:
+            raise HTTPException(status_code=400, detail="Keep the parent top-level when updating its subtasks")
+        apply_subtask_moves(project, task, new_status, body, stamp, words_enforced(data))
         assign_place(
             project["tasks"],
             task,
             new_status,
             parent_of(task) if parent_id is None else parent_id or None,
             index,
-            now_iso(),
+            stamp,
             words_enforced(data),
         )
         reconcile_plate(project)
@@ -1822,8 +1854,10 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
             raise HTTPException(status_code=409, detail="Confirm replacing the related parent/subtask Today entries")
         ensure_bandwidth(data, body.bandwidth, body.force, {item["id"] for item in overlaps})
         apply_stage_answers(task, body.checks)
+        stamp = now_iso()
+        apply_subtask_moves(project, task, target, body, stamp, words_enforced(data))
         if target != task.get("status"):
-            assign_place(project["tasks"], task, target, parent_of(task), None, now_iso(), words_enforced(data))
+            assign_place(project["tasks"], task, target, parent_of(task), None, stamp, words_enforced(data))
         for item in overlaps:
             entry = active_entry(project, item["id"])
             entry["active"] = False
@@ -1877,8 +1911,10 @@ def leave_plate(task_id: str, body: PlateLeave) -> dict:
             raise HTTPException(status_code=400, detail="This task is not on the plate")
         apply_stage_answers(task, body.checks)
         target = body.new_status or task.get("status")
+        stamp = now_iso()
+        apply_subtask_moves(project, task, target, body, stamp, words_enforced(data))
         if target != task.get("status"):
-            assign_place(project["tasks"], task, target, parent_of(task), None, now_iso(), words_enforced(data))
+            assign_place(project["tasks"], task, target, parent_of(task), None, stamp, words_enforced(data))
         entry["active"] = False
         entry["left_at"] = human_now()
         reconcile_plate(project)

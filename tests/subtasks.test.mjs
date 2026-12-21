@@ -26,9 +26,11 @@ test("all delivered prompts overall review without automatically completing pare
 });
 
 test("parent delivery warns about unfinished children; moves and reopens have no cascade", () => {
-  assert.ok(taskMoveNotes(tasks[0], "delivering", tasks).some(note => note.includes("C") && note.includes("will not complete")));
+  assert.equal(taskMoveNotes(tasks[0], "blocked", tasks).length, 0);
+  assert.equal(taskMoveNotes(tasks[0], "delivering", tasks).length, 1);
+  assert.ok(taskMoveNotes(tasks[0], "delivering", tasks).some(note => note.includes("1 unfinished") && note.includes("will not complete")));
   const family = structuredClone(tasks); family[0].status = "archived";
-  assert.ok(taskMoveNotes(family[1], "in_progress", family).some(note => note.includes("Parent") && note.includes("will not change automatically")));
+  assert.ok(taskMoveNotes(family[1], "in_progress", family).some(note => note.includes("Parent stays") && note.includes("separately")));
   assert.deepEqual(taskMoveNotes(family[1], "archived", family), []);
 });
 

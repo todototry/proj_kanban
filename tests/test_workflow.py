@@ -149,16 +149,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(all(item["stress_type"] == "unclear" for item in main.read_state()["projects"][0]["tasks"]))
         self.assertEqual(main.TaskPatch(log_origin={"stress_type": "unclear"}).log_origin["stress_type"], "unclear")
 
-    def test_subtasks_start_defining_with_independent_progress(self):
+    def test_subtasks_inherit_parent_status_at_creation_with_independent_progress(self):
         for status in ("defining", "in_progress", "blocked", "delivering"):
             with self.subTest(status=status):
                 self.document["projects"][0]["tasks"] = [task(status=status)]
                 self.write()
                 result = main.create_task(main.TaskIn(project_id="p1", title="Child", parent_id="t1"))
                 child = result["projects"][0]["tasks"][-1]
-                self.assertEqual(child["status"], "defining")
+                self.assertEqual(child["status"], status)
                 self.assertEqual(child["parent_id"], "t1")
-                self.assertEqual(child["progress"], 0)
+                self.assertEqual(child["progress"], 100 if status == "delivering" else 0)
 
     def test_subtasks_reject_backlog_archived_and_nested_parents(self):
         for parent in (task(status="backlog"), task(status="archived"), task(parent_id="root")):

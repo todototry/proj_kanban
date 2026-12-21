@@ -2,6 +2,7 @@
 import { el, choiceField } from "../static/js/ui.mjs";
 import { createBoard, cardView } from "../static/js/board.mjs";
 import { createTaskDetail } from "../static/js/task-detail.mjs";
+import { createSubtaskMove } from "../static/js/subtask-move.mjs";
 import { createCatalogManager } from "../static/js/catalog-manager.mjs";
 import { createCheckTooltips } from "../static/js/check-tooltip.mjs?v=compact-progress";
 import { KINDS, PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
@@ -47,6 +48,32 @@ function clickChoice(host, name, value) { host.querySelector(`input[name="${name
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test("Parent family option defaults off and keeps child checks separate", () => {
+  const parent = { id: "parent", title: "Parent", status: "in_progress" };
+  const children = ["one", "two"].map((id) => ({ id, title: id, parent_id: parent.id, status: "in_progress", checks: { find: `${id} finding`, risk: `${id} risk` } }));
+  const control = createSubtaskMove(parent, "delivering", [parent, ...children], rules, {});
+  document.body.append(control.node);
+  assert(!/[\u3400-\u9fff]/u.test(control.node.textContent), "Move control uses English-only UI copy");
+  assert(!control.node.querySelector("details").open, "Subtask preview starts collapsed");
+  equal(control.read(), { update_subtasks: false, subtask_checks: {} });
+  const toggle = control.node.querySelector('[name="update_subtasks"]');
+  assert(!toggle.checked && control.node.querySelector("fieldset").disabled, "Unchecked fields cannot block parent-only move");
+  toggle.click();
+  assert(!control.node.querySelector("fieldset").disabled, "Selected child checks are editable");
+  assert([...control.node.querySelectorAll(".question-head .field-hint")].every(hint => hint.hidden), "Check explanations stay out of the compact form");
+  equal(control.read(), { update_subtasks: true, subtask_checks: { one: { find: "one finding", risk: "one risk" }, two: { find: "two finding", risk: "two risk" } } });
+  const same = createSubtaskMove(parent, "delivering", [parent, { ...children[0], status: "delivering" }], rules, {});
+  assert(same.node.querySelector('[name="update_subtasks"]').disabled, "No changes when all children match");
+  const childControl = createSubtaskMove(children[0], "delivering", [parent, ...children], rules, {});
+  assert(childControl.node.hidden, "Child moves never offer a parent cascade");
+  const invalid = createSubtaskMove(parent, "delivering", [parent, { ...children[0], status: "backlog" }], rules, {});
+  document.body.append(invalid.node);
+  invalid.node.querySelector('[name="update_subtasks"]').click();
+  let failed = false;
+  try { invalid.read(); } catch { failed = true; }
+  assert(failed, "Invalid child transitions do not silently skip workflow rules");
+  control.node.remove(); invalid.node.remove();
+});
 test("Parent completion sits alongside the subtask count and keeps expansion working", () => {
   const next = structuredClone(initial);
   next.tasks.push(
@@ -413,7 +440,7 @@ test("Real UI: menus and top-right shortcuts create children in every supported 
       await wait(() => !doc.getElementById("create-dialog").open);
       const state = await (await fetch("/api/state")).json();
       const child = state.projects.find((item) => item.id === projectId).tasks.find((task) => task.parent_id === parent.id);
-       assert(child && child.status === "defining" && child.progress === 0, "New child starts with its own definition and progress");
+       assert(child && child.status === parent.status && child.progress === (parent.status === "delivering" ? 100 : 0), "New child inherits the parent stage at creation with independent progress");
       assert(doc.getElementById("message").hidden, "Creation has no errors");
     }
     doc.getElementById("toggle-backlog").click();
@@ -1787,6 +1814,8 @@ test("Real UI: bandwidth stays mandatory, settings persist, delivery references 
     [...doc.querySelectorAll("#context-menu button")].find((button) => button.textContent.includes("Move to Deliver")).click();
     await waitFor(doc, () => doc.getElementById("move-dialog").open);
     assert(doc.getElementById("move-context").textContent.includes("Regression checks pass"), "Delivery shows the existing Criteria");
+    assert(!doc.querySelector("#move-context .move-reference").open, "Delivery reference starts collapsed");
+    assert([...doc.querySelectorAll("#move-fields .question-head .field-hint")].every(hint => hint.hidden), "Move checks show labels without long explanations");
     const move = doc.getElementById("move-form");
     for (const key of ["find", "risk"]) assert(move.querySelector(`[data-check="${key}"]`).required, `${key} is required on execution exit`);
     for (const key of ["verify", "fit", "next"]) assert(!move.querySelector(`[data-check="${key}"]`), `${key} is deferred to archive`);
@@ -1937,6 +1966,7 @@ test("Real UI: agreement reflection, deferral, persistent history and shared sub
     saved = tasks.find((task) => task.id === id);
     const child = tasks.find((task) => task.parent_id === id);
     assert(child && !child.scope_change_id, "New action is an ordinary subtask without scope linkage");
+    equal(child.status, saved.status);
     equal(saved.action_log.filter((row) => row.field_name === "Agreement alignment").length, 1); assert(!saved.agreement_pending, "Subtask does not reopen agreement alignment");
     doc.querySelector(".detail-child").click();
     await wait(() => doc.querySelector(".detail-parent"));
@@ -1974,7 +2004,7 @@ test("Real UI: agreement reflection, deferral, persistent history and shared sub
     assert(move, "Normal delivery remains available"); move.click();
     await wait(() => deliveryDoc.getElementById("move-dialog").open);
     const context = deliveryDoc.getElementById("move-context");
-    assert(context.textContent.includes("Work agreement · Awaiting alignment"), "Delivery shows the pending alignment reminder");
+    assert(context.textContent.includes("Alignment pending"), "Delivery briefly shows the pending alignment reminder");
     assert(context.textContent.includes(child.title), "Delivery shows unfinished child titles");
     for (const input of deliveryDoc.getElementById("move-form").querySelectorAll("[data-check]")) input.value = "Reviewed; follow-up recorded";
     deliveryDoc.getElementById("move-form").requestSubmit();
@@ -2019,6 +2049,84 @@ test("Subtask completion shortcuts reuse moves and cross-column drops preserve o
   equal(plan.parentId, "a"); equal(plan.status, "delivering");
   equal(project.tasks[0].status, "in_progress");
   await pause(180); // Let native drag click suppression expire before later tests.
+});
+
+test("Real UI: parent drag offers an optional atomic subtask update", async () => {
+  const previousProject = localStorage.getItem("proj_kanban_project"), previousView = localStorage.getItem("proj_kanban_view");
+  const request = async (path, method = "GET", body) => {
+    const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    assert(response.ok, await response.clone().text()); return response.json();
+  };
+  let projectId, frame;
+  try {
+    let state = await request("/api/projects", "POST", { name: "Optional family moves" });
+    projectId = state.projects.at(-1).id;
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Family parent", status: "in_progress" });
+    const parentId = state.projects.find(p => p.id === projectId).tasks.at(-1).id;
+    for (const title of ["First child", "Second child"]) await request("/api/tasks", "POST", { project_id: projectId, title, parent_id: parentId });
+    localStorage.setItem("proj_kanban_project", projectId); localStorage.setItem("proj_kanban_view", "board");
+    frame = el("iframe", { src: "/", title: "Optional family moves", style: "width:1200px;height:900px" });
+    const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame); await loaded;
+    const doc = frame.contentDocument;
+    const wait = async (predicate) => {
+      const end = Date.now() + 7000;
+      while (!predicate()) { assert(Date.now() < end, `Family move timed out: ${doc.getElementById("move-error").textContent}`); await pause(20); }
+    };
+    const move = async (source, target) => {
+      const card = doc.querySelector(`[data-source="board"][data-task-id="${parentId}"]`);
+      equal(card.dataset.status || source, source);
+      const zone = doc.querySelector(`[data-drop-zone="board"][data-status="${target}"]`);
+      const dataTransfer = new DataTransfer();
+      card.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer }));
+      zone.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }));
+      zone.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+      card.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer }));
+      await wait(() => doc.getElementById("move-dialog").open);
+    };
+    await wait(() => doc.querySelector(`[data-task-id="${parentId}"]`));
+    await move("in_progress", "blocked");
+    assert(!doc.querySelector('[name="update_subtasks"]').checked, "Drag defaults to parent-only");
+    for (const input of doc.getElementById("move-fields").querySelectorAll("[data-check]")) input.value = input.type === "date" ? "2026-12-21" : "Parent reviewed";
+    doc.getElementById("move-form").requestSubmit();
+    await wait(() => !doc.getElementById("move-dialog").open);
+    state = await request("/api/state");
+    let tasks = state.projects.find(p => p.id === projectId).tasks;
+    equal(tasks.find(t => t.id === parentId).status, "blocked");
+    assert(tasks.filter(t => t.parent_id === parentId).every(t => t.status === "in_progress"), "Default leaves children independent");
+    await move("blocked", "delivering");
+    doc.querySelector('[name="update_subtasks"]').click();
+    doc.querySelector('[data-dismiss="move-dialog"]').click();
+    await wait(() => !doc.getElementById("move-dialog").open);
+    equal((await request("/api/state")).projects.find(p => p.id === projectId).tasks, tasks);
+    await move("blocked", "delivering");
+    const toggle = doc.querySelector('[name="update_subtasks"]');
+    assert(!toggle.checked, "Canceled selection does not become the next default");
+    toggle.click();
+    equal(doc.querySelectorAll("[data-subtask-move-id]").length, 2);
+    for (const group of doc.querySelectorAll("[data-subtask-checks]")) {
+      for (const input of group.querySelectorAll("[data-check]")) input.value = `${group.dataset.subtaskChecks} ${input.dataset.check}`;
+    }
+    const originalFetch = frame.contentWindow.fetch;
+    frame.contentWindow.fetch = (path, options) => path.includes("/move?") ? Promise.reject(new Error("Simulated family move failure")) : originalFetch(path, options);
+    doc.getElementById("move-form").requestSubmit();
+    await wait(() => !doc.getElementById("move-error").hidden);
+    assert(toggle.checked, "Failed family move retains the selection");
+    for (const group of doc.querySelectorAll("[data-subtask-checks]")) equal(group.querySelector('[data-check="risk"]').value, `${group.dataset.subtaskChecks} risk`);
+    equal((await request("/api/state")).projects.find(p => p.id === projectId).tasks, tasks);
+    frame.contentWindow.fetch = originalFetch;
+    doc.getElementById("move-form").requestSubmit();
+    await wait(() => !doc.getElementById("move-dialog").open);
+    state = await request("/api/state"); tasks = state.projects.find(p => p.id === projectId).tasks;
+    assert(tasks.every(t => t.status === "delivering" && t.progress === 100), "Selected family move updates every task");
+    for (const child of tasks.filter(t => t.parent_id === parentId)) equal(child.checks.risk, `${child.id} risk`);
+    equal(tasks.find(t => t.id === parentId).checks.risk, "Parent reviewed");
+  } finally {
+    frame?.remove();
+    if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
+    if (previousProject === null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", previousProject);
+    if (previousView === null) localStorage.removeItem("proj_kanban_view"); else localStorage.setItem("proj_kanban_view", previousView);
+  }
 });
 
 test("Real UI: deliver and reopen a subtask without cascading, then explicitly detach", async () => {
@@ -2071,7 +2179,7 @@ test("Real UI: deliver and reopen a subtask without cascading, then explicitly d
     rootCard(parentId, "in_progress").querySelector(".card-menu").click();
     [...doc.querySelectorAll('[role="menuitem"]')].find(button => button.textContent.includes("Move to Delivering")).click();
     await wait(() => doc.getElementById("move-dialog").open);
-    assert(doc.getElementById("move-context").textContent.includes("Still waiting"), "Parent delivery warns about unfinished children");
+    assert(doc.getElementById("move-context").textContent.includes("1 unfinished"), "Parent delivery briefly warns about unfinished children");
     await confirm();
     state = await request("/api/state"); tasks = state.projects.find(p => p.id === projectId).tasks;
     equal(tasks.find(t => t.id === siblingId).status, "blocked");

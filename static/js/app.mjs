@@ -11,6 +11,7 @@ import { createGantt } from "./gantt.mjs";
 import { createTodayResize } from "./today-resize.mjs";
 import { filterValues, canonicalStatus, taskMoveNotes } from "./workflow.mjs";
 import { createCatalogManager } from "./catalog-manager.mjs";
+import { createSubtaskMove } from "./subtask-move.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -190,7 +191,7 @@ function openCreate(mode, options = {}) {
   $("create-name").maxLength = isProject ? 80 : 200;
   $("create-name").value = rename ? project().name : "";
   $("create-submit").textContent = rename ? "Save name" : isProject ? "Create project" : child ? "Create subtask" : "Create task";
-  $("create-note").textContent = isProject ? "A space for a project, a theme, or your own rhythm." : child ? `It starts in Defining with its own progress. Parent: ${store.task(options.parentId).title} (${stageName(store.task(options.parentId).status)}).` : "It starts in Backlog. Shape it when you're ready.";
+  $("create-note").textContent = isProject ? "A space for a project, a theme, or your own rhythm." : child ? `It starts in the parent's current stage, then keeps its own status and progress. Parent: ${store.task(options.parentId).title} (${stageName(store.task(options.parentId).status)}).` : "It starts in Backlog. Shape it when you're ready.";
   openDialog("create-dialog");
   $("create-name").focus();
 }
@@ -206,15 +207,14 @@ $("create-form").addEventListener("submit", (event) => {
       clearFilters(); render();
     } else if (action.mode === "rename") await store.mutate(`/api/projects/${encodeURIComponent(action.projectId)}`, { method: "PATCH", body: { name } });
     else {
-      const status = action.parentId ? "defining" : "backlog";
       const checks = action.parentId ? {} : readChecks(event.currentTarget);
       if (!action.parentId && (!checks.pain || !checks.value)) throw new Error("Please answer Pain and Value.");
-      const next = await store.mutate("/api/tasks", { method: "POST", body: { project_id: action.projectId, title: name, status, parent_id: action.parentId || null, checks } });
-      const createdId = next.projects.find((item) => item.id === action.projectId).tasks.at(-1).id;
+      const next = await store.mutate("/api/tasks", { method: "POST", body: { project_id: action.projectId, title: name, ...(action.parentId ? {} : { status: "backlog" }), parent_id: action.parentId || null, checks } });
+      const created = next.projects.find((item) => item.id === action.projectId).tasks.at(-1);
       clearFilters();
       if (action.parentId) board.expand(action.parentId);
-      reveal(status);
-      return createdId;
+      reveal(created.status);
+      return created.id;
     }
   }, focusCard);
 });
@@ -226,39 +226,45 @@ function openMove(id, status, options = {}) {
   moveAction = { id, status, parentId: task.parent_id || null, ...options };
   $("move-form").reset(); showError("move-error");
   $("move-title").textContent = task.title;
-  $("move-note").textContent = [options.removeToday ? "This also removes it from today focus." : "", task.parent_id ? "Its parent relationship is preserved. Parent and siblings stay unchanged." : ""].filter(Boolean).join(" ");
+  $("move-note").textContent = [options.removeToday ? "Removes this task from Today." : "", task.parent_id ? "Parent preserved; siblings unchanged." : ""].filter(Boolean).join(" ");
   $("move-note").hidden = !$("move-note").textContent;
   $("move-route").replaceChildren(statusLabel(task.status), icon("arrow", 16), statusLabel(status));
   $("move-context").replaceChildren();
   for (const note of taskMoveNotes(task, status, project().tasks)) $("move-context").append(el("p", { class: "field-hint", "data-family-note": "true" }, [note]));
   if (status === "delivering" || task.status === "delivering" && status === "archived") {
-    $("move-context").append(el("h3", {}, ["Delivery reference"]), reviewFields(["class", "who", "scope", "deliverable", "criteria", "pain", "value"].map((id) => [fieldName(id), id === "class" ? QUESTIONS.defining[0].options.find(([value]) => value === task.checks?.class)?.[1] || "Not defined — explain this gap in Verify" : task.checks?.[id] || "Not defined — explain this gap in Verify"])), el("p", { class: "field-hint" }, ["Verify delivery against these definitions; explain the actual outcome in Fit and the follow-up in Next."]));
     const agreementSummary = scopeSummary(task);
-    if (agreementSummary.pending) $("move-context").append(el("p", { class: "scope-warning" }, [`${agreementSummary.label}. This reminder does not block delivery.`]));
+    const reference = el("details", { class: "move-reference" }, [el("summary", {}, [agreementSummary.pending ? "Delivery reference · Alignment pending" : "Delivery reference"]), reviewFields(["class", "who", "scope", "deliverable", "criteria", "pain", "value"].map((id) => [fieldName(id), id === "class" ? QUESTIONS.defining[0].options.find(([value]) => value === task.checks?.class)?.[1] || "Not defined" : task.checks?.[id] || "Not defined"]))]);
+    $("move-context").append(reference);
   }
   const questions = moveQuestions(task, status, store.workflow, store.state.settings);
-  $("move-fields").replaceChildren(...questions.map((item) => questionField(item, task.checks?.[item.id] || "", { required: true })));
-  if (!questions.length) $("move-fields").append(el("p", { class: "field-hint" }, ["Ready to move. Existing answers stay with this task."]));
+  $("move-fields").replaceChildren(...questions.map((item) => questionField(item, task.checks?.[item.id] || "", { required: true, compact: true })));
+  $("move-fields").hidden = !questions.length;
+  moveAction.subtaskMove = createSubtaskMove(task, status, project().tasks, store.workflow, store.state.settings);
+  moveAction.subtaskMove.node.addEventListener("change", (event) => {
+    if (event.target.name === "update_subtasks") for (const note of $("move-context").querySelectorAll("[data-family-note]")) note.hidden = event.target.checked;
+  });
+  $("move-context").append(moveAction.subtaskMove.node);
   openDialog("move-dialog");
   $("move-fields").querySelector("textarea, input, select")?.focus();
 }
 
 $("move-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const action = moveAction, checks = readChecks(event.currentTarget);
+  const action = moveAction, checks = readChecks($("move-fields"));
   submitDialog(event.currentTarget, "move-error", async () => {
+    const family = action.subtaskMove.read();
     if (Object.values(checks).some((value) => !value)) throw new Error("Please answer the remaining questions before moving.");
     // Capture the move, but don't write it before the Today entry is also confirmed.
-    if (action.addToday) return { ...action, checks };
-    if (action.removeToday) await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/unplate`, { method: "POST", body: { new_status: action.status, checks } });
+    if (action.addToday) return { ...action, checks, family };
+    if (action.removeToday) await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/unplate`, { method: "POST", body: { new_status: action.status, checks, ...family } });
     else {
       const params = new URLSearchParams({ new_status: action.status, parent_id: action.parentId || "" });
       if (action.index != null || !action.parentId) params.set("index", String(action.index ?? rootsCount(action.status, action.id)));
-      await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/move?${params}`, { method: "POST", body: { checks } });
+      await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/move?${params}`, { method: "POST", body: { checks, ...family } });
     }
     reveal(action.status);
     return { id: action.id };
-  }, (result) => { moveAction = null; if (result.addToday) safe(() => openToday(result.id, { status: result.status, checks: result.checks })); else focusCard(result.id); });
+  }, (result) => { moveAction = null; if (result.addToday) safe(() => openToday(result.id, { status: result.status, checks: result.checks, family: result.family })); else focusCard(result.id); });
 });
 $("move-dialog").addEventListener("close", () => {
   if (!$("move-dialog").open) moveAction = null;
@@ -272,7 +278,7 @@ async function openToday(id, options = {}) {
   const status = options.status || task.status, checks = options.checks || {};
   if (status === "archived" || !transitionAllowed(task.status, status, store.workflow)) throw new Error(transitionHint(task.status, status) || "That move is not available for today focus.");
   const related = options.edit ? [] : todayRelated(project(), task), capacityCheck = store.state.settings?.plate_check !== false;
-  todayAction = { id, status, checks, edit: Boolean(options.edit), capacityCheck, related, replaceRelated: related.length > 0 };
+  todayAction = { id, status, checks, family: options.family || {}, edit: Boolean(options.edit), capacityCheck, related, replaceRelated: related.length > 0 };
   $("today-form").reset(); showError("today-error");
   $("today-form").elements.bandwidth.value = options.edit ? todayEntry(project(), id)?.bandwidth ?? "" : "";
   $("today-dialog-title").textContent = options.edit ? "Adjust bandwidth" : "Add to today";
@@ -281,6 +287,7 @@ async function openToday(id, options = {}) {
   $("today-form").elements.replace_related.required = related.length > 0;
   $("replace-related-text").textContent = `Replace ${related.map((item) => `“${item.title}”`).join(", ")} in Today with this ${task.parent_id ? "subtask" : "task"}. Their task data and parent relationships stay unchanged.`;
   $("today-task-name").textContent = `Allocate today's hours for “${task.title}”. ${status === task.status ? `It keeps its ${stageName(task.status)} status.` : `Confirming also moves it to ${stageName(status)}. Until then, nothing changes.`} This allocation belongs to the Today entry, not to the task's permanent notes.`;
+  if (options.family?.update_subtasks) $("today-task-name").textContent += ` Confirming also updates its subtasks to ${stageName(status)}, using their own checks.`;
   $("force-entry-label").hidden = !capacityCheck || !store.state.settings?.plate_force;
   refreshTodayCapacity();
   openDialog("today-dialog");
@@ -301,7 +308,7 @@ $("today-form").elements.bandwidth.addEventListener("input", refreshTodayCapacit
 $("today-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const fields = event.currentTarget.elements;
-  const action = todayAction, body = { bandwidth: Number(fields.bandwidth.value), force: fields.force.checked && Boolean(store.state.settings?.plate_force), new_status: action.status, checks: action.checks, replace_related: fields.replace_related.checked };
+  const action = todayAction, body = { bandwidth: Number(fields.bandwidth.value), force: fields.force.checked && Boolean(store.state.settings?.plate_force), new_status: action.status, checks: action.checks, replace_related: fields.replace_related.checked, ...action.family };
   submitDialog(event.currentTarget, "today-error", async () => {
     if (action.replaceRelated && !body.replace_related) throw new Error("Confirm replacing the related Today entries first.");
     if (!Number.isFinite(body.bandwidth) || body.bandwidth <= 0) throw new Error("Allocate a positive number of hours.");
