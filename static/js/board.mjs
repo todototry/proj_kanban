@@ -85,7 +85,8 @@ export function cardView(task, { today = false, planned = false, rules, parent =
         const preview = checkPreview(item, task.checks?.[item.id]);
         const state = checkState(item, task.checks?.[item.id], task.status, rules);
         const decision = item.id === "class" && preview.filled ? ` decision-${task.checks.class}` : "";
-        bottom.append(el("button", { type: "button", class: `check-tag ${preview.filled ? "filled" : "empty"}${decision}${state.attention ? " check-attention" : ""}`, "data-requirement": state.requirement.kind, "data-action": "checks", "data-check-id": item.id, "data-preview-label": item.label, "data-preview-hint": item.hint, "data-preview-value": preview.value, "aria-label": `${item.label}: ${preview.value}. ${item.hint}` }, [item.label, state.requirement.kind === "required" ? el("span", { class: "required-star", "aria-hidden": "true" }, ["*"]) : null, el("span", { class: "tag-value", "aria-hidden": "true" }, [preview.filled ? item.id === "class" || preview.value.length <= 12 ? preview.value : "…" : "—"])]));
+        const label = item.id === "class" && preview.filled ? preview.value : item.label;
+        bottom.append(el("button", { type: "button", class: `check-tag ${preview.filled ? "filled" : "empty"}${decision}${state.attention ? " check-attention" : ""}`, "data-requirement": state.requirement.kind, "data-action": "checks", "data-check-id": item.id, "data-preview-label": item.label, "data-preview-hint": item.hint, "data-preview-value": preview.value, "aria-label": `${item.label}: ${preview.value}. ${item.hint}` }, [label, state.requirement.kind === "required" ? el("span", { class: "required-star", "aria-hidden": "true" }, ["*"]) : null]));
     }
   }
   if (bottom.childNodes.length) card.append(bottom);

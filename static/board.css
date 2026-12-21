@@ -387,8 +387,7 @@ dialog.catalog-dialog { width: min(820px, calc(100vw - 32px)); max-width: 820px;
 .check-tag[class*="decision-"], .choice-option:has(input[data-check="class"]) .choice-button { color: var(--decision-text); border-color: var(--decision-border); background: var(--decision-soft); }
 .choice-option:has(input[data-check="class"]:checked) .choice-button { color: white; border-color: var(--decision-text); background: var(--decision-text); box-shadow: inset 0 0 0 1px var(--decision-text); }
 .choice-option:has(input[data-check="class"]) .choice-button:hover { border-color: var(--decision-text); }
-.card-bottom .check-tag[class*="decision-"] .tag-value { max-width: none; color: inherit; }
-.tag-value { max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--muted); }
+.card-bottom .check-tag { white-space: nowrap; }
 .check-tooltip { position: fixed; inset: auto; margin: 0; width: 340px; max-width: calc(100vw - 16px); max-height: min(45dvh, 280px); overflow: auto; overscroll-behavior: contain; padding: 10px 12px; border: 1px solid #cdd8c8; border-radius: 9px; background: #fff; color: var(--text); box-shadow: 0 5px 24px #34363025; z-index: 50; font: 12px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow-wrap: anywhere; }
 .check-tooltip p { margin: 5px 0 0; }
 .check-tooltip.progress-tooltip { width: max-content; padding: 5px 9px; white-space: nowrap; font-size: 11px; pointer-events: none; }

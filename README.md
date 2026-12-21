@@ -46,7 +46,7 @@ The first visit each day automatically copies `data.json` to `backups/daily-YYYY
 
 If a daily backup fails (for example, disk full or directory permissions), the request fails with an error rather than silently continuing; fix the issue and retry. Days with no visits/state requests do not produce backups. These are local snapshots, not protection against losing the disk—copy `backups/` elsewhere for that.
 
-Cards show only current-stage checks, with the existing missing-requirement markers. Task details additionally flag all missing checks from earlier normal stages, and missing Work agreement fields in every status. Red tags/inputs and an asterisk identify gaps; filling an answer clears its gap marker immediately. These are advisory: saving, editing and closing remain available; status-transition gates are separate.
+Cards across all statuses show only current-stage check labels, without inline answers, ellipses or empty-value dashes. Filled tags use a soft solid fill; unanswered tags use dashed borders, retaining the existing requirement and gap markers. An answered Decide tag shows only Idea / Suggestion / Decided work in its existing color family. Full answers remain available on hover or keyboard focus, and clicking still opens the check in task details. This applies to Board, Today, communication views and task-pool cards; Archived keeps its existing no-current-checks behavior. Task details additionally flag all missing checks from earlier normal stages, and missing Work agreement fields in every status. Red tags/inputs and an asterisk identify gaps; filling an answer clears its gap marker immediately. These are advisory: saving, editing and closing remain available; status-transition gates are separate.
 
 ## Workflow
 

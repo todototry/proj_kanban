@@ -114,7 +114,7 @@ export function createCheckTooltips(doc = document) {
     showTimer = win.setTimeout(() => {
       if (pending === node && node.isConnected && (!node.closest("dialog") || node.closest("dialog").open)) show(node, pendingPoint);
       else { pending = null; pendingPoint = null; }
-    }, 300);
+    }, 100);
   }
   doc.addEventListener("pointerover", (event) => {
     const node = previewAt(event.target);

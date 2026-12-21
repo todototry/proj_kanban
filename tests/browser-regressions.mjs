@@ -48,6 +48,44 @@ function clickChoice(host, name, value) { host.querySelector(`input[name="${name
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test("Every stage uses label-only card checks while preserving full previews and states", () => {
+  for (const status of [...Object.keys(QUESTIONS), "archived"]) {
+    const items = QUESTIONS[status] || [];
+    for (const value of ["", "Short", "A long answer\n".repeat(20)]) {
+      const checks = Object.fromEntries(items.map(item => [item.id, value ? item.id === "class" ? "decided" : item.type === "date" ? "2026-12-21" : value : ""]));
+      const task = { id: "compact", title: "Compact checks", status, checks };
+      const before = JSON.stringify(task);
+      for (const today of [false, true]) {
+        const node = cardView(task, { rules, today });
+        const tags = [...node.querySelectorAll(".card-bottom .check-tag")];
+        equal(tags.length, items.length);
+        assert(!node.querySelector(".tag-value"), "Cards never render inline value placeholders");
+        tags.forEach((tag, index) => {
+          const item = items[index];
+          const answer = item.id === "class" && value ? "Decided work" : checks[item.id].trim();
+          equal(tag.firstChild.textContent, item.id === "class" && value ? answer : item.label);
+          equal(tag.dataset.previewValue, answer || "Not answered");
+          equal(tag.dataset.previewLabel, item.label);
+          equal(tag.dataset.previewHint, item.hint);
+          equal(tag.dataset.action, "checks");
+          equal(tag.dataset.checkId, item.id);
+          assert(tag.getAttribute("aria-label").includes(answer || "Not answered"), "Accessible labels keep full answers");
+          equal(tag.classList.contains("filled"), Boolean(value));
+          equal(tag.classList.contains("empty"), !value);
+          equal(Boolean(tag.querySelector(".required-star")), tag.dataset.requirement === "required");
+          if (item.id === "class" && value) assert(tag.classList.contains("decision-decided"), "Decision keeps its color family");
+        });
+      }
+      equal(JSON.stringify(task), before);
+    }
+  }
+  for (const [value, label] of QUESTIONS.defining[0].options) {
+    const node = cardView({ id: "choice", title: "Choice", status: "defining", checks: { class: value } }, { rules });
+    const tag = node.querySelector('[data-check-id="class"]');
+    equal(tag.firstChild.textContent, label);
+    assert(tag.classList.contains(`decision-${value}`), "Each decision keeps its own color family");
+  }
+});
 test("Parent family option defaults off and keeps child checks separate", () => {
   const parent = { id: "parent", title: "Parent", status: "in_progress" };
   const children = ["one", "two"].map((id) => ({ id, title: id, parent_id: parent.id, status: "in_progress", checks: { find: `${id} finding`, risk: `${id} risk` } }));
@@ -279,11 +317,11 @@ function hoverPreview(node, options = {}) {
   tooltips.hide();
   const original = window.setTimeout;
   let reveal;
-  window.setTimeout = (run, delay, ...args) => delay === 300 ? (reveal = run, -1) : original(run, delay, ...args);
+  window.setTimeout = (run, delay, ...args) => delay === 100 ? (reveal = run, -1) : original(run, delay, ...args);
   try {
     node.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, ...options }));
     assert(document.getElementById("check-tooltip").hidden, "Hover schedules rather than immediately reveals");
-    assert(reveal, "Hover schedules a 300ms dwell callback");
+    assert(reveal, "Hover schedules a 100ms dwell callback");
     reveal();
   } finally { window.setTimeout = original; }
 }
@@ -640,7 +678,7 @@ test("Planning a parent never gives its children inherited Today badges", () => 
   assert(card("kid").querySelector(".card-today"), "A child can request replacing the planned parent");
 });
 
-test("Hover waits for 300ms of stillness, cancels on leave/click and supports focus", () => {
+test("Hover waits for 100ms of stillness, cancels on leave/click and supports focus", () => {
   render(); tooltips.hide();
   const tag = card("b").querySelector('[data-check-id="scope"]'), tooltip = document.getElementById("check-tooltip");
   const originalSet = window.setTimeout, originalClear = window.clearTimeout, timers = new Map();
@@ -650,10 +688,10 @@ test("Hover waits for 300ms of stillness, cancels on leave/click and supports fo
   const advance = (ms) => { for (const [id, timer] of [...timers]) { timer.delay -= ms; if (timer.delay <= 0) { timers.delete(id); timer.run(); } } };
   try {
     tag.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientX: 100, clientY: 200 }));
-    advance(200); assert(tooltip.hidden, "No early popup");
+    advance(60); assert(tooltip.hidden, "No early popup");
     tag.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 110, clientY: 200 }));
-    advance(200); assert(tooltip.hidden, "Moving resets the dwell timer");
-    advance(100); assert(!tooltip.hidden, "Popup appears after resting");
+    advance(60); assert(tooltip.hidden, "Moving resets the dwell timer");
+    advance(40); assert(!tooltip.hidden, "Popup appears after resting");
     tooltips.hide();
     tag.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
     tag.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
