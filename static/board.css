@@ -421,7 +421,20 @@ button.today-mark:hover { background: #e3dff0; }
 .card-progress.on-track .progress-fill { background: var(--pace-green); }
 .card-progress.behind .progress-fill { background: var(--pace-red); }
 .card-progress:focus-visible { outline: 2px solid #789885; outline-offset: 2px; }
-.card-parent { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 4px; }
+.card-parent { display: block; max-width: 100%; padding: 2px 4px; margin: -2px -4px 4px; border-radius: 4px; background: transparent; text-align: left; font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.card-parent:hover:not(:disabled), .card-parent:focus-visible { color: var(--accent-dark); background: var(--accent-soft); text-decoration: underline; }
+.card-parent:disabled { cursor: default; }
+.card.is-parent-highlight { animation: parent-highlight .7s ease-in-out 3; }
+@keyframes parent-highlight {
+  0%, 100% { background: var(--surface); box-shadow: 0 2px 5px #34363004; }
+  25%, 65% { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 2px var(--accent-soft); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card.is-parent-highlight { animation: parent-highlight-still 2.1s linear; }
+  @keyframes parent-highlight-still {
+    from, to { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+  }
+}
 .subtask-today { color: #645985; }
 .subtask-progress { display: block; margin: 6px 0 0; color: var(--muted); font-size: 11px; }
 .card-subtasks { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--muted); font-size: 11px; }

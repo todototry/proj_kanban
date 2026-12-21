@@ -86,6 +86,44 @@ test("Every stage uses label-only card checks while preserving full previews and
     assert(tag.classList.contains(`decision-${value}`), "Each decision keeps its own color family");
   }
 });
+test("Parent badges reveal hidden columns, locate the Board card, flash three times and keep task data unchanged", async () => {
+  for (const status of ["in_progress", "backlog", "archived"]) {
+    const parent = { id: "locate-parent", title: "Parent to locate", status };
+    const child = { id: "locate-child", title: "Independent child", parent_id: parent.id, status: "blocked" };
+    const next = { id: "locate", tasks: [parent, child], plate: { closed: false, entries: [{ task_id: child.id, active: true }] } };
+    const before = JSON.stringify(next);
+    opened = []; todayActions = []; moveActions = [];
+    const independentCard = (source) => source === "today" ? card(child.id, source) : zone(child.status).querySelector(`.card[data-task-id="${child.id}"]`);
+    for (const source of ["board", "today"]) {
+      board.render({ project: next, rules, filters: { query: child.title }, showBacklog: false, showArchived: false, mobileStatus: child.status });
+      if (["backlog", "archived"].includes(status)) assert(!zone(status), "Parent column starts hidden");
+      const badge = independentCard(source).querySelector(".card-parent");
+      equal(badge.tagName, "BUTTON");
+      equal(badge.title, "Find the Parent-Task.");
+      assert(badge.getAttribute("aria-label").includes(parent.title), "Badge describes its independent action");
+      badge.click();
+      const target = card(parent.id);
+      assert(target.classList.contains("is-parent-highlight"), "The Board parent is highlighted");
+      assert(document.activeElement === target, "Keyboard focus moves to the parent");
+      equal(zone(status).dataset.mobileActive, "true");
+      equal(getComputedStyle(target).animationIterationCount, matchMedia("(prefers-reduced-motion: reduce)").matches ? "1" : "3");
+      assert(!independentCard(source).classList.contains("is-parent-highlight"), "The child does not flash");
+      equal(opened, []); equal(todayActions, []); equal(moveActions, []);
+      equal(JSON.stringify(next), before);
+      // A second click starts a fresh animation, not a stale highlight.
+      independentCard(source).querySelector(".card-parent").click();
+      const refreshed = card(parent.id);
+      assert(refreshed !== target && refreshed.classList.contains("is-parent-highlight"), "Repeated navigation restarts the flash");
+      const ended = new Promise((resolve) => refreshed.addEventListener("animationend", resolve, { once: true }));
+      refreshed.getAnimations()[0].finish();
+      await ended;
+      assert(!refreshed.classList.contains("is-parent-highlight"), "Highlight clears after the animation");
+    }
+  }
+  const orphan = cardView({ id: "orphan", title: "Orphan", status: "blocked", parent_id: "missing" }, { rules });
+  assert(orphan.querySelector(".card-parent").disabled, "Missing parent is safe and cannot open child details");
+  render();
+});
 test("Parent family option defaults off and keeps child checks separate", () => {
   const parent = { id: "parent", title: "Parent", status: "in_progress" };
   const children = ["one", "two"].map((id) => ({ id, title: id, parent_id: parent.id, status: "in_progress", checks: { find: `${id} finding`, risk: `${id} risk` } }));
@@ -1706,7 +1744,7 @@ test("Real API: child Today replacement, editing, pressure statistics and priori
       observer.observe(doc, { subtree: true, childList: true, attributes: true, characterData: true });
     });
   };
-  const old = localStorage.getItem("proj_kanban_project"), oldToday = localStorage.getItem("proj_kanban_plate");
+  const old = localStorage.getItem("proj_kanban_project"), oldToday = localStorage.getItem("proj_kanban_plate"), oldView = localStorage.getItem("proj_kanban_view");
   let projectId = null, frame;
   try {
     let state = await request("/api/projects", "POST", { name: "Isolated end-to-end check" });
@@ -1750,6 +1788,17 @@ test("Real API: child Today replacement, editing, pressure statistics and priori
     await waitFor(doc, () => !doc.getElementById("today-dialog").open);
     assert(doc.getElementById("today-bandwidth").textContent.includes("2.25/6h"), "Editing updates the live allocation");
     assert(doc.querySelector(`.card[data-task-id="${childId}"][data-source="today"] .card-parent`).textContent.includes("Parent work"), "Child retains its parent context");
+    const beforeLocate = await request("/api/state");
+    doc.getElementById("view-gantt").click();
+    assert(doc.getElementById("board-workspace").hidden, "Start parent navigation with Board hidden");
+    doc.querySelector(`.card[data-task-id="${childId}"][data-source="today"] .card-parent`).click();
+    const locatedParent = doc.querySelector(`#board .card[data-task-id="${parentId}"]`);
+    assert(locatedParent.classList.contains("is-parent-highlight"), "Real app routes the badge to the Board parent");
+    assert(!doc.getElementById("board-workspace").hidden, "Today navigation from Gantt reveals Board");
+    assert(!doc.getElementById("task-detail").open, "Locate does not open details");
+    assert(doc.activeElement === locatedParent, `Locate focuses the parent; active element: ${doc.activeElement?.outerHTML.slice(0, 200)}`);
+    equal(doc.getElementById("mobile-status").value, "defining");
+    equal(await request("/api/state"), beforeLocate);
     childCard().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await waitFor(doc, () => doc.getElementById("task-detail").open);
     const form = doc.getElementById("detail-form");
@@ -1796,6 +1845,7 @@ test("Real API: child Today replacement, editing, pressure statistics and priori
     if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
     if (old == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", old);
     if (oldToday == null) localStorage.removeItem("proj_kanban_plate"); else localStorage.setItem("proj_kanban_plate", oldToday);
+    if (oldView == null) localStorage.removeItem("proj_kanban_view"); else localStorage.setItem("proj_kanban_view", oldView);
   }
 });
 

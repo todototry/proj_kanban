@@ -58,6 +58,9 @@ createCheckTooltips();
 const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onQuickAdd: async (title, projectId) => {
   await store.mutate("/api/tasks", { method: "POST", body: { project_id: projectId, title, status: "backlog" } });
   if (currentId === projectId) { clearFilters(); reveal("backlog"); }
+}, onLocateParent: (parent) => {
+  if (view === "gantt") { view = "board"; remember("proj_kanban_view", view); }
+  reveal(parent.status);
 }, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onMove: openMove, onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
 const detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
   currentId = projectId; view = "gantt"; remember("proj_kanban_view", view); render(); gantt.openMilestone(milestoneId);

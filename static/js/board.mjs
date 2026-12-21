@@ -60,7 +60,7 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   card.append(el("div", { class: "card-heading" }, [todayButton, el("h3", { class: "card-title" }, [task.title]), el("div", { class: "card-actions" }, [completion, addSubtask, menu])]));
   const scope = scopeSummary(task);
   if (scope.pending) card.append(el("button", { type: "button", class: "card-scope pending", "data-action": "scope", "aria-label": `${scope.label}. Open work agreement.` }, [scope.label]));
-  if (task.parent_id && !nested) card.prepend(el("div", { class: "card-parent", title: parent?.title || "Parent task" }, [`↳ ${parent?.title || "Parent task"}`]));
+  if (task.parent_id && !nested) card.prepend(el("button", { type: "button", class: "card-parent", "data-action": "locate-parent", disabled: !parent, "aria-label": `Locate parent task on board: ${parent?.title || "Parent task"}`, title: "Find the Parent-Task." }, [`↳ ${parent?.title || "Parent task"}`]));
   if (task.parent_id) card.append(statusLabel(task.status));
   const summary = subtaskSummary(tasks, task.id);
   const meta = el("div", { class: "card-meta" });
@@ -109,7 +109,7 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   return card;
 }
 
-export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onQuickAdd = async () => {}, onSubtask = () => {}, onToday = () => {}, onBandwidth = () => {}, onMove = () => {}, onDragStart = () => {} }) {
+export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onQuickAdd = async () => {}, onSubtask = () => {}, onToday = () => {}, onBandwidth = () => {}, onMove = () => {}, onDragStart = () => {}, onLocateParent = null }) {
   let view = null;
   let drag = null;
   let lastPlan = null;
@@ -211,6 +211,20 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     if (previousProject === project.id) { todayList.scrollLeft = todayScroll[0]; todayList.scrollTop = todayScroll[1]; }
   }
 
+  function locateParent(id) {
+    const parent = view?.project?.tasks.find((task) => task.id === id);
+    if (!parent) return;
+    // Reveal hidden columns and the parent's mobile stage without changing task data.
+    if (onLocateParent) onLocateParent(parent);
+    else render({ ...view, showBacklog: view.showBacklog || parent.status === "backlog", showArchived: view.showArchived || parent.status === "archived", mobileStatus: parent.status });
+    const target = board.querySelector(`.card[data-task-id="${CSS.escape(id)}"][data-source="board"]`);
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ behavior: "instant", block: "center", inline: "center" });
+    target.classList.add("is-parent-highlight");
+    target.addEventListener("animationend", () => target.classList.remove("is-parent-highlight"), { once: true });
+  }
+
   const click = (event) => {
     if (Date.now() < suppressClickUntil) return;
     if (event.target.closest("a")) return;
@@ -219,7 +233,8 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     if (action?.dataset.action === "add") { onAdd("backlog"); return; }
     if (!card) return;
     const id = card.dataset.taskId;
-    if (action?.dataset.action === "menu") onMenu(id, action);
+    if (action?.dataset.action === "locate-parent") locateParent(card.dataset.parentId);
+    else if (action?.dataset.action === "menu") onMenu(id, action);
     else if (action?.dataset.action === "add-subtask") onSubtask(id);
     else if (["deliver", "reopen"].includes(action?.dataset.action)) Promise.resolve(onMove(id, action.dataset.action === "deliver" ? "delivering" : "in_progress")).catch(onError);
     else if (action?.dataset.action === "bandwidth") Promise.resolve(onBandwidth(id)).catch(onError);
