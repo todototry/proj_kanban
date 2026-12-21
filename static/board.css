@@ -50,6 +50,9 @@ svg { flex: none; vertical-align: middle; }
 .button.danger { color: white; background: var(--danger); }
 .icon-button { display: inline-flex; justify-content: center; align-items: center; flex: none; width: 34px; height: 34px; border-radius: 8px; background: transparent; color: var(--muted); font-size: 22px; line-height: 1; }
 .icon-button:hover { color: var(--text); background: #e9ece3; }
+.card-menu, #project-menu-button { color: #20211e; }
+.card-menu:hover, #project-menu-button:hover { color: #20211e; }
+.card-menu svg, #project-menu-button svg { stroke-width: 4; }
 .text-button { padding: 4px 0; color: var(--accent-dark); background: transparent; text-decoration: underline; text-underline-offset: 3px; font-size: 12px; }
 .project-nav { display: flex; flex: none; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
 .project-tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; min-width: 0; flex: 1; scrollbar-width: thin; }
@@ -364,7 +367,12 @@ dialog.catalog-dialog { width: min(820px, calc(100vw - 32px)); max-width: 820px;
 .card-communication-note { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; color: var(--muted); font-size: 11px; }
 .due.overdue { color: var(--danger); }
-.hold-mark { color: #626b61; background: #f2f3ee; border-radius: 4px; padding: 0 4px; }
+.hold-mark { color: #626b61; background: #f2f3ee; border: 1px solid #d9ded4; border-radius: 4px; padding: 0 4px; }
+.hold-mark[data-attention="challenge"] { color: #92400e; background: #fff4de; border-color: #e8c88d; }
+.hold-mark[data-attention="unclear"] { color: #6b4694; background: #f3ecfa; border-color: #d7c4e8; }
+.hold-mark[data-attention="align"] { color: #285e91; background: #eaf3fc; border-color: #bbd3ea; }
+.hold-mark[data-attention="wait"] { color: #526174; background: #edf1f5; border-color: #cbd4df; }
+.hold-mark[data-attention="at-risk"] { color: #b42318; background: #fff1f0; border-color: #e7aaa4; }
 .ticket-link { color: var(--accent-dark); text-decoration: none; border-bottom: 1px solid #b7c7b2; }
 .card-bottom { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .check-tag { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 1px 5px; background: #f5f6f1; border: 1px solid var(--line); border-radius: 5px; font-size: 11px; color: var(--muted); }
@@ -414,6 +422,9 @@ button.today-mark:hover { background: #e3dff0; }
 .card-parent { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 4px; }
 .subtask-today { color: #645985; }
 .subtask-progress { display: block; margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+.card-subtasks { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--muted); font-size: 11px; }
+.card-subtasks .subtask-toggle, .card-subtasks .subtask-progress { margin: 0; }
+.card-subtasks .subtask-progress { flex: none; margin-left: auto; white-space: nowrap; }
 .subtask-ready { margin: 4px 0 0; color: var(--accent-dark); font-size: 11px; }
 .card-complete { width: 24px; height: 24px; border-radius: 5px; color: var(--accent-dark); }
 .subtask-card.is-delivered .card-title { color: var(--muted); text-decoration: line-through; }

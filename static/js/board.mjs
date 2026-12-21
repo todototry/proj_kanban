@@ -63,15 +63,11 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   if (task.parent_id && !nested) card.prepend(el("div", { class: "card-parent", title: parent?.title || "Parent task" }, [`↳ ${parent?.title || "Parent task"}`]));
   if (task.parent_id) card.append(statusLabel(task.status));
   const summary = subtaskSummary(tasks, task.id);
-  if (summary.total) {
-    card.append(el("span", { class: "subtask-progress", "data-subtask-progress": task.id }, [`${summary.completed}/${summary.total} completed`]));
-    if (summary.allComplete && !executionComplete(task)) card.append(el("p", { class: "subtask-ready" }, ["All subtasks delivered · review parent delivery."]));
-  }
   const meta = el("div", { class: "card-meta" });
   if (task.stakeholders?.length) meta.append(el("span", { class: "field-hint", title: "Related stakeholders · Open details for roles and reasons" }, [`People ${task.stakeholders.length}`]));
   const attention = KINDS.find((item) => item.id === kind);
   const attentionHint = `Attention · ${attention.label}\n${attention.hint}${task.block_reason ? `\n${task.block_reason}` : ""}`;
-  meta.append(el("span", { class: "hold-mark", tabindex: "0", "data-preview-label": "Attention", "data-preview-hint": attention.hint, "data-preview-value": `${attention.label}${task.block_reason ? `\n${task.block_reason}` : ""}`, "aria-label": attentionHint }, [attention.label]));
+  meta.append(el("span", { class: "hold-mark", "data-attention": kind, tabindex: "0", "data-preview-label": "Attention", "data-preview-hint": attention.hint, "data-preview-value": `${attention.label}${task.block_reason ? `\n${task.block_reason}` : ""}`, "aria-label": attentionHint }, [attention.label]));
   if (task.deadline) meta.append(el("span", { class: `due${overdue(task) ? " overdue" : ""}`, title: task.deadline }, [`${overdue(task) ? "Overdue · " : "Due "}${formatDay(task.deadline)}`]));
   if (task.ticket_url) meta.append(el("a", { class: "ticket-link", href: task.ticket_url, target: "_blank", rel: "noopener noreferrer", "aria-label": `Open ticket for ${task.title}` }, ["Ticket"]));
   card.append(meta);
@@ -98,6 +94,13 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   card.append(el("div", { class: `card-progress ${progress.state}`, tabindex: "0", role: "progressbar", "aria-label": "Completion progress", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": progress.actual, "aria-valuetext": progress.hint,
     "data-preview-label": "Completion progress", "data-preview-hint": `${currentProgress}\n${expectedProgress}`, "data-preview-value": difference, "data-preview-summary": progressSummary(progress),
   }, [el("span", { class: "progress-track", "aria-hidden": "true" }, [el("span", { class: "progress-fill", style: `width:${progress.actual}%` })])]));
+  if (summary.total) {
+    card.append(el("div", { class: "card-subtasks" }, [
+      el("span", { class: "subtask-count" }, [`${summary.total} subtask${summary.total === 1 ? "" : "s"}`]),
+      el("span", { class: "subtask-progress", "data-subtask-progress": task.id }, [`${summary.completed}/${summary.total} completed`]),
+    ]));
+    if (summary.allComplete && !executionComplete(task)) card.append(el("p", { class: "subtask-ready" }, ["All subtasks delivered · review parent delivery."]));
+  }
   const footer = el("div", { class: "card-footer" });
   if (today) footer.append(el("button", { type: "button", class: "bandwidth-button", "data-action": "bandwidth", "aria-label": `Adjust bandwidth for ${task.title}`, title: "Today's allocated hours · Click to adjust" }, [bandwidth == null ? "Set hours" : `${bandwidth}h`]));
   if (planned || today) footer.append(el("button", { class: "today-mark", type: "button", "data-action": "toggle-today", "aria-pressed": true, "aria-label": `Remove ${task.title} from today`, title: "Planned for today · Click to remove" }, [icon("sun", 11), "Today"]));
@@ -152,7 +155,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
         if (kids.length) {
           const isOpen = filtered || expanded.has(task.id);
           const plannedKids = tasks.filter((child) => child.parent_id === task.id && planned.has(child.id)).length;
-          card.insertBefore(el("button", { type: "button", class: "subtask-toggle", "data-action": "children", "aria-expanded": String(isOpen) }, [icon("chevron"), `${kids.length} subtask${kids.length === 1 ? "" : "s"}`, plannedKids ? el("span", { class: "subtask-today" }, [`· ${plannedKids} subtask${plannedKids === 1 ? "" : "s"} in Today`]) : null]), card.querySelector(".card-footer"));
+          card.querySelector(".subtask-count").replaceWith(el("button", { type: "button", class: "subtask-toggle", "data-action": "children", "aria-expanded": String(isOpen) }, [icon("chevron"), `${kids.length} subtask${kids.length === 1 ? "" : "s"}`, plannedKids ? el("span", { class: "subtask-today" }, [`· ${plannedKids} subtask${plannedKids === 1 ? "" : "s"} in Today`]) : null]));
           const children = el("div", { class: "children", hidden: !isOpen });
           for (const kid of kids) { housed.add(kid.id); children.append(cardView(kid, { rules, tasks, parent: task, nested: true, planned: planned.has(kid.id), ...communicationOptions })); }
           group.append(children);

@@ -577,7 +577,7 @@ export function createGantt({ host, store, onOpen, onError }) {
         if (kids.length) {
           const key = `${project.id}:${task.id}`, open = poolExpanded.has(key) || Object.values(context.filters || {}).some(Boolean);
           const toggle = button(`${open ? "▾" : "▸"} ${kids.length} subtask(s)`, () => { if (open) poolExpanded.delete(key); else poolExpanded.add(key); render(context); }, { class: "subtask-toggle", "aria-expanded": open });
-          card.append(toggle);
+          card.querySelector(".subtask-count").replaceWith(toggle);
           group.append(el("div", { class: "children", hidden: !open }, kids.map((kid) => makeCard(kid, true))));
         }
         cards.append(group);

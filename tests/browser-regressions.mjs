@@ -46,6 +46,29 @@ function clickChoice(host, name, value) { host.querySelector(`input[name="${name
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test("Parent completion sits alongside the subtask count and keeps expansion working", () => {
+  const next = structuredClone(initial);
+  next.tasks.push(
+    { id: "child-one", title: "Delivered child", parent_id: "a", status: "delivering" },
+    { id: "child-two", title: "Open child", parent_id: "a", status: "in_progress" },
+  );
+  render(next);
+  for (const source of ["board", "today"]) {
+    const node = card("a", source), summary = node.querySelector(".card-subtasks");
+    equal(summary.querySelector(".subtask-progress").textContent, "1/2 completed");
+    assert(!node.querySelector(":scope > .subtask-progress"), "Completion is no longer near the heading");
+    equal(summary.querySelector(".subtask-toggle,.subtask-count").textContent.trim(), "2 subtasks");
+    const countBounds = summary.querySelector(".subtask-toggle,.subtask-count").getBoundingClientRect();
+    const progressBounds = summary.querySelector(".subtask-progress").getBoundingClientRect();
+    assert(Math.abs((countBounds.top + countBounds.bottom) / 2 - (progressBounds.top + progressBounds.bottom) / 2) < 1, "Count and completion share a row");
+  }
+  const toggle = card("a").querySelector(".subtask-toggle");
+  equal(toggle.getAttribute("aria-expanded"), "false");
+  toggle.click();
+  equal(card("a").querySelector(".subtask-toggle").getAttribute("aria-expanded"), "true");
+  assert(!card("a").closest(".task-group").querySelector(".children").hidden, "Children still expand");
+  assert(!card("b").querySelector(".card-subtasks"), "Tasks without children have no summary row");
+});
 test("Stakeholder card previews keep names, roles and complete notes separate without changing other cards", () => {
   const note = "Confirm scope\n" + "A long communication note. ".repeat(30);
   const task = { ...initial.tasks[0], stakeholders: [{ stakeholder_id: "alice", role: "decision", reason: note }, { stakeholder_id: "bob", role: "review", reason: "Check compatibility" }] };
@@ -651,7 +674,19 @@ test("Every card status previews only check explanations and answers, including 
                 tag.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
                 equal(tooltip.querySelector(".tooltip-question").textContent, item.hint);
               }
-              hoverPreview(node.querySelector(".hold-mark"));
+              const attentionTag = node.querySelector(".hold-mark");
+              equal(attentionTag.dataset.attention, attention.id);
+              const palette = {
+                normal: ["rgb(98, 107, 97)", "rgb(242, 243, 238)"],
+                challenge: ["rgb(146, 64, 14)", "rgb(255, 244, 222)"],
+                unclear: ["rgb(107, 70, 148)", "rgb(243, 236, 250)"],
+                align: ["rgb(40, 94, 145)", "rgb(234, 243, 252)"],
+                wait: ["rgb(82, 97, 116)", "rgb(237, 241, 245)"],
+                "at-risk": ["rgb(180, 35, 24)", "rgb(255, 241, 240)"],
+              };
+              const attentionStyle = getComputedStyle(attentionTag);
+              equal([attentionStyle.color, attentionStyle.backgroundColor], palette[attention.id]);
+              hoverPreview(attentionTag);
               equal(tooltip.children.length, 2);
               equal(tooltip.querySelector(".tooltip-question").textContent, attention.hint);
               equal(tooltip.querySelector(".tooltip-value strong").textContent, `${attention.label}\nConfirm the next action`);
