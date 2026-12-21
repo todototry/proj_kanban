@@ -843,21 +843,20 @@ def assign_place(
     task: dict,
     new_status: str,
     parent_id: str | None,
-    index: int,
+    index: int | None,
     stamp: str,
     enforce: bool = True,
 ) -> None:
     if parent_id == task.get("id"):
         raise HTTPException(status_code=400, detail="A task cannot contain itself")
     finishing = new_status == "delivering" and task.get("status") != "delivering"
+    previous_parent = parent_of(task)
     ensure_stage(task, new_status, enforce)
     when = human_now()
     if parent_id:
         if direct_children(tasks, task["id"]):
             raise HTTPException(status_code=400, detail="Move its subtasks off before nesting this task")
-        parent = require_level_one(tasks, parent_id)
-        if parent.get("status") != new_status:
-            raise HTTPException(status_code=400, detail="A subtask stays in its parent's column")
+        require_level_one(tasks, parent_id)
         ensure_archive(task.get("status"), new_status)
         log_change(task, "parent_id", task.get("parent_id") or "", parent_id, when)
         log_change(task, "status", task.get("status"), new_status, when)
@@ -867,7 +866,8 @@ def assign_place(
             log_change(task, "progress", task.get("progress", 0), 100, when)
             task["progress"] = 100
         mark_updated(task, stamp)
-        insert_sibling(tasks, task, new_status, parent_id, index)
+        if index is not None or previous_parent != parent_id:
+            insert_sibling(tasks, task, new_status, parent_id, index if index is not None else 10**9)
         return
     ensure_archive(task.get("status"), new_status)
     log_change(task, "parent_id", task.get("parent_id") or "", "", when)
@@ -878,15 +878,7 @@ def assign_place(
         log_change(task, "progress", task.get("progress", 0), 100, when)
         task["progress"] = 100
     mark_updated(task, stamp)
-    for child in direct_children(tasks, task["id"]):
-        child_finishing = new_status == "delivering" and child.get("status") != "delivering"
-        log_change(child, "status", child.get("status"), new_status, when)
-        child["status"] = new_status
-        if child_finishing:
-            log_change(child, "progress", child.get("progress", 0), 100, when)
-            child["progress"] = 100
-        mark_updated(child, stamp)
-    insert_sibling(tasks, task, new_status, None, index)
+    insert_sibling(tasks, task, new_status, None, index if index is not None else 10**9)
 
 
 def week_stats(tasks: list[dict]) -> dict:
@@ -1504,7 +1496,9 @@ def create_task(body: TaskIn) -> dict:
             parent = require_level_one(project["tasks"], parent_id)
             if parent.get("status") not in ("defining", "in_progress", "blocked", "delivering"):
                 raise HTTPException(status_code=400, detail="Subtasks can be created in Defining, In progress, Blocked or Delivering")
-            status = parent["status"]
+            # New work starts with its own definition, not the parent's progress.
+            status = body.status if "status" in body.model_fields_set else "defining"
+            ensure_archive(None, status)
         else:
             status = body.status
             ensure_archive(None, status)
@@ -1579,8 +1573,6 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
             proposed = {**task, "checks": {**(task.get("checks") or {}), **(changes.get("checks") or {})}}
             ensure_stage(proposed, changes["status"], words_enforced(data))
             ensure_archive(task.get("status"), changes["status"])
-            if parent_of(task):
-                raise HTTPException(status_code=400, detail="Use the move action to change a subtask's column")
         when = human_now()
         if record_log and isinstance(log_origin, dict) and isinstance(log_origin.get("checks"), dict):
             base_checks = log_origin["checks"]
@@ -1609,15 +1601,6 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
         date_only = bool(changes) and set(changes).issubset({"started_at", "deadline"})
         if task.get("status") == "in_progress" and not task.get("started_at") and "started_at" not in changes and not date_only:
             task["started_at"] = today_iso()
-        if status_changes:
-            for child in direct_children(_project["tasks"], task["id"]):
-                if record_log:
-                    log_change(child, "status", child.get("status"), task["status"], when)
-                child["status"] = task["status"]
-                if task["status"] == "delivering":
-                    log_change(child, "progress", child.get("progress", 0), 100, when)
-                    child["progress"] = 100
-                mark_updated(child, stamp)
         reconcile_plate(_project)
 
     return update_state(mutate)
@@ -1702,8 +1685,8 @@ class StageAnswers(BaseModel):
 def move_task(
     task_id: str,
     new_status: Status = Query(..., alias="new_status"),
-    parent_id: str = Query(""),
-    index: int = Query(0, ge=0),
+    parent_id: str | None = None,
+    index: int | None = Query(None, ge=0),
     body: StageAnswers | None = None,
 ) -> dict:
     def mutate(data: dict) -> None:
@@ -1714,7 +1697,7 @@ def move_task(
             project["tasks"],
             task,
             new_status,
-            parent_id or None,
+            parent_of(task) if parent_id is None else parent_id or None,
             index,
             now_iso(),
             words_enforced(data),
@@ -1828,7 +1811,7 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
         ensure_bandwidth(data, body.bandwidth, body.force, {item["id"] for item in overlaps})
         apply_stage_answers(task, body.checks)
         if target != task.get("status"):
-            assign_place(project["tasks"], task, target, parent_of(task), 10**9, now_iso(), words_enforced(data))
+            assign_place(project["tasks"], task, target, parent_of(task), None, now_iso(), words_enforced(data))
         for item in overlaps:
             entry = active_entry(project, item["id"])
             entry["active"] = False
@@ -1883,7 +1866,7 @@ def leave_plate(task_id: str, body: PlateLeave) -> dict:
         apply_stage_answers(task, body.checks)
         target = body.new_status or task.get("status")
         if target != task.get("status"):
-            assign_place(project["tasks"], task, target, parent_of(task), 10**9, now_iso(), words_enforced(data))
+            assign_place(project["tasks"], task, target, parent_of(task), None, now_iso(), words_enforced(data))
         entry["active"] = False
         entry["left_at"] = human_now()
         reconcile_plate(project)

@@ -1,5 +1,5 @@
 import { el, icon, choiceField } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, detailCheckRequirement, detailCheckState, questionField, readChecks, canAddSubtask } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, detailCheckRequirement, detailCheckState, questionField, readChecks, canAddSubtask, subtaskSummary, executionComplete, transitionAllowed } from "./workflow.mjs";
 import { historyRows, historyTable } from "./history.mjs";
 import { createScopePanel } from "./scope-panel.mjs";
 import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from "./scope.mjs";
@@ -66,7 +66,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onToday, onHistory, onMilestone = () => {} }) {
+export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {} }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -150,6 +150,14 @@ export function createTaskDetail({ store, onToday, onHistory, onMilestone = () =
     collaborationEditor = null;
     form.replaceChildren();
     form.append(el("div", { class: "detail-heading" }, [el("textarea", { class: "detail-title-input", name: "title", rows: 1, maxlength: 200, required: true, "aria-label": "Task title" }, [initial.title]), el("span", { class: "detail-status", "data-current-status": task.status }, [el("span", { class: `status-dot ${task.status}`, "aria-hidden": "true" }), stageName(task.status)])]));
+    const completionButton = (child) => {
+      if (!transitionAllowed(child.status, "delivering", store.workflow) && child.status !== "delivering") return null;
+      const reopen = child.status === "delivering";
+      const button = el("button", { type: "button", class: "text-button child-complete", "data-child-action": reopen ? "reopen" : "deliver", "data-child-id": child.id, "aria-label": `${reopen ? "Reopen" : "Mark delivered"}: ${child.title}` }, [reopen ? "Reopen" : "Mark delivered"]);
+      button.addEventListener("click", () => afterClose(() => onMove(child.id, reopen ? "in_progress" : "delivering")));
+      return button;
+    };
+    if (task.parent_id) form.querySelector(".detail-heading").append(completionButton(task) || el("span"));
     const properties = el("section", { class: "detail-properties", "aria-label": "Task properties" });
     const checkSection = el("section", { class: "detail-checks", "aria-label": "All task checks" });
     form.append(el("div", { class: "detail-layout" }, [properties, checkSection]));
@@ -285,13 +293,16 @@ export function createTaskDetail({ store, onToday, onHistory, onMilestone = () =
     const childList = el("div", { class: "subtask-list" });
     const childInput = el("input", { name: "subtask_title", maxlength: 200, placeholder: "New subtask title", "aria-label": "New subtask title" });
     const childError = el("p", { class: "field-error", role: "alert", hidden: true });
+    const childSummary = el("p", { class: "subtask-progress", "data-subtask-progress": id });
     const refreshChildren = () => {
       const parentProject = store.state.projects.find((project) => project.tasks.some((candidate) => candidate.id === id));
       const children = (parentProject?.tasks || []).filter((candidate) => candidate.parent_id === id);
+      const summary = subtaskSummary(parentProject?.tasks || [], id);
+      childSummary.textContent = `${summary.completed}/${summary.total} completed${summary.allComplete && !executionComplete(store.task(id)) ? " · All subtasks delivered; review parent delivery." : ""}`;
       childList.replaceChildren(...children.map((child) => {
-        const button = el("button", { type: "button", class: "detail-child", "data-child-id": child.id, "aria-label": `${child.title}. ${stageName(child.status)}. Open subtask.` }, [el("span", { class: `status-dot ${child.status}`, title: stageName(child.status), "aria-hidden": "true" }), el("span", {}, [child.title])]);
+        const button = el("button", { type: "button", class: "detail-child", "data-child-id": child.id, "aria-label": `${child.title}. ${stageName(child.status)}. Open subtask.` }, [el("span", { class: `status-dot ${child.status}`, title: stageName(child.status), "aria-hidden": "true" }), el("span", {}, [child.title]), el("span", { class: "field-hint" }, [stageName(child.status)])]);
         button.addEventListener("click", () => open(child.id));
-        return button;
+        return el("div", { class: `detail-child-row${executionComplete(child) ? " is-delivered" : ""}` }, [button, completionButton(child)]);
       }));
     };
     const addChild = async () => {
@@ -308,7 +319,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMilestone = () =
       finally { creatingChild = false; childInput.disabled = false; if (taskId === id) childInput.focus(); }
     };
     childInput.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); addChild(); } });
-    subtasks.append(el("h3", {}, ["Subtasks"]), childList);
+    subtasks.append(el("h3", {}, ["Subtasks"]), childSummary, childList);
     if (canAddSubtask(task)) subtasks.append(el("div", { class: "subtask-create" }, [childInput]), childError);
     refreshChildren();
     const other = el("section", { class: "detail-section other-checks" }, [el("h3", {}, ["Other checks"])]);

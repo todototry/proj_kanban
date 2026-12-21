@@ -6,7 +6,7 @@ import { createCheckTooltips } from "../static/js/check-tooltip.mjs?v=compact-pr
 import { KINDS, PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
 import { historyTable } from "../static/js/history.mjs";
 import { createProjectTabSorting } from "../static/js/project-tabs.mjs";
-import { registerGanttTests } from "./gantt-browser.mjs?v=task-milestone-links";
+import { registerGanttTests } from "./gantt-browser.mjs?v=independent-subtasks-2";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -23,8 +23,8 @@ const initial = {
 };
 const boardNode = document.getElementById("board"), todayList = document.getElementById("today-list"), todayPanel = document.getElementById("today-panel");
 const tooltips = createCheckTooltips();
-let drops = [], errors = [], project, todayActions = [], opened = [], subtaskActions = [];
-const board = createBoard({ board: boardNode, todayList, todayPanel, onOpen: (id, options) => opened.push({ id, ...options }), onMenu() {}, onAdd() {}, onSubtask: (id) => subtaskActions.push(id), onToday: (id, add) => todayActions.push({ id, add }), onDrop: (plan) => drops.push(plan), onError: (error) => errors.push(error) });
+let drops = [], errors = [], project, todayActions = [], opened = [], subtaskActions = [], moveActions = [];
+const board = createBoard({ board: boardNode, todayList, todayPanel, onOpen: (id, options) => opened.push({ id, ...options }), onMenu() {}, onAdd() {}, onSubtask: (id) => subtaskActions.push(id), onToday: (id, add) => todayActions.push({ id, add }), onMove: (id, status) => moveActions.push({ id, status }), onDrop: (plan) => drops.push(plan), onError: (error) => errors.push(error) });
 function render(next = structuredClone(initial)) {
   project = next; drops = []; errors = [];
   board.render({ project, rules, filters: { query: "", priority: "" }, showBacklog: false, showArchived: false, mobileStatus: "defining" });
@@ -389,7 +389,7 @@ test("Real UI: menus and top-right shortcuts create children in every supported 
       await wait(() => !doc.getElementById("create-dialog").open);
       const state = await (await fetch("/api/state")).json();
       const child = state.projects.find((item) => item.id === projectId).tasks.find((task) => task.parent_id === parent.id);
-      assert(child && child.status === parent.status, "Saved child inherits status");
+       assert(child && child.status === "defining" && child.progress === 0, "New child starts with its own definition and progress");
       assert(doc.getElementById("message").hidden, "Creation has no errors");
     }
     doc.getElementById("toggle-backlog").click();
@@ -1797,6 +1797,124 @@ test("Real UI: agreement reflection, deferral, persistent history and shared sub
   } finally {
     frame?.remove(); if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
     if (previousProject == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", previousProject);
+  }
+});
+
+test("Mixed-stage subtasks stay under their parent and have own-column references", () => {
+  const next = structuredClone(initial);
+  next.tasks.push({ id: "mixed-done", title: "Delivered step", parent_id: "a", status: "delivering", progress: 100, checks: {} });
+  next.tasks.push({ id: "mixed-open", title: "Pending step", parent_id: "a", status: "blocked", progress: 100, checks: {} });
+  render(next);
+  const parent = card("a");
+  equal(parent.querySelector("[data-subtask-progress]").textContent, "1/2 completed");
+  parent.querySelector(".subtask-toggle").click();
+  const nested = parent.closest(".task-group").querySelector('.children [data-task-id="mixed-done"]');
+  assert(nested && nested.classList.contains("is-delivered"), "Delivered child remains in the family");
+  equal(nested.querySelector(".status-label").textContent, "Delivering");
+  const reference = zone("delivering").querySelector('[data-task-id="mixed-done"]');
+  assert(reference && reference.querySelector(".card-parent").textContent.includes("A task"), "Own-column reference names parent");
+  equal(zone("delivering").querySelector(".small-count").textContent, "1");
+  equal(next.tasks[0].status, "in_progress");
+  next.tasks.find(task => task.id === "mixed-open").status = "delivering";
+  render(next);
+  assert(card("a").querySelector(".subtask-ready"), "All children delivered offers overall review");
+  equal(next.tasks[0].status, "in_progress");
+});
+
+test("Subtask completion shortcuts reuse moves and cross-column drops preserve ownership", async () => {
+  const next = structuredClone(initial);
+  next.tasks.push({ id: "move-child", title: "Independent child", parent_id: "a", status: "in_progress", checks: {} });
+  render(next); moveActions = [];
+  card("a").querySelector(".subtask-toggle").click();
+  card("move-child").querySelector('[data-action="deliver"]').click();
+  equal(moveActions, [{ id: "move-child", status: "delivering" }]);
+  const plan = drag(card("move-child"), zone("delivering"));
+  equal(plan.parentId, "a"); equal(plan.status, "delivering");
+  equal(project.tasks[0].status, "in_progress");
+  await pause(180); // Let native drag click suppression expire before later tests.
+});
+
+test("Real UI: deliver and reopen a subtask without cascading, then explicitly detach", async () => {
+  const previousProject = localStorage.getItem("proj_kanban_project");
+  const previousView = localStorage.getItem("proj_kanban_view");
+  const request = async (path, method = "GET", body) => {
+    const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    assert(response.ok, await response.clone().text()); return response.json();
+  };
+  let projectId, frame;
+  try {
+    let state = await request("/api/projects", "POST", { name: "Independent subtask stages" });
+    projectId = state.projects.at(-1).id;
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Overall delivery", status: "in_progress" });
+    const parentId = state.projects.find(p => p.id === projectId).tasks.at(-1).id;
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "One delivered step", parent_id: parentId, status: "in_progress" });
+    const childId = state.projects.find(p => p.id === projectId).tasks.at(-1).id;
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Still waiting", parent_id: parentId, status: "blocked" });
+    const siblingId = state.projects.find(p => p.id === projectId).tasks.at(-1).id;
+    localStorage.setItem("proj_kanban_project", projectId); localStorage.setItem("proj_kanban_view", "board");
+    frame = el("iframe", { src: "/", title: "Independent subtask stages", style: "width:1200px;height:900px" });
+    const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame); await loaded;
+    const doc = frame.contentDocument;
+    const wait = async (predicate) => {
+      const end = Date.now() + 7000;
+      while (!predicate()) { assert(Date.now() < end, "Independent subtask UI timed out"); await pause(20); }
+    };
+    const rootCard = (id, stage) => doc.querySelector(`[data-drop-zone="board"][data-status="${stage}"] > .cards > .task-group > .card[data-task-id="${id}"]`);
+    const confirm = async () => {
+      for (const input of doc.getElementById("move-fields").querySelectorAll("[data-check]")) input.value = "Reviewed; no remaining risks";
+      doc.getElementById("move-form").requestSubmit();
+      await wait(() => !doc.getElementById("move-dialog").open);
+    };
+    await wait(() => rootCard(parentId, "in_progress"));
+    rootCard(parentId, "in_progress").querySelector(".subtask-toggle").click();
+    doc.querySelector(`.children [data-task-id="${childId}"] [data-action="deliver"]`).click();
+    await wait(() => doc.getElementById("move-dialog").open);
+    assert(doc.getElementById("move-note").textContent.includes("preserved"), "Completion preserves ownership");
+    await confirm();
+    state = await request("/api/state");
+    let tasks = state.projects.find(p => p.id === projectId).tasks;
+    equal(tasks.find(t => t.id === childId).parent_id, parentId);
+    equal(tasks.find(t => t.id === childId).progress, 100);
+    equal(tasks.find(t => t.id === parentId).status, "in_progress");
+    equal(tasks.find(t => t.id === siblingId).status, "blocked");
+    equal(rootCard(parentId, "in_progress").querySelector("[data-subtask-progress]").textContent, "1/2 completed");
+    assert(rootCard(childId, "delivering").querySelector(".card-parent").textContent.includes("Overall delivery"), "Completion creates a contextual column reference");
+
+    rootCard(parentId, "in_progress").querySelector(".card-menu").click();
+    [...doc.querySelectorAll('[role="menuitem"]')].find(button => button.textContent.includes("Move to Delivering")).click();
+    await wait(() => doc.getElementById("move-dialog").open);
+    assert(doc.getElementById("move-context").textContent.includes("Still waiting"), "Parent delivery warns about unfinished children");
+    await confirm();
+    state = await request("/api/state"); tasks = state.projects.find(p => p.id === projectId).tasks;
+    equal(tasks.find(t => t.id === siblingId).status, "blocked");
+    rootCard(parentId, "delivering").closest(".task-group").querySelector(`.children [data-task-id="${childId}"] [data-action="reopen"]`).click();
+    await wait(() => doc.getElementById("move-dialog").open);
+    assert(doc.getElementById("move-context").textContent.includes("Review its status"), "Reopening warns about completed parent");
+    await confirm();
+    state = await request("/api/state"); tasks = state.projects.find(p => p.id === projectId).tasks;
+    equal(tasks.find(t => t.id === parentId).status, "delivering");
+    equal(tasks.find(t => t.id === childId).status, "in_progress");
+    equal(tasks.find(t => t.id === childId).parent_id, parentId);
+    rootCard(parentId, "delivering").click();
+    await wait(() => doc.getElementById("task-detail").open);
+    equal(doc.querySelector('#detail-form [data-subtask-progress]').textContent, "0/2 completed");
+    doc.querySelector(`#detail-form [data-child-action="deliver"][data-child-id="${childId}"]`).click();
+    await wait(() => doc.getElementById("move-dialog").open);
+    assert(!doc.getElementById("task-detail").open, "Details save and close before the move confirmation");
+    await confirm();
+    state = await request("/api/state"); tasks = state.projects.find(p => p.id === projectId).tasks;
+    equal(tasks.find(t => t.id === childId).status, "delivering");
+    equal(tasks.find(t => t.id === siblingId).status, "blocked");
+    rootCard(parentId, "delivering").closest(".task-group").querySelector(`.children [data-task-id="${childId}"] .card-menu`).click();
+    [...doc.querySelectorAll('[role="menuitem"]')].find(button => button.textContent.includes("Make top-level task")).click();
+    await wait(() => rootCard(childId, "delivering")?.dataset.parentId === "");
+    state = await request("/api/state");
+    equal(state.projects.find(p => p.id === projectId).tasks.find(t => t.id === childId).parent_id, null);
+  } finally {
+    frame?.remove(); if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
+    if (previousProject == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", previousProject);
+    if (previousView == null) localStorage.removeItem("proj_kanban_view"); else localStorage.setItem("proj_kanban_view", previousView);
   }
 });
 

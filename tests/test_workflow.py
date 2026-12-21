@@ -58,7 +58,7 @@ class WorkflowTests(unittest.TestCase):
     def write(self):
         main.DATA_PATH.write_text(json.dumps(self.document), encoding="utf-8")
 
-    def move(self, status, checks=None, task_id="t1", parent_id=""):
+    def move(self, status, checks=None, task_id="t1", parent_id=None):
         return main.move_task(task_id, status, parent_id=parent_id, index=0,
                               body=main.StageAnswers(checks=checks))
 
@@ -149,16 +149,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(all(item["stress_type"] == "unclear" for item in main.read_state()["projects"][0]["tasks"]))
         self.assertEqual(main.TaskPatch(log_origin={"stress_type": "unclear"}).log_origin["stress_type"], "unclear")
 
-    def test_subtasks_inherit_each_supported_parent_status(self):
+    def test_subtasks_start_defining_with_independent_progress(self):
         for status in ("defining", "in_progress", "blocked", "delivering"):
             with self.subTest(status=status):
                 self.document["projects"][0]["tasks"] = [task(status=status)]
                 self.write()
                 result = main.create_task(main.TaskIn(project_id="p1", title="Child", parent_id="t1"))
                 child = result["projects"][0]["tasks"][-1]
-                self.assertEqual(child["status"], status)
+                self.assertEqual(child["status"], "defining")
                 self.assertEqual(child["parent_id"], "t1")
-                self.assertEqual(child["progress"], 100 if status == "delivering" else 0)
+                self.assertEqual(child["progress"], 0)
 
     def test_subtasks_reject_backlog_archived_and_nested_parents(self):
         for parent in (task(status="backlog"), task(status="archived"), task(parent_id="root")):
@@ -244,12 +244,12 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.move("delivering")
 
-    def test_archive_moves_children_and_ends_today_reference(self):
+    def test_archive_preserves_children_and_ends_only_parent_today_reference(self):
         self.document["projects"][0]["tasks"] = [task(status="delivering"), task("child", "delivering", "t1")]
         self.active_today()
         result = self.move("archived", answers("delivering"))
         project = result["projects"][0]
-        self.assertEqual([item["status"] for item in project["tasks"]], ["archived", "archived"])
+        self.assertEqual([item["status"] for item in project["tasks"]], ["archived", "delivering"])
         self.assertFalse(project["plate"]["entries"][0]["active"])
         self.assertIn("left_at", project["plate"]["entries"][0])
 
@@ -265,13 +265,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["projects"][0]["tasks"][0]["parent_id"], "parent")
         self.assertTrue(result["projects"][0]["plate"]["entries"][0]["active"])
 
-    def test_moving_a_child_to_another_column_makes_it_top_level(self):
+    def test_moving_a_child_to_another_column_keeps_its_parent(self):
         self.document["projects"][0]["tasks"] = [task("parent", "defining"), task("t1", "defining", "parent")]
         self.document["projects"][0]["tasks"][1]["checks"] = answers("defining")
         self.write()
         result = self.move("in_progress", answers("in_progress"))
         moved = next(item for item in result["projects"][0]["tasks"] if item["id"] == "t1")
-        self.assertIsNone(moved["parent_id"])
+        self.assertEqual(moved["parent_id"], "parent")
         self.assertEqual(moved["status"], "in_progress")
 
     def test_parent_with_children_cannot_nest(self):
@@ -346,13 +346,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["projects"][0]["tasks"][1]["parent_id"], "parent")
         self.assertFalse(result["projects"][0]["plate"]["entries"][0]["active"])
 
-    def test_child_cannot_change_parent_status_through_today(self):
+    def test_child_today_status_change_leaves_parent_unchanged(self):
         self.document["projects"][0]["tasks"] = [task("parent"), task("t1", "in_progress", "parent")]
         self.write()
-        before = main.DATA_PATH.read_bytes()
-        with self.assertRaises(HTTPException):
-            main.enter_plate("t1", main.PlateIn(bandwidth=1, new_status="delivering", checks=answers("delivering")))
-        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        result = main.enter_plate("t1", main.PlateIn(bandwidth=1, new_status="delivering", checks=answers("delivering")))
+        parent, child = result["projects"][0]["tasks"]
+        self.assertEqual(parent["status"], "in_progress")
+        self.assertEqual(child["status"], "delivering")
+        self.assertEqual(child["parent_id"], parent["id"])
 
     def test_related_today_entries_require_explicit_atomic_replacement(self):
         self.document["projects"][0]["tasks"] = [task("t1"), task("child", "in_progress", "t1"), task("sibling", "in_progress", "t1")]

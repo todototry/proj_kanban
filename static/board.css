@@ -413,6 +413,14 @@ button.today-mark:hover { background: #e3dff0; }
 .card-progress:focus-visible { outline: 2px solid #789885; outline-offset: 2px; }
 .card-parent { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 4px; }
 .subtask-today { color: #645985; }
+.subtask-progress { display: block; margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+.subtask-ready { margin: 4px 0 0; color: var(--accent-dark); font-size: 11px; }
+.card-complete { width: 24px; height: 24px; border-radius: 5px; color: var(--accent-dark); }
+.subtask-card.is-delivered .card-title { color: var(--muted); text-decoration: line-through; }
+.subtask-card > .status-label { margin-top: 4px; font-size: 10px; }
+.detail-child-row { display: flex; align-items: center; gap: 8px; }
+.detail-child-row .detail-child { flex: 1; min-width: 0; }
+.detail-child-row.is-delivered .detail-child > span:nth-child(2) { color: var(--muted); text-decoration: line-through; }
 .children { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0 8px; padding-left: 7px; border-left: 1px solid #d9ded2; }
 .children .card { padding: 6px 7px; }
 .subtask-toggle { display: flex; align-items: center; gap: 4px; margin-top: 10px; padding: 0; background: transparent; color: var(--muted); font-size: 11px; }

@@ -18,9 +18,9 @@ History is one Action log table filtered to Decide, Who, Scope, Deliverable, Cri
 
 ## Follow-up
 
-All follow-up work is an ordinary subtask. The parent's Subtasks section shows every direct child, including archived children, as an input-style clickable row with its title and status indicator. Rows navigate rather than edit inline. Enter a title in the final blank input and press Enter to create a child; there is no Add button. Failures preserve the title and repeated submissions are guarded. Opening a child reuses the detail dialog with Back to parent. There is no agreement-child association or separate action data.
+All follow-up work is an ordinary subtask. The parent's Subtasks section shows every direct child, including archived children, as an input-style clickable row with its title and independent status. Rows navigate rather than edit inline; separate Mark delivered / Reopen actions save and close the current draft before opening the normal move confirmation. The section shows a derived completed/total summary; manual 100% progress is not delivery. Enter a title in the final blank input and press Enter to create a child in Defining with its own progress; there is no Add button. Failures preserve the title and repeated submissions are guarded. Opening a child reuses the detail dialog with Back to parent. There is no agreement-child association or separate action data.
 
-Reflection records goal, cost, consensus and next-step thinking, not subtask completion. Delivery continues to use existing Verify/Fit/Next gates; the move dialog adds nonblocking pending-alignment and unfinished-subtask reminders. Existing parent status propagation, progress and Today behavior remain unchanged.
+Reflection records goal, cost, consensus and next-step thinking, not subtask completion. Verify/Fit/Next are checked before archiving (hover bypasses mandatory checks). Parent/subtask status is independent: no move or reopen cascades. The move dialog adds nonblocking pending-alignment, unfinished-child and completed-parent reminders. All children delivered suggests overall parent review, never automatic completion. Cross-column references and Today point to the same tasks; only explicit Make top-level detaches a child. Existing dates and milestone associations remain unchanged.
 
 ## Storage and compatibility
 

@@ -71,6 +71,26 @@ export function registerGanttTests(test, assert, equal) {
     return { project, writes, opens, host, ui, group, cleanup, fail: (value) => { fail = value; } };
   }
 
+  test("Gantt: mixed-stage task pool keeps family context and a delivery-column reference", () => {
+    const s = setup();
+    try {
+      s.project.tasks[1].status = "delivering";
+      s.project.tasks[1].progress = 100;
+      s.ui.render({ project: s.project, filters: {} });
+      click(s.host, "Task pool");
+      const parent = s.host.querySelector('.gantt-task-pool [data-status="in_progress"] > .cards > .task-group > .card[data-task-id="g-a"]');
+      equal(parent.querySelector("[data-subtask-progress]").textContent, "1/1 completed");
+      assert(parent.querySelector(".subtask-ready"), "Parent is ready for review, not auto-completed");
+      parent.querySelector(".subtask-toggle").click();
+      const refreshed = s.host.querySelector('.gantt-task-pool [data-status="in_progress"] > .cards > .task-group');
+      assert(refreshed.querySelector('.children [data-task-id="g-b"].is-delivered'), "Delivered child remains under the parent");
+      const reference = s.host.querySelector('.gantt-task-pool [data-status="delivering"] [data-task-id="g-b"]');
+      assert(reference.querySelector(".card-parent").textContent.includes("Shared parent"), "Delivery reference names its parent");
+      assert(!reference.querySelector(".card-complete"), "Planning pool keeps association-only actions");
+      equal(s.project.tasks[0].status, "in_progress");
+    } finally { s.cleanup(); }
+  });
+
   test("Gantt: task dates render shared bars and honest today placeholders without another date schema", () => {
     const s = setup();
     try {

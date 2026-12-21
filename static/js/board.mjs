@@ -1,7 +1,7 @@
 import { el, icon } from "./ui.mjs";
 import { scopeSummary } from "./scope.mjs";
 import { stakeholderCardNotes } from "./collaboration.mjs";
-import { COLUMNS, KINDS, STRESS_LEVELS, stressSummary, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, checkState, sortTasks, visibleTaskIds, hasTaskFilters, todayTaskIds, todayEntry, transitionAllowed, transitionHint, progressState, progressSummary, canAddSubtask } from "./workflow.mjs";
+import { COLUMNS, KINDS, STRESS_LEVELS, stressSummary, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, checkState, sortTasks, visibleTaskIds, hasTaskFilters, todayTaskIds, todayEntry, transitionAllowed, transitionHint, progressState, progressSummary, canAddSubtask, executionComplete, subtaskSummary } from "./workflow.mjs";
 
 export function columnStress(tasks, status) {
   if (!["defining", "in_progress", "blocked", "delivering"].includes(status)) return null;
@@ -31,18 +31,17 @@ export function dropIntent(task, { source, destination, status = task.status }, 
   if (task.parent_id && destination === "today" && task.status !== "archived") status = task.status;
   const toToday = destination === "today" && status !== "archived";
   return {
-    id: task.id, status, destination: toToday ? "today" : "board", parentId: source === "today" || toToday ? task.parent_id || null : null,
+    id: task.id, status, destination: toToday ? "today" : "board", parentId: task.parent_id || null,
     addToday: toToday && !todayTaskIds(project).has(task.id), removeToday: source === "today" && !toToday,
-    valid: transitionAllowed(task.status, status, rules) && (!toToday || task.status !== "archived" && !project.plate?.closed)
-      && (!(source === "today" || toToday) || !task.parent_id || status === task.status),
+    valid: transitionAllowed(task.status, status, rules) && (!toToday || task.status !== "archived" && !project.plate?.closed),
   };
 }
 
-export function cardView(task, { today = false, planned = false, rules, parent = null, bandwidth = null, stakeholders = [], stakeholderIds = [] }) {
+export function cardView(task, { today = false, planned = false, rules, parent = null, nested = false, tasks = [], bandwidth = null, stakeholders = [], stakeholderIds = [] }) {
   const priority = priorityOf(task);
   const kind = kindOf(task.stress_type);
   const card = el("article", {
-    class: `card p${priority.id}${task.parent_id ? " subtask-card" : ""}`, draggable: true, tabindex: "0", "data-task-id": task.id,
+    class: `card p${priority.id}${task.parent_id ? ` subtask-card${executionComplete(task) ? " is-delivered" : ""}` : ""}`, draggable: true, tabindex: "0", "data-task-id": task.id,
     "data-parent-id": task.parent_id || "", "data-source": today ? "today" : "board",
     "aria-label": `${task.title}. ${stageName(task.status)}. ${priority.label} priority. Open task details.`,
     "aria-haspopup": "dialog",
@@ -53,10 +52,21 @@ export function cardView(task, { today = false, planned = false, rules, parent =
     "aria-label": `Add ${task.title} to today`, title: "Add to today",
   }, [icon("sun", 14)]) : null;
   const addSubtask = canAddSubtask(task) ? el("button", { type: "button", class: "icon-button card-add-subtask", "data-action": "add-subtask", "aria-label": "Add a subtask", title: "Add a subtask" }, [icon("plus", 14)]) : null;
-  card.append(el("div", { class: "card-heading" }, [todayButton, el("h3", { class: "card-title" }, [task.title]), el("div", { class: "card-actions" }, [addSubtask, menu])]));
+  let completion = null;
+  if (task.parent_id && (transitionAllowed(task.status, "delivering", rules) || task.status === "delivering")) {
+    const reopen = task.status === "delivering";
+    completion = el("button", { type: "button", class: "icon-button card-complete", "data-action": reopen ? "reopen" : "deliver", "aria-label": `${reopen ? "Reopen" : "Mark delivered"}: ${task.title}`, title: reopen ? "Reopen this subtask · parent stays unchanged" : "Mark execution complete · move to Delivering" }, [icon(reopen ? "history" : "check", 14)]);
+  }
+  card.append(el("div", { class: "card-heading" }, [todayButton, el("h3", { class: "card-title" }, [task.title]), el("div", { class: "card-actions" }, [completion, addSubtask, menu])]));
   const scope = scopeSummary(task);
   if (scope.pending) card.append(el("button", { type: "button", class: "card-scope pending", "data-action": "scope", "aria-label": `${scope.label}. Open work agreement.` }, [scope.label]));
-  if (today && task.parent_id) card.prepend(el("div", { class: "card-parent", title: parent?.title || "Parent task" }, [`↳ ${parent?.title || "Parent task"}`]));
+  if (task.parent_id && !nested) card.prepend(el("div", { class: "card-parent", title: parent?.title || "Parent task" }, [`↳ ${parent?.title || "Parent task"}`]));
+  if (task.parent_id) card.append(statusLabel(task.status));
+  const summary = subtaskSummary(tasks, task.id);
+  if (summary.total) {
+    card.append(el("span", { class: "subtask-progress", "data-subtask-progress": task.id }, [`${summary.completed}/${summary.total} completed`]));
+    if (summary.allComplete && !executionComplete(task)) card.append(el("p", { class: "subtask-ready" }, ["All subtasks delivered · review parent delivery."]));
+  }
   const meta = el("div", { class: "card-meta" });
   if (task.stakeholders?.length) meta.append(el("span", { class: "field-hint", title: "Related stakeholders · Open details for roles and reasons" }, [`People ${task.stakeholders.length}`]));
   const attention = KINDS.find((item) => item.id === kind);
@@ -95,7 +105,7 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   return card;
 }
 
-export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onQuickAdd = async () => {}, onSubtask = () => {}, onToday = () => {}, onBandwidth = () => {}, onDragStart = () => {} }) {
+export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onQuickAdd = async () => {}, onSubtask = () => {}, onToday = () => {}, onBandwidth = () => {}, onMove = () => {}, onDragStart = () => {} }) {
   let view = null;
   let drag = null;
   let lastPlan = null;
@@ -136,21 +146,21 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       const roots = sortTasks(shown.filter((task) => !task.parent_id || !shown.some((item) => item.id === task.parent_id)), column.id);
       for (const task of roots) {
         housed.add(task.id);
-        const card = cardView(task, { rules, planned: planned.has(task.id), ...communicationOptions });
-        const kids = sortTasks(shown.filter((child) => child.parent_id === task.id), column.id);
+        const card = cardView(task, { rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), planned: planned.has(task.id), ...communicationOptions });
+        const kids = sortTasks(tasks.filter((child) => child.parent_id === task.id && visible.has(child.id)), column.id);
         const group = el("div", { class: "task-group" }, [card]);
         if (kids.length) {
           const isOpen = filtered || expanded.has(task.id);
           const plannedKids = tasks.filter((child) => child.parent_id === task.id && planned.has(child.id)).length;
           card.insertBefore(el("button", { type: "button", class: "subtask-toggle", "data-action": "children", "aria-expanded": String(isOpen) }, [icon("chevron"), `${kids.length} subtask${kids.length === 1 ? "" : "s"}`, plannedKids ? el("span", { class: "subtask-today" }, [`· ${plannedKids} subtask${plannedKids === 1 ? "" : "s"} in Today`]) : null]), card.querySelector(".card-footer"));
           const children = el("div", { class: "children", hidden: !isOpen });
-          for (const kid of kids) { housed.add(kid.id); children.append(cardView(kid, { rules, planned: planned.has(kid.id), ...communicationOptions })); }
+          for (const kid of kids) { housed.add(kid.id); children.append(cardView(kid, { rules, tasks, parent: task, nested: true, planned: planned.has(kid.id), ...communicationOptions })); }
           group.append(children);
         }
         cards.append(group);
       }
       // Keep legacy/orphaned tasks visible without rewriting the user's data.
-      for (const task of shown) if (!housed.has(task.id)) cards.append(cardView(task, { rules, planned: planned.has(task.id), ...communicationOptions }));
+      for (const task of shown) if (!housed.has(task.id)) cards.append(cardView(task, { rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), planned: planned.has(task.id), ...communicationOptions }));
       if (!shown.length) cards.append(el("div", { class: "column-empty" }, [el("p", {}, [filtered ? "No matching tasks" : "A little breathing room"]), el("span", {}, [filtered ? "Try another search or clear the filters." : "Drop a task here when it's ready."])]));
       if (column.id === "backlog") {
         const input = el("input", { name: "title", type: "text", maxlength: 200, required: true, autocomplete: "off", placeholder: "+ Add a task · Enter", "aria-label": "Quick task title", value: quickDrafts.get(project.id) || "", disabled: quickPending.has(project.id) });
@@ -187,7 +197,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       todayList.style.setProperty("--columns", groups.length);
       for (const group of groups) {
         const shown = group.tasks.filter((task) => visible.has(task.id));
-        const cards = el("div", { class: "focus-cards" }, shown.map((task) => cardView(task, { today: true, planned: true, rules, parent: tasks.find((item) => item.id === task.parent_id), bandwidth: todayEntry(project, task.id)?.bandwidth })));
+        const cards = el("div", { class: "focus-cards" }, shown.map((task) => cardView(task, { today: true, planned: true, rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), bandwidth: todayEntry(project, task.id)?.bandwidth })));
         if (!shown.length) cards.append(el("p", { class: "focus-column-empty" }, [filtered ? "No matching tasks for today" : group.id === "archived" ? "Archived tasks stay off today." : "No tasks for today"]));
         todayList.append(el("section", { class: "focus-column", "data-status": group.id, "data-drop-zone": "today", "aria-label": `${group.name} · Today` }, [
           el("div", { class: "column-head" }, [el("span", { class: `status-dot ${group.id}`, "aria-hidden": "true" }), el("h3", {}, [group.name]), el("span", { class: "small-count" }, [filtered ? `${shown.length}/${group.tasks.length}` : String(group.tasks.length)]), columnStress(group.tasks, group.id, { today: true })]), cards,
@@ -207,6 +217,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     const id = card.dataset.taskId;
     if (action?.dataset.action === "menu") onMenu(id, action);
     else if (action?.dataset.action === "add-subtask") onSubtask(id);
+    else if (["deliver", "reopen"].includes(action?.dataset.action)) Promise.resolve(onMove(id, action.dataset.action === "deliver" ? "delivering" : "in_progress")).catch(onError);
     else if (action?.dataset.action === "bandwidth") Promise.resolve(onBandwidth(id)).catch(onError);
     else if (action?.dataset.action === "toggle-today") Promise.resolve(onToday(id, !todayTaskIds(view.project).has(id))).catch(onError);
     else if (action?.dataset.action === "children") { expanded.has(id) ? expanded.delete(id) : expanded.add(id); render(view); }
@@ -230,7 +241,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
   function showDropHint(plan, { persistent = false } = {}) {
     const task = view.project.tasks.find((item) => item.id === plan.id);
     const parent = view.project.tasks.find((item) => item.id === plan.parentId);
-    const text = !plan.valid ? transitionHint(task.status, plan.status) || (task.parent_id && (plan.destination === "today" || drag.source === "today") ? "Subtasks keep their parent's status." : plan.nest ? "Move its subtasks out first." : `Choose a next step from the task menu.`) : plan.addToday ? `Add to today${task.status !== plan.status ? " · confirm move next" : ""}` : plan.removeToday ? "Remove from today" : plan.destination === "today" ? "Keep in today" : plan.nest ? `Subtask of “${parent.title}”` : task.status !== plan.status ? "Release to review and confirm" : "Reorder in this column";
+    const text = !plan.valid ? transitionHint(task.status, plan.status) || (plan.nest ? "Move its subtasks out first." : `Choose a next step from the task menu.`) : plan.addToday ? `Add to today${task.status !== plan.status ? " · confirm move next" : ""}` : plan.removeToday ? "Remove from today" : plan.destination === "today" ? "Keep in today" : plan.nest ? `Subtask of “${parent.title}”` : task.status !== plan.status ? `Release to review and confirm${parent ? " · keep parent relationship" : ""}` : "Reorder in this column";
     const hint = el("div", { class: `drop-hint${plan.valid ? "" : " invalid"}`, "data-persistent": persistent ? "true" : null, role: persistent ? "alert" : "status" }, [
       el("div", { class: "drop-hint-copy" }, [el("strong", {}, [plan.valid ? stageName(plan.status) : `Cannot move to ${stageName(plan.status)}`]), el("p", {}, [text])]),
     ]);
@@ -254,6 +265,18 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     const plan = { ...dropIntent(task, { source: drag.source, destination: insideToday ? "today" : "board", status }, view.project, view.rules), zone: zone || todayPanel };
     // Today columns change status, never nesting or the main board's manual order.
     if (insideToday) return plan;
+    if (task.parent_id) {
+      const siblings = sortTasks(view.project.tasks.filter((item) => item.parent_id === task.parent_id && item.id !== task.id), status);
+      plan.index = siblings.length;
+      for (const node of zone.querySelectorAll('.card[data-source="board"]')) {
+        const index = siblings.findIndex((item) => item.id === node.dataset.taskId);
+        if (index < 0) continue;
+        const rect = node.getBoundingClientRect();
+        if (event.clientY < rect.top + rect.height / 2) { plan.index = index; break; }
+        plan.index = index + 1;
+      }
+      return plan; // A child drop reorders/moves it; only explicit actions reparent it.
+    }
     const roots = sortTasks(view.project.tasks.filter((item) => item.status === status && !item.parent_id && item.id !== task.id), status);
     plan.index = roots.length;
     const cards = [...zone.querySelectorAll('.card[data-source="board"]')].filter((node) => !node.dataset.parentId && node.dataset.taskId !== task.id);

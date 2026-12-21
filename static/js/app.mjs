@@ -9,7 +9,7 @@ import { scopeSummary } from "./scope.mjs";
 import { createProjectTabSorting } from "./project-tabs.mjs";
 import { createGantt } from "./gantt.mjs";
 import { createTodayResize } from "./today-resize.mjs";
-import { filterValues, canonicalStatus } from "./workflow.mjs";
+import { filterValues, canonicalStatus, taskMoveNotes } from "./workflow.mjs";
 import { createCatalogManager } from "./catalog-manager.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -57,8 +57,8 @@ createCheckTooltips();
 const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onQuickAdd: async (title, projectId) => {
   await store.mutate("/api/tasks", { method: "POST", body: { project_id: projectId, title, status: "backlog" } });
   if (currentId === projectId) { clearFilters(); reveal("backlog"); }
-}, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
-const detail = createTaskDetail({ store, onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
+}, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onMove: openMove, onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
+const detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
   currentId = projectId; view = "gantt"; remember("proj_kanban_view", view); render(); gantt.openMilestone(milestoneId);
 }) });
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
@@ -175,7 +175,7 @@ function reveal(status) {
 }
 
 function rootsCount(status, excluding = null) { return (project()?.tasks || []).filter((task) => task.status === status && !task.parent_id && task.id !== excluding).length; }
-function focusCard(id) { if (id) document.querySelector(`.card[data-task-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); }
+function focusCard(id) { if (id) [...document.querySelectorAll(`.card[data-task-id="${CSS.escape(id)}"]`)].find((card) => card.getClientRects().length)?.focus({ preventScroll: true }); }
 
 function openCreate(mode, options = {}) {
   if (mode === "task" && !project()) return;
@@ -190,7 +190,7 @@ function openCreate(mode, options = {}) {
   $("create-name").maxLength = isProject ? 80 : 200;
   $("create-name").value = rename ? project().name : "";
   $("create-submit").textContent = rename ? "Save name" : isProject ? "Create project" : child ? "Create subtask" : "Create task";
-  $("create-note").textContent = isProject ? "A space for a project, a theme, or your own rhythm." : child ? `It stays with its parent in ${stageName(store.task(options.parentId).status)}.` : "It starts in Backlog. Shape it when you're ready.";
+  $("create-note").textContent = isProject ? "A space for a project, a theme, or your own rhythm." : child ? `It starts in Defining with its own progress. Parent: ${store.task(options.parentId).title} (${stageName(store.task(options.parentId).status)}).` : "It starts in Backlog. Shape it when you're ready.";
   openDialog("create-dialog");
   $("create-name").focus();
 }
@@ -206,7 +206,7 @@ $("create-form").addEventListener("submit", (event) => {
       clearFilters(); render();
     } else if (action.mode === "rename") await store.mutate(`/api/projects/${encodeURIComponent(action.projectId)}`, { method: "PATCH", body: { name } });
     else {
-      const status = action.parentId ? store.task(action.parentId).status : "backlog";
+      const status = action.parentId ? "defining" : "backlog";
       const checks = action.parentId ? {} : readChecks(event.currentTarget);
       if (!action.parentId && (!checks.pain || !checks.value)) throw new Error("Please answer Pain and Value.");
       const next = await store.mutate("/api/tasks", { method: "POST", body: { project_id: action.projectId, title: name, status, parent_id: action.parentId || null, checks } });
@@ -223,19 +223,18 @@ function openMove(id, status, options = {}) {
   const task = store.task(id);
   if (!task || task.status === status) return;
   if (!transitionAllowed(task.status, status, store.workflow)) throw new Error(transitionHint(task.status, status) || `That move is not available from ${stageName(task.status)}.`);
-  moveAction = { id, status, ...options };
+  moveAction = { id, status, parentId: task.parent_id || null, ...options };
   $("move-form").reset(); showError("move-error");
   $("move-title").textContent = task.title;
-  $("move-note").textContent = [options.removeToday ? "This also removes it from today focus." : "", (project().tasks || []).some((item) => item.parent_id === id) ? "Its subtasks move with it." : ""].filter(Boolean).join(" ");
+  $("move-note").textContent = [options.removeToday ? "This also removes it from today focus." : "", task.parent_id ? "Its parent relationship is preserved. Parent and siblings stay unchanged." : ""].filter(Boolean).join(" ");
   $("move-note").hidden = !$("move-note").textContent;
   $("move-route").replaceChildren(statusLabel(task.status), icon("arrow", 16), statusLabel(status));
   $("move-context").replaceChildren();
+  for (const note of taskMoveNotes(task, status, project().tasks)) $("move-context").append(el("p", { class: "field-hint", "data-family-note": "true" }, [note]));
   if (status === "delivering" || task.status === "delivering" && status === "archived") {
     $("move-context").append(el("h3", {}, ["Delivery reference"]), reviewFields(["class", "who", "scope", "deliverable", "criteria", "pain", "value"].map((id) => [fieldName(id), id === "class" ? QUESTIONS.defining[0].options.find(([value]) => value === task.checks?.class)?.[1] || "Not defined — explain this gap in Verify" : task.checks?.[id] || "Not defined — explain this gap in Verify"])), el("p", { class: "field-hint" }, ["Verify delivery against these definitions; explain the actual outcome in Fit and the follow-up in Next."]));
     const agreementSummary = scopeSummary(task);
     if (agreementSummary.pending) $("move-context").append(el("p", { class: "scope-warning" }, [`${agreementSummary.label}. This reminder does not block delivery.`]));
-    const unfinished = project().tasks.filter((child) => child.parent_id === id && !["delivering", "archived"].includes(child.status));
-    if (unfinished.length) $("move-context").append(el("p", { class: "field-hint" }, [`Unfinished subtasks: ${unfinished.map((child) => child.title).join(" · ")}. They follow the existing parent status rules; review their outcomes before delivering.`]));
   }
   const questions = moveQuestions(task, status, store.workflow, store.state.settings);
   $("move-fields").replaceChildren(...questions.map((item) => questionField(item, task.checks?.[item.id] || "", { required: true })));
@@ -253,7 +252,8 @@ $("move-form").addEventListener("submit", (event) => {
     if (action.addToday) return { ...action, checks };
     if (action.removeToday) await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/unplate`, { method: "POST", body: { new_status: action.status, checks } });
     else {
-      const params = new URLSearchParams({ new_status: action.status, parent_id: action.parentId || "", index: String(action.index ?? rootsCount(action.status, action.id)) });
+      const params = new URLSearchParams({ new_status: action.status, parent_id: action.parentId || "" });
+      if (action.index != null || !action.parentId) params.set("index", String(action.index ?? rootsCount(action.status, action.id)));
       await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/move?${params}`, { method: "POST", body: { checks } });
     }
     reveal(action.status);
@@ -270,7 +270,6 @@ async function openToday(id, options = {}) {
   if (task.status === "archived") throw new Error("Archived tasks stay off today focus.");
   if (project().plate?.closed) throw new Error("Start today again before adding tasks.");
   const status = options.status || task.status, checks = options.checks || {};
-  if (task.parent_id && status !== task.status) throw new Error("A subtask keeps its parent's status in Today.");
   if (status === "archived" || !transitionAllowed(task.status, status, store.workflow)) throw new Error(transitionHint(task.status, status) || "That move is not available for today focus.");
   const related = options.edit ? [] : todayRelated(project(), task), capacityCheck = store.state.settings?.plate_check !== false;
   todayAction = { id, status, checks, edit: Boolean(options.edit), capacityCheck, related, replaceRelated: related.length > 0 };
@@ -336,7 +335,7 @@ function openTaskMenu(id, anchor) {
   const children = project().tasks.filter((child) => child.parent_id === id);
   if (canAddSubtask(task)) items.push(item("Add a subtask", "plus", () => openCreate("task", { parentId: id })));
   if (task.parent_id) items.push(item("Make top-level task", "folder", () => handleDrop({ id, status: task.status, parentId: null, index: rootsCount(task.status, id) })));
-  if (canAddSubtask(task) && !children.length && project().tasks.some((candidate) => !candidate.parent_id && candidate.id !== id && candidate.status === task.status)) items.push(item("Make a subtask…", "folder", () => openOrganize(id)));
+  if (canAddSubtask(task) && !children.length && project().tasks.some((candidate) => candidate.id !== id && canAddSubtask(candidate))) items.push(item("Make a subtask…", "folder", () => openOrganize(id)));
   items.push(item("View change history", "history", () => showTaskHistory(id)), item("Delete task…", "trash", () => openDeleteTask(id), { danger: true }));
   menu.open(anchor, items);
 }
@@ -345,8 +344,8 @@ function openOrganize(id) {
   const task = store.task(id);
   organizeAction = id;
   $("organize-form").reset(); showError("organize-error");
-  $("organize-note").textContent = `“${task.title}” will stay in ${stageName(task.status)} and follow its parent's future moves. If both parent and child are in Today, only one reference will remain.`;
-  $("organize-form").elements.parent_id.replaceChildren(el("option", { value: "" }, ["Choose a parent…"]), ...project().tasks.filter((candidate) => !candidate.parent_id && candidate.id !== id && candidate.status === task.status).map((candidate) => el("option", { value: candidate.id }, [candidate.title])));
+  $("organize-note").textContent = `“${task.title}” keeps its ${stageName(task.status)} status and independent progress. If both parent and child are in Today, only one reference will remain.`;
+  $("organize-form").elements.parent_id.replaceChildren(el("option", { value: "" }, ["Choose a parent…"]), ...project().tasks.filter((candidate) => candidate.id !== id && canAddSubtask(candidate)).map((candidate) => el("option", { value: candidate.id }, [`${candidate.title} · ${stageName(candidate.status)}`])));
   openDialog("organize-dialog");
 }
 $("organize-form").addEventListener("submit", (event) => {

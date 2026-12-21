@@ -550,13 +550,12 @@ export function createGantt({ host, store, onOpen, onError }) {
     const columns = COLUMNS.filter((column) => showArchived || column.id !== "archived");
     const board = el("div", { class: "task-pool-board", style: `--pool-columns:${columns.length}` });
     const planned = todayTaskIds(project);
-    function makeCard(task) {
-      const card = cardView(task, { rules: context.rules, planned: planned.has(task.id) });
-      card.dataset.source = "planning-pool";
-      for (const node of card.querySelectorAll(".card-menu,.card-add-subtask,.card-today,.today-mark")) node.remove();
-      card.querySelector(".card-actions")?.append(button("↗", () => chooseMilestone(task.id), { class: "icon-button card-menu", "aria-label": `Associate ${task.title} with milestone`, title: "Associate with milestone…" }));
+    function makeCard(task, nested = false) {
       const parent = project.tasks.find((t) => t.id === task.parent_id);
-      if (parent) card.prepend(el("div", { class: "card-parent" }, [`↳ ${parent.title}`]));
+      const card = cardView(task, { rules: context.rules, tasks: project.tasks, parent, nested, planned: planned.has(task.id) });
+      card.dataset.source = "planning-pool";
+      for (const node of card.querySelectorAll(".card-menu,.card-add-subtask,.card-complete,.card-today,.today-mark")) node.remove();
+      card.querySelector(".card-actions")?.append(button("↗", () => chooseMilestone(task.id), { class: "icon-button card-menu", "aria-label": `Associate ${task.title} with milestone`, title: "Associate with milestone…" }));
       wireReference(card, task.id);
       card.addEventListener("click", (event) => {
         if (Date.now() < suppressUntil || event.target.closest("a")) return;
@@ -574,12 +573,12 @@ export function createGantt({ host, store, onOpen, onError }) {
       const roots = sortTasks(tasks.filter((task) => !task.parent_id || !tasks.some((t) => t.id === task.parent_id)), column.id);
       for (const task of roots) {
         const card = makeCard(task), group = el("div", { class: "task-group" }, [card]);
-        const kids = sortTasks(tasks.filter((t) => t.parent_id === task.id), column.id);
+        const kids = sortTasks(project.tasks.filter((t) => t.parent_id === task.id && visible.has(t.id)), column.id);
         if (kids.length) {
           const key = `${project.id}:${task.id}`, open = poolExpanded.has(key) || Object.values(context.filters || {}).some(Boolean);
           const toggle = button(`${open ? "▾" : "▸"} ${kids.length} subtask(s)`, () => { if (open) poolExpanded.delete(key); else poolExpanded.add(key); render(context); }, { class: "subtask-toggle", "aria-expanded": open });
           card.append(toggle);
-          group.append(el("div", { class: "children", hidden: !open }, kids.map(makeCard)));
+          group.append(el("div", { class: "children", hidden: !open }, kids.map((kid) => makeCard(kid, true))));
         }
         cards.append(group);
       }

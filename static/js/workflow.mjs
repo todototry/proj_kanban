@@ -53,6 +53,31 @@ export const QUESTIONS = {
 export const REQUIRED_CHECKS = { backlog: ["pain", "value"], defining: ["class", "who", "scope", "deliverable", "criteria"], in_progress: ["ship", "approach"], blocked: ["stuck", "wait", "when"], delivering: ["verify", "fit", "next"] };
 export const canAddSubtask = (task) => !task.parent_id && ["defining", "in_progress", "blocked", "delivering"].includes(task.status);
 
+/** Execution completion is independent of progress percentages and ownership. */
+export const executionComplete = (task) => ["delivering", "archived"].includes(task.status);
+
+export function subtaskSummary(tasks, parentId) {
+  const children = tasks.filter((task) => task.parent_id === parentId);
+  const completed = children.filter(executionComplete).length;
+  return { total: children.length, completed, allComplete: children.length > 0 && completed === children.length };
+}
+
+export function taskMoveNotes(task, target, tasks) {
+  const notes = [];
+  const children = tasks.filter((child) => child.parent_id === task.id);
+  if (children.length) notes.push("Only this task changes status. Its subtasks keep their own statuses.");
+  if (["delivering", "archived"].includes(target)) {
+    const unfinished = children.filter((child) => !executionComplete(child));
+    if (unfinished.length) notes.push(`Unfinished subtasks: ${unfinished.map((child) => child.title).join(" · ")}. Review their remaining work; this move will not complete them.`);
+    else if (children.length && target === "delivering") notes.push("All subtasks are delivered. Review the parent's overall delivery separately.");
+  }
+  const parent = tasks.find((item) => item.id === task.parent_id);
+  if (executionComplete(task) && !["delivering", "archived"].includes(target) && parent && executionComplete(parent)) {
+    notes.push(`Parent “${parent.title}” is ${stageName(parent.status)}. Review its status after reopening this subtask; it will not change automatically.`);
+  }
+  return notes;
+}
+
 export function checkRequirement(id, status, rules) {
   const required = rules?.required_checks || REQUIRED_CHECKS;
   const stages = Object.entries(required).filter(([, ids]) => ids.includes(id)).map(([stage]) => stageName(stage));
