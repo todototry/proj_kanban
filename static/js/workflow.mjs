@@ -3,11 +3,12 @@ import { AGREEMENT_FIELDS, matchesScopeFilter } from "./scope.mjs";
 import { dayNumber } from "./schedule.mjs";
 
 export const COLUMNS = [
-  { id: "backlog", name: "Backlog" }, { id: "todo", name: "Defining" },
-  { id: "doing", name: "In progress" }, { id: "blocked", name: "Blocked" },
-  { id: "done", name: "Delivering" }, { id: "archived", name: "Archived" },
+  { id: "backlog", name: "Backlog" }, { id: "defining", name: "Defining" },
+  { id: "in_progress", name: "In progress" }, { id: "blocked", name: "Blocked" },
+  { id: "delivering", name: "Delivering" }, { id: "archived", name: "Archived" },
 ];
 export const PRIORITIES = [{ id: 0, label: "Very high" }, { id: 1, label: "High" }, { id: 2, label: "Medium" }, { id: 3, label: "Low" }];
+export const canonicalStatus = (status) => ({ todo: "defining", doing: "in_progress", done: "delivering" })[status] || status;
 export const STRESS_LEVELS = [
   { id: "low", label: "Low", max: 3 }, { id: "medium", label: "Medium", max: 5 },
   { id: "high", label: "High", max: 8 }, { id: "very-high", label: "Very high", max: 10 },
@@ -25,14 +26,14 @@ export const QUESTIONS = {
     { id: "pain", label: "Pain", hint: "What goes wrong if nobody does it?" },
     { id: "value", label: "Value", hint: "What benefit will doing this create?" },
   ],
-  todo: [
+  defining: [
     { id: "class", label: "Decide", hint: "Is this an idea, a suggestion, or work we decided to do?", options: [["idea", "Idea"], ["suggestion", "Suggestion"], ["decided", "Decided work"]] },
     { id: "scope", label: "Scope", hint: "What is inside this scope, and what is not?" },
     { id: "deliverable", label: "Deliverable", hint: "What concrete result will this task deliver?" },
     { id: "criteria", label: "Criteria", hint: "How will we verify that the deliverable meets the scope and is complete?" },
     { id: "who", label: "Who", hint: "Who does it, and who else is needed?" },
   ],
-  doing: [
+  in_progress: [
     { id: "ship", label: "Ship", hint: "What will this step deliver toward the task's deliverable and criteria?" },
     { id: "approach", label: "Approach", hint: "How will you carry out the work? Describe the current approach and what you will try or validate first." },
     { id: "find", label: "Find", hint: "What have we learned, and which assumptions changed? State explicitly if there are no new findings." },
@@ -43,20 +44,20 @@ export const QUESTIONS = {
     { id: "wait", label: "Dependency", hint: "What condition is missing? Who must provide what so work can continue?" },
     { id: "when", label: "Follow-up", hint: "On which date will you check again or follow up with the dependency owner?", type: "date" },
   ],
-  done: [
+  delivering: [
     { id: "verify", label: "Verify", hint: "Against the latest Scope, Deliverable and Criteria, what is satisfied or outstanding? Explain delivery and receipt." },
     { id: "fit", label: "Fit", hint: "Did this address the original Pain and achieve the Value? Explain what remains unresolved or unverified." },
     { id: "next", label: "Next", hint: "What is the next follow-up, and who owns it? If none is needed, explain why." },
   ],
 };
-export const REQUIRED_CHECKS = { backlog: ["pain", "value"], todo: ["class", "who", "scope", "deliverable", "criteria"], doing: ["ship", "approach"], blocked: ["stuck", "wait", "when"], done: ["verify", "fit", "next"] };
-export const canAddSubtask = (task) => !task.parent_id && ["todo", "doing", "blocked", "done"].includes(task.status);
+export const REQUIRED_CHECKS = { backlog: ["pain", "value"], defining: ["class", "who", "scope", "deliverable", "criteria"], in_progress: ["ship", "approach"], blocked: ["stuck", "wait", "when"], delivering: ["verify", "fit", "next"] };
+export const canAddSubtask = (task) => !task.parent_id && ["defining", "in_progress", "blocked", "delivering"].includes(task.status);
 
 export function checkRequirement(id, status, rules) {
   const required = rules?.required_checks || REQUIRED_CHECKS;
   const stages = Object.entries(required).filter(([, ids]) => ids.includes(id)).map(([stage]) => stageName(stage));
-  const reviews = rules?.exit_reviews?.doing || ["find", "risk"];
-  if (required[status]?.includes(id)) return { kind: "required", hint: `Required in ${stageName(status)}. Saving and closing are not blocked.` };
+  const reviews = rules?.exit_reviews?.in_progress || ["find", "risk"];
+  if (required[status]?.includes(id)) return { kind: "required", hint: status === "delivering" ? "Required before archiving. Saving and closing are not blocked." : `Required in ${stageName(status)}. Saving and closing are not blocked.` };
   if (reviews.includes(id)) return { kind: "review", hint: "Optional while working; required to review when moving from In progress to Blocked or Delivering." };
   if (stages.length) return { kind: "stage", hint: `Required in ${stages.join(" / ")}; not required in the current stage.` };
   return { kind: "optional", hint: "Optional in this stage." };
@@ -74,7 +75,7 @@ export function kindOf(value) {
 }
 export const stressOf = (task) => task.stress_score != null ? Number(task.stress_score) : task.control_score != null ? 10 - Number(task.control_score) : 5;
 export const stressLevel = (score) => STRESS_LEVELS.find((level) => Number(score) <= level.max) || STRESS_LEVELS[3];
-export const progressOf = (task) => Math.max(0, Math.min(100, Number(task.progress ?? (["done", "archived"].includes(task.status) ? 100 : 0)) || 0));
+export const progressOf = (task) => Math.max(0, Math.min(100, Number(task.progress ?? (["delivering", "archived"].includes(task.status) ? 100 : 0)) || 0));
 
 /** Local calendar days, not elapsed hours: DST must not change schedule pace. */
 function calendarDay(value) {
@@ -98,7 +99,7 @@ export function progressSummary({ actual, expected, difference }) {
 
 export function todayStress(project) {
   const ids = todayTaskIds(project);
-  const tasks = (project?.tasks || []).filter((task) => ids.has(task.id) && !["done", "archived"].includes(task.status));
+  const tasks = (project?.tasks || []).filter((task) => ids.has(task.id) && !["delivering", "archived"].includes(task.status));
   return stressSummary(tasks);
 }
 
@@ -110,7 +111,7 @@ export function stressSummary(tasks = []) {
 export function transitionTargets(status, rules) {
   const normal = rules?.normal_flow || [];
   const next = normal[normal.indexOf(status) + 1];
-  const rank = (target) => status === "blocked" ? ["doing", "todo", "done", "backlog"].indexOf(target) : target === next ? 0 : target === "blocked" ? 1 : 2;
+  const rank = (target) => status === "blocked" ? ["in_progress", "defining", "delivering", "backlog"].indexOf(target) : target === next ? 0 : target === "blocked" ? 1 : 2;
   return COLUMNS.filter((column) => rules?.transitions?.[status]?.includes(column.id)).sort((a, b) => rank(a.id) - rank(b.id));
 }
 
@@ -137,7 +138,7 @@ export function todayEntry(project, id) {
 export const transitionAllowed = (current, target, rules) => current === target || Boolean(rules?.transitions?.[current]?.includes(target));
 
 export function transitionHint(current, target) {
-  return current === "backlog" && ["doing", "blocked", "done"].includes(target)
+  return current === "backlog" && ["in_progress", "blocked", "delivering"].includes(target)
     ? "Move to Defining first to clarify the goal and Work agreement."
     : null;
 }
@@ -168,7 +169,7 @@ export function checkState(item, raw, status, rules) {
 
 /** Special statuses suspend the normal stage, rather than extending its order. */
 export function detailStage(task, rules) {
-  const normal = (rules?.normal_flow || ["backlog", "todo", "doing", "done"]).filter((stage) => !["blocked", "archived"].includes(stage));
+  const normal = (rules?.normal_flow || ["backlog", "defining", "in_progress", "delivering"]).filter((stage) => !["blocked", "archived"].includes(stage));
   if (normal.includes(task.status)) return task.status;
   let status = task.status;
   // Status history is stored newest first. Follow the latest transition chain,
@@ -180,12 +181,12 @@ export function detailStage(task, rules) {
   }
   // Legacy archives could only be entered from Delivering; a Blocked task
   // without history has no reliable source stage. Do not invent one.
-  return task.status === "archived" ? "done" : null;
+  return task.status === "archived" ? "delivering" : null;
 }
 
 export function detailCheckRequirement(id, task, rules) {
   if (AGREEMENT_FIELDS.includes(id)) return { kind: "required", hint: "" };
-  const normal = (rules?.normal_flow || ["backlog", "todo", "doing", "done"]).filter((stage) => !["blocked", "archived"].includes(stage));
+  const normal = (rules?.normal_flow || ["backlog", "defining", "in_progress", "delivering"]).filter((stage) => !["blocked", "archived"].includes(stage));
   const stage = detailStage(task, rules);
   const owner = normal.find((candidate) => questionsFor(candidate, rules).some((item) => item.id === id));
   if (owner && stage && (normal.indexOf(owner) < normal.indexOf(stage) || task.status === "archived" && owner === stage)) {
@@ -213,14 +214,16 @@ export function checkPreview(item, raw = "") {
 export function moveQuestions(task, target, rules, settings = {}) {
   if (task.status === target || settings.gate_mode === "hover") return [];
   const normal = rules?.normal_flow || [];
-  const returning = task.status === "blocked" && ["backlog", "todo", "doing"].includes(target)
+  const returning = task.status === "blocked" && ["backlog", "defining", "in_progress"].includes(target)
     || normal.includes(task.status) && normal.includes(target) && normal.indexOf(target) < normal.indexOf(task.status);
   if (returning) return [];
-  const groups = ["backlog", "todo"].includes(task.status) ? [task.status, target] : [target];
+  let groups = ["backlog", "defining"].includes(task.status) ? [task.status, target] : [target];
+  if (target === "delivering") groups = [];
+  if (task.status === "delivering" && target === "archived") groups = ["delivering"];
   const required = rules?.required_checks || REQUIRED_CHECKS;
   const missing = groups.flatMap((status) => questionsFor(status, rules).filter((item) => required[status]?.includes(item.id))).filter((item) => !checkValueState(item, task.checks?.[item.id]).filled);
   // Review findings and risks at the exit, even if notes were written earlier.
-  const reviews = task.status === "doing" && ["blocked", "done"].includes(target) ? rules?.exit_reviews?.doing || ["find", "risk"] : [];
+  const reviews = task.status === "in_progress" && ["blocked", "delivering"].includes(target) ? rules?.exit_reviews?.in_progress || ["find", "risk"] : [];
   return [...questionsFor(task.status, rules).filter((item) => reviews.includes(item.id)), ...missing];
 }
 
@@ -258,13 +261,13 @@ export function formatDay(value) {
   if (!year || !month || !day) return String(value);
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(year, month - 1, day));
 }
-export const overdue = (task, today = localDay()) => Boolean(task.deadline && task.deadline < today && !["done", "archived"].includes(task.status));
+export const overdue = (task, today = localDay()) => Boolean(task.deadline && task.deadline < today && !["delivering", "archived"].includes(task.status));
 
 export function sortTasks(tasks, status) {
   return [...tasks].sort((a, b) => {
     const ao = Number.isInteger(a.sort_order), bo = Number.isInteger(b.sort_order);
     if (ao || bo) return ao && bo ? a.sort_order - b.sort_order : ao ? -1 : 1;
-    if (["done", "archived"].includes(status)) return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+    if (["delivering", "archived"].includes(status)) return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
     return priorityOf(a).id - priorityOf(b).id || stressOf(b) - stressOf(a) || String(a.created_at || "").localeCompare(String(b.created_at || ""));
   });
 }

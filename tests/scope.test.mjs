@@ -62,13 +62,13 @@ test("alignment drafts preserve legacy notes and intentional clearing, independe
 });
 
 test("check colors distinguish current requirements, stage requirements, exit reviews and optional fields", () => {
-  assert.equal(checkRequirement("ship", "doing").kind, "required");
-  assert.equal(checkRequirement("scope", "doing").kind, "stage");
-  assert.equal(checkRequirement("find", "doing").kind, "review");
-  assert.equal(checkRequirement("who", "todo").kind, "required");
+  assert.equal(checkRequirement("ship", "in_progress").kind, "required");
+  assert.equal(checkRequirement("scope", "in_progress").kind, "stage");
+  assert.equal(checkRequirement("find", "in_progress").kind, "review");
+  assert.equal(checkRequirement("who", "defining").kind, "required");
   assert.equal(checkRequirement("wait", "blocked").kind, "required");
-  assert.equal(checkRequirement("risk", "doing", { required_checks: { doing: ["risk"] } }).kind, "required");
-  assert.match(checkRequirement("find", "doing").hint, /Blocked or Delivering/);
+  assert.equal(checkRequirement("risk", "in_progress", { required_checks: { in_progress: ["risk"] } }).kind, "required");
+  assert.match(checkRequirement("find", "in_progress").hint, /Blocked or Delivering/);
 });
 
 test("initial comparison and recent history do not invent legacy evidence", () => {

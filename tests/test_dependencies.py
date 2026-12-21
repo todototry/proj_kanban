@@ -18,9 +18,9 @@ class DependencyTests(unittest.TestCase):
         main.BACKUP_DIR = Path(self.temp.name) / "backups"
         main.DATA_PATH.write_text(json.dumps({"projects": [
             {"id": "p", "name": "Plan", "tasks": [
-                {"id": "a", "title": "A", "status": "doing", "started_at": "2026-12-01", "deadline": "2026-12-03"},
-                {"id": "b", "title": "B", "status": "todo"},
-                {"id": "c", "title": "C", "status": "todo", "parent_id": "b"},
+                {"id": "a", "title": "A", "status": "in_progress", "started_at": "2026-12-01", "deadline": "2026-12-03"},
+                {"id": "b", "title": "B", "status": "defining"},
+                {"id": "c", "title": "C", "status": "defining", "parent_id": "b"},
             ]}, {"id": "q", "name": "Other", "tasks": [{"id": "x", "title": "X", "status": "backlog"}]}
         ]}))
         main.read_state()
@@ -46,7 +46,7 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(main.read_state()["projects"][0]["tasks"][1]["predecessor_ids"], [])
 
     def test_unknown_foreign_self_duplicate_and_cycles_reject_atomically(self):
-        main.move_task("c", new_status="todo", parent_id="", index=0)
+        main.move_task("c", new_status="defining", parent_id="", index=0)
         self.put("b", ["a"])
         self.put("c", ["b"])
         for task, ids in [("a", ["c"]), ("a", ["b"]), ("a", ["a"]), ("a", ["x"]), ("a", ["missing"]), ("c", ["a", "a"])]:
@@ -66,17 +66,17 @@ class DependencyTests(unittest.TestCase):
         def mutate(data):
             project = data["projects"][0]
             project["tasks"] = [
-                {"id": "parent", "title": "Parent", "status": "todo"},
-                {"id": "child", "title": "Child", "status": "todo", "parent_id": "parent",
+                {"id": "parent", "title": "Parent", "status": "defining"},
+                {"id": "child", "title": "Child", "status": "defining", "parent_id": "parent",
                  "started_at": "2026-12-01", "deadline": "2026-12-05"},
-                {"id": "sibling", "title": "Sibling", "status": "todo", "parent_id": "parent",
+                {"id": "sibling", "title": "Sibling", "status": "defining", "parent_id": "parent",
                  "started_at": "2026-12-02", "deadline": "2026-12-03"},
-                {"id": "other", "title": "Other", "status": "todo",
+                {"id": "other", "title": "Other", "status": "defining",
                  "started_at": "2026-12-01", "deadline": "2026-12-02"},
-                {"id": "dependent", "title": "Dependent", "status": "todo",
+                {"id": "dependent", "title": "Dependent", "status": "defining",
                  "predecessor_ids": ["child", "other", "parent"],
                  "started_at": "2026-12-06", "deadline": "2026-12-08"},
-                {"id": "next", "title": "Next", "status": "todo", "predecessor_ids": ["dependent"],
+                {"id": "next", "title": "Next", "status": "defining", "predecessor_ids": ["dependent"],
                  "started_at": "2026-12-09", "deadline": "2026-12-10"},
             ]
             project["milestones"] = [
@@ -166,7 +166,7 @@ class DependencyTests(unittest.TestCase):
     def test_links_and_cascaded_dates_reload_together_with_history(self):
         self.client.patch("/api/tasks/b", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
         self.client.patch("/api/tasks/c", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
-        main.move_task("c", new_status="todo", parent_id="", index=0)
+        main.move_task("c", new_status="defining", parent_id="", index=0)
         self.assertEqual(self.put("b", ["a"]).status_code, 200)
         self.assertEqual(self.put("c", ["b"]).status_code, 200)
         project = main.read_state()["projects"][0]
@@ -185,7 +185,7 @@ class DependencyTests(unittest.TestCase):
         self.put("b", [])
         b = main.read_state()["projects"][0]["tasks"][1]
         self.assertEqual((b["started_at"], b["deadline"]), dates)
-        self.assertEqual(b["status"], "todo")
+        self.assertEqual(b["status"], "defining")
 
     def test_unlinked_date_edits_do_not_move_other_tasks(self):
         self.client.patch("/api/tasks/b", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
@@ -212,7 +212,7 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
 
     def test_latest_predecessor_wins_and_manual_early_dates_follow_saved_links(self):
-        main.move_task("c", new_status="todo", parent_id="", index=0)
+        main.move_task("c", new_status="defining", parent_id="", index=0)
         self.client.patch("/api/tasks/b", {"started_at": "2026-12-01", "deadline": "2026-12-02"})
         self.client.patch("/api/tasks/c", {"started_at": "2026-12-02", "deadline": "2026-12-08"})
         self.assertEqual(self.put("b", ["a", "c"]).status_code, 200)
@@ -244,9 +244,9 @@ class DependencyTests(unittest.TestCase):
         project = main.read_state()["projects"][0]
         project["tasks"] = [
             {"id": "trace", "title": "Trace explorer", "status": "backlog", "deadline": "2026-12-22"},
-            {"id": "model", "title": "CPS model interpretation", "status": "todo", "predecessor_ids": ["trace"],
+            {"id": "model", "title": "CPS model interpretation", "status": "defining", "predecessor_ids": ["trace"],
              "started_at": "2026-12-26", "deadline": "2027-01-18"},
-            {"id": "child", "title": "Interpretation subtask", "status": "todo", "parent_id": "model", "predecessor_ids": ["trace"],
+            {"id": "child", "title": "Interpretation subtask", "status": "defining", "parent_id": "model", "predecessor_ids": ["trace"],
              "started_at": "2026-12-26", "deadline": "2027-01-18"},
             {"id": "deploy", "title": "New arch deployment", "status": "blocked", "predecessor_ids": ["child"],
              "started_at": "2027-01-23", "deadline": "2027-01-27"},

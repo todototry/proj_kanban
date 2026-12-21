@@ -8,8 +8,8 @@ const project = {
   stakeholders: [{ id: "alice", name: "Alice" }, { id: "bob", name: "Bob" }],
   scenes: [{ id: "weekly", name: "周会" }, { id: "review", name: "评审" }],
   tasks: [
-    { id: "parent", title: "Parent", status: "doing" },
-    { id: "child", title: "Child", parent_id: "parent", status: "doing", scene_ids: ["weekly", "review"], stakeholders: [{ stakeholder_id: "alice", role: "decision", reason: "Confirm scope" }, { stakeholder_id: "bob", role: "review", reason: "API risk" }] },
+    { id: "parent", title: "Parent", status: "in_progress" },
+    { id: "child", title: "Child", parent_id: "parent", status: "in_progress", scene_ids: ["weekly", "review"], stakeholders: [{ stakeholder_id: "alice", role: "decision", reason: "Confirm scope" }, { stakeholder_id: "bob", role: "review", reason: "API risk" }] },
     { id: "archived", title: "Old", status: "archived", scene_ids: ["weekly"], stakeholders: [{ stakeholder_id: "alice", role: "informed" }] },
   ],
 };

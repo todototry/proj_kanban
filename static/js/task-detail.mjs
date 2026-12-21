@@ -217,7 +217,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMilestone = () =
     const current = questionsFor(task.status, store.workflow).filter((item) => !agreementIds.has(item.id));
     const currentFields = new Map();
     const previews = new Map();
-    const agreementQuestions = AGREEMENT_FIELDS.map((id) => QUESTIONS.todo.find((item) => item.id === id));
+    const agreementQuestions = AGREEMENT_FIELDS.map((id) => QUESTIONS.defining.find((item) => item.id === id));
     const summaryTags = new Map();
     let selectedField = null;
     const previewButton = (item, isCurrent = false) => {
@@ -264,7 +264,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMilestone = () =
     agreement.append(scopePanel.node);
     agreementHeader.append(scopePanel.realignButton, scopePanel.historyButton);
     checkSection.append(agreement);
-    if (task.status === "todo") {
+    if (task.status === "defining") {
       const summary = el("section", { class: "detail-section defining-checks" }, [el("h3", {}, ["Current checks"])]);
       const tags = el("div", { class: "check-tags" });
       for (const item of agreementQuestions) {

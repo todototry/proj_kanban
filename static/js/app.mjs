@@ -9,7 +9,7 @@ import { scopeSummary } from "./scope.mjs";
 import { createProjectTabSorting } from "./project-tabs.mjs";
 import { createGantt } from "./gantt.mjs";
 import { createTodayResize } from "./today-resize.mjs";
-import { filterValues } from "./workflow.mjs";
+import { filterValues, canonicalStatus } from "./workflow.mjs";
 import { createCatalogManager } from "./catalog-manager.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -20,8 +20,9 @@ const store = createStore();
 const VIEW_MODES = ["board", "gantt", "stakeholders", "scenes"];
 let view = VIEW_MODES.includes(stored("proj_kanban_view")) ? stored("proj_kanban_view") : "board";
 let currentId = stored(KEYS.project), showBacklog = stored(KEYS.backlog) !== "closed", showArchived = stored(KEYS.archive) === "open";
-let folded = stored(KEYS.today) !== "open", mobileStatus = stored(KEYS.status) || "todo";
-if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "todo";
+let folded = stored(KEYS.today) !== "open", mobileStatus = canonicalStatus(stored(KEYS.status)) || "defining";
+if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "defining";
+if (stored(KEYS.status) && stored(KEYS.status) !== mobileStatus) remember(KEYS.status, mobileStatus);
 let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null;
 const filters = { query: "", priority: "", stress: "", attention: "", scope: "", stakeholder: "", scene: "" };
 let filterExpanded = false;
@@ -123,7 +124,7 @@ function render() {
   remember(KEYS.project, currentId || "");
   document.title = current ? `${current.name} · Project board` : "Project board";
   const tasks = current?.tasks || [];
-  const active = tasks.filter((task) => !["done", "archived"].includes(task.status));
+  const active = tasks.filter((task) => !["delivering", "archived"].includes(task.status));
   const blocked = tasks.filter((task) => task.status === "blocked").length;
   const planned = todayTaskIds(current);
   const matches = visibleTaskIds(tasks, filters).size;
@@ -229,11 +230,11 @@ function openMove(id, status, options = {}) {
   $("move-note").hidden = !$("move-note").textContent;
   $("move-route").replaceChildren(statusLabel(task.status), icon("arrow", 16), statusLabel(status));
   $("move-context").replaceChildren();
-  if (status === "done") {
-    $("move-context").append(el("h3", {}, ["Delivery reference"]), reviewFields(["class", "who", "scope", "deliverable", "criteria", "pain", "value"].map((id) => [fieldName(id), id === "class" ? QUESTIONS.todo[0].options.find(([value]) => value === task.checks?.class)?.[1] || "Not defined — explain this gap in Verify" : task.checks?.[id] || "Not defined — explain this gap in Verify"])), el("p", { class: "field-hint" }, ["Verify delivery against these definitions; explain the actual outcome in Fit and the follow-up in Next."]));
+  if (status === "delivering" || task.status === "delivering" && status === "archived") {
+    $("move-context").append(el("h3", {}, ["Delivery reference"]), reviewFields(["class", "who", "scope", "deliverable", "criteria", "pain", "value"].map((id) => [fieldName(id), id === "class" ? QUESTIONS.defining[0].options.find(([value]) => value === task.checks?.class)?.[1] || "Not defined — explain this gap in Verify" : task.checks?.[id] || "Not defined — explain this gap in Verify"])), el("p", { class: "field-hint" }, ["Verify delivery against these definitions; explain the actual outcome in Fit and the follow-up in Next."]));
     const agreementSummary = scopeSummary(task);
     if (agreementSummary.pending) $("move-context").append(el("p", { class: "scope-warning" }, [`${agreementSummary.label}. This reminder does not block delivery.`]));
-    const unfinished = project().tasks.filter((child) => child.parent_id === id && !["done", "archived"].includes(child.status));
+    const unfinished = project().tasks.filter((child) => child.parent_id === id && !["delivering", "archived"].includes(child.status));
     if (unfinished.length) $("move-context").append(el("p", { class: "field-hint" }, [`Unfinished subtasks: ${unfinished.map((child) => child.title).join(" · ")}. They follow the existing parent status rules; review their outcomes before delivering.`]));
   }
   const questions = moveQuestions(task, status, store.workflow, store.state.settings);
@@ -474,8 +475,8 @@ $("project-tabs").addEventListener("click", (event) => {
 // Keep the existing desktop gestures, but menus are now the primary visible route.
 $("project-tabs").addEventListener("dblclick", (event) => { if (event.target.closest('[aria-current="page"]')) openCreate("rename"); });
 $("project-tabs").addEventListener("contextmenu", (event) => { const tab = event.target.closest("[data-project-id]"); if (tab) { event.preventDefault(); currentId = tab.dataset.projectId; render(); $("project-menu-button").click(); } });
-$("toggle-backlog").addEventListener("click", () => { showBacklog = !showBacklog; remember(KEYS.backlog, showBacklog ? "open" : "closed"); if (!showBacklog && mobileStatus === "backlog") mobileStatus = "todo"; render(); });
-$("toggle-archive").addEventListener("click", () => { showArchived = !showArchived; remember(KEYS.archive, showArchived ? "open" : "closed"); if (!showArchived && mobileStatus === "archived") mobileStatus = "todo"; render(); });
+$("toggle-backlog").addEventListener("click", () => { showBacklog = !showBacklog; remember(KEYS.backlog, showBacklog ? "open" : "closed"); if (!showBacklog && mobileStatus === "backlog") mobileStatus = "defining"; render(); });
+$("toggle-archive").addEventListener("click", () => { showArchived = !showArchived; remember(KEYS.archive, showArchived ? "open" : "closed"); if (!showArchived && mobileStatus === "archived") mobileStatus = "defining"; render(); });
 $("mobile-status").addEventListener("change", (event) => { mobileStatus = event.target.value; remember(KEYS.status, mobileStatus); render(); });
 $("search-icon").append(icon("search", 15));
 $("today-icon").append(icon("sun", 18));

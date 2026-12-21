@@ -1,5 +1,7 @@
 # 项目看板 — 可复现需求说明
 
+> **状态统一（2026-12-21，优先于下文旧规则）：** Task 状态为 `backlog` / `defining` / `in_progress` / `blocked` / `delivering` / `archived`，与页面阶段名称一致。旧 `todo` / `doing` / `done` 及任务状态历史在加载时迁移，保留原有进度、父子关系与历史时间。Defining 离开前必须明确问题定义；Delivering 表示本人执行工作已完成，进入时进度自动为 100%，统计、逾期、Today 压力和 Gantt 均按 done 处理，但协作角色的验收可能仍在进行。Verify/Fit/Next 在 Delivering 中可继续填写，在进入 Archived 前检查，不再作为进入 Delivering 的前置条件。Archived 表示验收后关闭。`gate_mode=hover` 允许绕过必填检查；检查点验证填写内容，不自动判断外部团队是否批准。父子状态联动规则本轮不变。
+
 > **Milestone / Gantt revision 3 (2026-12-13):** 点击 milestone 信息块展开/收起关联任务，基础信息始终显示；Milestones / tasks 标题栏提供独立的 Manage 和 ＋，管理层内也可新增。右上角设置统一承载选任务、编辑、完成、显隐、历史及删除确认，内容在同一层切换，不叠加弹窗。关联任务按既有状态顺序、开始日期升序排列，父子成组、子任务缩进；子任务日期变化后父任务日期自动汇总为最早开始与最晚结束，进度不汇总。移除任务行 × 和手工排序箭头，拖到 Independent schedule 仅移除来源 milestone 关联，保留其他关联、任务及日期。
 
 > **Milestone / Gantt revision 2 (2026-12-13):** Gantt reads and edits task Start date / Due date directly; no new task date fields or separate Dates editor are used. Task pool reuses familiar status columns and whole draggable cards. Explicit milestone groups accept association-only drops; common-area drops open a chooser. Undated tasks display an honest today placeholder. Manage milestones handles Open/Completed, search and persisted show/hide; completion hides by default, with no prominent Cancel/Reopen actions. [Milestone planning](milestone-planning.md) and README are authoritative over older descriptions below. No cross-project overview is included.

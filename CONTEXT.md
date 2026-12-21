@@ -8,6 +8,14 @@ A personal workspace for executing tasks and planning key project outcomes.
 
 **Task**: A piece of work with an execution stage, completion progress and optional schedule.
 
+**Defining**: The stage for clarifying the problem, scope, deliverable, acceptance criteria and responsibility before execution starts.
+
+**In progress**: The stage in which the agreed work is being executed.
+
+**Delivering**: The task owner's execution work is complete and ready for delivery. It counts as done for workload statistics and timelines, with 100% execution progress; acceptance by collaborating roles may still be pending. Verify, Fit and Next support delivery reflection and acceptance follow-up.
+
+**Archived**: A task closed after acceptance, retained for history rather than daily execution.
+
 **Subtask**: A task contained by one parent task. Its milestone associations are independent; its schedule contributes to its parent's date range.
 
 **Milestone**: A key outcome with a target date and explicit achievement criteria. It is not a task or an execution stage.

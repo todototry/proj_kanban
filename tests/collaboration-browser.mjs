@@ -54,7 +54,7 @@ export async function runCollaborationChecks() {
   $("#detail-done").click(); await wait(() => !$("#task-detail").open);
   project = (await state()).projects[0]; let child = project.tasks.find((task) => task.id === "child");
   assert(child.stakeholders.length === 2 && child.scene_ids.length === 3 && child.stakeholders[0].reason.includes("Confirm scope"), "Multi-select communication and notes survive save and close");
-  assert(!project.tasks.find((task) => task.id === "todo").scene_ids?.length, "Subtask associations are not inherited by the parent");
+  assert(!project.tasks.find((task) => task.id === "defining").scene_ids?.length, "Subtask associations are not inherited by the parent");
   $("#view-board").click();
   assert($("#filter-panel").hidden && $("#perspective-filters").hidden && !$("#role-filter"), "Planning views have no permanent people/meeting/role filter rows");
   $("#toggle-filters").click();

@@ -4,8 +4,8 @@ import { dayNumber, dayString, shiftDay, scheduleOf, taskSchedule, planningOrder
 import { progressState } from "../static/js/workflow.mjs";
 import { taskPayload } from "../static/js/task-detail.mjs";
 
-const task = { id: "a", title: "A", status: "doing", started_at: "2026-12-10", deadline: "2026-12-15", progress: 40 };
-const project = { id: "p", tasks: [task, { id: "b", status: "todo" }, { id: "c", status: "archived", started_at: "2026-12-10", deadline: "2026-12-10" }, { ...task, id: "d" }], milestones: [
+const task = { id: "a", title: "A", status: "in_progress", started_at: "2026-12-10", deadline: "2026-12-15", progress: 40 };
+const project = { id: "p", tasks: [task, { id: "b", status: "defining" }, { id: "c", status: "archived", started_at: "2026-12-10", deadline: "2026-12-10" }, { ...task, id: "d" }], milestones: [
   { id: "m1", title: "First", status: "open", target_date: "2026-12-14", criteria: "Verified", task_ids: ["a", "b", "c"] },
   { id: "m2", title: "Second", status: "open", task_ids: ["a"] },
 ] };
@@ -52,13 +52,13 @@ test("projection keeps shared references, incomplete plans, archived filter and 
 });
 test("planning sorts status then start date, keeping families adjacent and source untouched", () => {
   const tasks = [
-    { id: "late", status: "doing", started_at: "2026-12-20" },
-    { id: "child-late", parent_id: "parent", status: "doing", started_at: "2026-12-18", deadline: "2026-12-22" },
-    { id: "unknown", status: "todo" },
-    { id: "parent", status: "doing", started_at: "2026-12-25", deadline: "2026-12-26" },
-    { id: "child-early", parent_id: "parent", status: "doing", started_at: "2026-12-10", deadline: "2026-12-12" },
+    { id: "late", status: "in_progress", started_at: "2026-12-20" },
+    { id: "child-late", parent_id: "parent", status: "in_progress", started_at: "2026-12-18", deadline: "2026-12-22" },
+    { id: "unknown", status: "defining" },
+    { id: "parent", status: "in_progress", started_at: "2026-12-25", deadline: "2026-12-26" },
+    { id: "child-early", parent_id: "parent", status: "in_progress", started_at: "2026-12-10", deadline: "2026-12-12" },
     { id: "first", status: "backlog" },
-    { id: "defined", status: "todo", started_at: "2026-12-12" },
+    { id: "defined", status: "defining", started_at: "2026-12-12" },
   ];
   const p = { tasks }, before = structuredClone(p);
   assert.deepEqual(planningOrder(tasks, p).map((t) => t.id), ["first", "defined", "unknown", "parent", "child-early", "child-late", "late"]);
@@ -68,7 +68,7 @@ test("planning sorts status then start date, keeping families adjacent and sourc
   assert.deepEqual(planningOrder(tasks.filter((t) => t.id !== "parent"), p).map((t) => t.id), ["first", "defined", "unknown", "child-early", "child-late", "late"]);
 });
 test("parent envelopes include filtered or separately associated children without inventing missing dates", () => {
-  const parent = { id: "parent", status: "doing" }, child = { id: "child", parent_id: "parent", deadline: "2026-12-20" };
+  const parent = { id: "parent", status: "in_progress" }, child = { id: "child", parent_id: "parent", deadline: "2026-12-20" };
   const p = { tasks: [parent, child] };
   assert.deepEqual(taskSchedule(parent, p), { ...parent, started_at: null, deadline: "2026-12-20" });
   assert.equal(taskSchedule(child, p), child);

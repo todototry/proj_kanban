@@ -34,9 +34,9 @@ export function registerGanttTests(test, assert, equal) {
     const previousCompact = localStorage.getItem("proj_kanban_gantt_compact"); localStorage.setItem("proj_kanban_gantt_compact", "true");
     const today = localDay();
     const project = { id: "gantt-dom", name: "Planning", tasks: [
-      { id: "g-a", title: "Shared parent", status: "doing", parent_id: null, progress: 40, started_at: today, deadline: shiftDay(today, 3) },
-      { id: "g-b", title: "Undated child", status: "doing", parent_id: "g-a", progress: 0 },
-      { id: "g-c", title: "Independent task", status: "done", progress: 100, started_at: today, deadline: today },
+      { id: "g-a", title: "Shared parent", status: "in_progress", parent_id: null, progress: 40, started_at: today, deadline: shiftDay(today, 3) },
+      { id: "g-b", title: "Undated child", status: "in_progress", parent_id: "g-a", progress: 0 },
+      { id: "g-c", title: "Independent task", status: "delivering", progress: 100, started_at: today, deadline: today },
     ], milestones: [
       { id: "g-m1", title: "Release ready", status: "open", hidden: false, target_date: shiftDay(today, 2), criteria: "Verified", task_ids: ["g-a", "g-b"], action_log: [] },
       { id: "g-m2", title: "Demo ready", status: "open", hidden: false, target_date: shiftDay(today, 5), criteria: "Demo verified", task_ids: ["g-a"], action_log: [] },
@@ -340,7 +340,7 @@ export function registerGanttTests(test, assert, equal) {
     const s = setup();
     try {
       s.project.tasks[1].started_at = localDay(); s.project.tasks[1].deadline = shiftDay(localDay(), 3);
-      s.project.tasks.push({ id: "g-d", title: "Earlier predecessor", status: "todo", started_at: localDay(), deadline: localDay() });
+      s.project.tasks.push({ id: "g-d", title: "Earlier predecessor", status: "defining", started_at: localDay(), deadline: localDay() });
       Object.assign(s.project.tasks[2], { started_at: shiftDay(localDay(), 2), deadline: shiftDay(localDay(), 5), predecessor_ids: ["g-a", "g-d"] });
       s.ui.render({ project: s.project, filters: {} });
       const lines = [...s.host.querySelectorAll(".gantt-dependency-line")]; equal(lines.length, 2);
@@ -531,7 +531,7 @@ export function registerGanttTests(test, assert, equal) {
     try {
       let state = await request("/api/projects", "POST", { name: "Dependency persistence checks" }); projectId = state.projects.at(-1).id;
       for (const [title, deadline] of [["Predecessor", shiftDay(localDay(), 4)], ["Dependent long title with fixed completion", shiftDay(localDay(), 1)]]) {
-        state = await request("/api/tasks", "POST", { project_id: projectId, title, status: "todo", started_at: localDay(), deadline, progress: 37 });
+        state = await request("/api/tasks", "POST", { project_id: projectId, title, status: "defining", started_at: localDay(), deadline, progress: 37 });
       }
       const [predecessor, dependent] = state.projects.find((p) => p.id === projectId).tasks;
       localStorage.setItem(keys[0], projectId); localStorage.setItem(keys[1], "gantt");
@@ -545,7 +545,7 @@ export function registerGanttTests(test, assert, equal) {
       state = await request("/api/state"); const saved = state.projects.find((p) => p.id === projectId).tasks.find((t) => t.id === dependent.id);
       equal(saved.predecessor_ids, [predecessor.id]);
       equal(saved.started_at, shiftDay(localDay(), 5)); equal(saved.deadline, shiftDay(localDay(), 6));
-      equal(saved.progress, 37); equal(saved.status, "todo");
+      equal(saved.progress, 37); equal(saved.status, "defining");
       assert(!saved.action_log.some((row) => ["predecessor_ids", "Dependency scheduling"].includes(row.field_name)), "Dependencies persist without operation log noise");
       assert(saved.action_log.some((row) => row.field_name === "deadline"), "Ordinary date history is retained");
       frame.contentWindow.location.reload(); await new Promise((resolve) => frame.addEventListener("load", resolve, { once: true })); doc = frame.contentDocument;
@@ -575,7 +575,7 @@ export function registerGanttTests(test, assert, equal) {
     try {
       let state = await request("/api/projects", "POST", { name: "Gantt revision-2 checks" }); projectId = state.projects.at(-1).id;
       const originalDates = { started_at: shiftDay(localDay(), -2), deadline: shiftDay(localDay(), 3) };
-      state = await request("/api/tasks", "POST", { project_id: projectId, title: "One shared task", status: "doing", ...originalDates });
+      state = await request("/api/tasks", "POST", { project_id: projectId, title: "One shared task", status: "in_progress", ...originalDates });
       const taskId = state.projects.find((p) => p.id === projectId).tasks.at(-1).id;
       state = await request("/api/tasks", "POST", { project_id: projectId, title: "Undated idea", status: "backlog" });
       const undatedId = state.projects.find((p) => p.id === projectId).tasks.at(-1).id;

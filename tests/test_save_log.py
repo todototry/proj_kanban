@@ -32,7 +32,7 @@ class SaveLogTests(unittest.TestCase):
                                     "id": "t1",
                                     "title": "Old",
                                     "description": "",
-                                    "status": "doing",
+                                    "status": "in_progress",
                                     "stress_type": "normal",
                                     "stress_score": 5,
                                     "priority": 2,
@@ -77,7 +77,7 @@ class SaveLogTests(unittest.TestCase):
         committed = self.patch(
             {
                 "title": "Final",
-                "description": "done",
+                "description": "delivering",
                 "checks": {"ship": "sent"},
                 "record_log": True,
                 "log_origin": {
@@ -92,7 +92,7 @@ class SaveLogTests(unittest.TestCase):
         rows = {(row["field_name"], row["origin_state"], row["new_state"]) for row in task["action_log"]}
         self.assertEqual(
             rows,
-            {("title", "Old", "Final"), ("description", "", "done"), ("ship", "keep", "sent")},
+            {("title", "Old", "Final"), ("description", "", "delivering"), ("ship", "keep", "sent")},
         )
         self.assertNotIn("log_origin", task)
 

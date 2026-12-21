@@ -52,8 +52,8 @@ class MilestoneTests(unittest.TestCase):
         main.BACKUP_DIR = Path(self.temp.name) / "backups"
         main.DATA_PATH.write_text(json.dumps({"projects": [
             {"id": "p", "name": "Project", "tasks": [
-                {"id": "parent", "title": "Parent", "status": "doing", "progress": 70, "parent_id": None, "started_at": "2026-12-01", "deadline": "2026-12-10", "custom": "keep", "sort_order": 7},
-                {"id": "child", "title": "Child", "status": "doing", "parent_id": "parent", "progress": 20},
+                {"id": "parent", "title": "Parent", "status": "in_progress", "progress": 70, "parent_id": None, "started_at": "2026-12-01", "deadline": "2026-12-10", "custom": "keep", "sort_order": 7},
+                {"id": "child", "title": "Child", "status": "in_progress", "parent_id": "parent", "progress": 20},
             ], "plate": {"closed": False, "entries": [{"task_id": "child", "active": True, "bandwidth": 2}], "reviews": []}},
             {"id": "q", "name": "Other", "tasks": [{"id": "other", "title": "Other", "status": "backlog"}]},
         ]}), encoding="utf-8")
@@ -104,10 +104,10 @@ class MilestoneTests(unittest.TestCase):
 
     def test_reparenting_updates_both_date_envelopes_without_changing_child_dates(self):
         main.patch_task("child", main.TaskPatch(started_at="2026-12-03", deadline="2026-12-10"))
-        state = main.create_task(main.TaskIn(project_id="p", title="Other parent", status="doing"))
+        state = main.create_task(main.TaskIn(project_id="p", title="Other parent", status="in_progress"))
         other_id = state["projects"][0]["tasks"][-1]["id"]
         state = main.create_task(main.TaskIn(project_id="p", title="Remaining child", parent_id="parent", started_at="2026-12-12", deadline="2026-12-20"))
-        state = main.move_task("child", "doing", other_id, 0)
+        state = main.move_task("child", "in_progress", other_id, 0)
         tasks = {task["id"]: task for task in state["projects"][0]["tasks"]}
         self.assertEqual((tasks["parent"]["started_at"], tasks["parent"]["deadline"]), ("2026-12-12", "2026-12-20"))
         self.assertEqual((tasks[other_id]["started_at"], tasks[other_id]["deadline"]), ("2026-12-03", "2026-12-10"))
@@ -185,7 +185,7 @@ class MilestoneTests(unittest.TestCase):
         main.update_state(lambda data: data["projects"][0]["tasks"][0].pop("started_at"))
         state = main.patch_task("parent", main.TaskPatch(deadline="2026-12-16", record_log=True))
         self.assertNotIn("started_at", state["projects"][0]["tasks"][0])
-        self.assertEqual(state["projects"][0]["tasks"][0]["status"], "doing")
+        self.assertEqual(state["projects"][0]["tasks"][0]["status"], "in_progress")
 
     def test_bad_calendar_dates_and_reversed_creation_are_rejected(self):
         for day in ["2026-02-30", "2026-13-01", "not-a-date", "0000-01-01"]:
@@ -232,14 +232,14 @@ class MilestoneTests(unittest.TestCase):
     def test_no_second_task_date_schema_and_old_fields_are_removed_safely(self):
         for body in [{"planned_start": "2026-12-01"}, {"planned_end": None}]:
             self.assertEqual(self.client.patch("/api/tasks/parent", json=body).status_code, 422)
-        task = {"id": "legacy", "status": "doing", "progress": 0, "started_at": "2026-12-01", "deadline": "2026-12-10", "planned_start": "2026-12-03", "planned_end": "2026-12-20"}
+        task = {"id": "legacy", "status": "in_progress", "progress": 0, "started_at": "2026-12-01", "deadline": "2026-12-10", "planned_start": "2026-12-03", "planned_end": "2026-12-20"}
         main.migrate_task(task)
         self.assertEqual(task["started_at"], "2026-12-01")
         self.assertEqual(task["deadline"], "2026-12-10")
         self.assertNotIn("planned_start", task)
         self.assertNotIn("planned_end", task)
         self.assertTrue(any(row["origin_state"] == "2026-12-20" for row in task["action_log"]))
-        empty = {"status": "todo", "planned_start": "2026-12-01", "planned_end": "2026-12-10"}
+        empty = {"status": "defining", "planned_start": "2026-12-01", "planned_end": "2026-12-10"}
         main.migrate_task(empty)
         self.assertEqual((empty["started_at"], empty["deadline"]), ("2026-12-01", "2026-12-10"))
 

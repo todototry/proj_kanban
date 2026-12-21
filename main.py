@@ -27,7 +27,8 @@ BACKUP_DIR = ROOT / "backups"
 INDEX = ROOT / "static" / "index.html"
 LOCK = threading.Lock()
 
-Status = Literal["backlog", "todo", "doing", "blocked", "done", "archived"]
+Status = Literal["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]
+LEGACY_TASK_STATUSES = {"todo": "defining", "doing": "in_progress", "done": "delivering"}
 Kind = Literal["normal", "challenge", "unclear", "align", "wait", "at-risk"]
 KIND_ALIAS = {
     "normal": "normal",
@@ -351,6 +352,19 @@ def task_stress(task: dict) -> int:
 
 def migrate_task(task: dict) -> bool:
     changed = bool(remove_dependency_history(task))
+    # Rename stages without changing task identity, percentages or history dates.
+    status = task.get("status")
+    if status in LEGACY_TASK_STATUSES:
+        task["status"] = LEGACY_TASK_STATUSES[status]
+        changed = True
+    for row in task.get("action_log", []):
+        if not isinstance(row, dict) or row.get("field_name") != "status":
+            continue
+        for key in ("origin_state", "new_state"):
+            value = row.get(key)
+            if value in LEGACY_TASK_STATUSES:
+                row[key] = LEGACY_TASK_STATUSES[value]
+                changed = True
     # Revision-1 planning fields are retired. Keep existing task dates authoritative.
     for old_key, key in (("planned_start", "started_at"), ("planned_end", "deadline")):
         if old_key not in task:
@@ -381,7 +395,7 @@ def migrate_task(task: dict) -> bool:
             )
             changed = True
     if "progress" not in task:
-        task["progress"] = 100 if task.get("status") in ("done", "archived") else 0
+        task["progress"] = 100 if task.get("status") in ("delivering", "archived") else 0
         changed = True
     raw = task.get("stress_type")
     if raw in ("hindrance", "阻碍性"):
@@ -434,8 +448,8 @@ def migrate_state(data: dict) -> bool:
 
 
 def ensure_archive(current: str | None, new_status: str | None) -> None:
-    if new_status == "archived" and current not in ("done", "archived"):
-        raise HTTPException(status_code=400, detail="Only a Deliver task can be archived")
+    if new_status == "archived" and current not in ("delivering", "archived"):
+        raise HTTPException(status_code=400, detail="Only a Delivering task can be archived")
 
 
 def parent_of(task: dict) -> str | None:
@@ -451,7 +465,7 @@ def direct_children(tasks: list[dict], task_id: str) -> list[dict]:
 
 def mark_updated(task: dict, stamp: str) -> None:
     task["updated_at"] = stamp
-    if task.get("status") == "doing" and not task.get("started_at"):
+    if task.get("status") == "in_progress" and not task.get("started_at"):
         task["started_at"] = today_iso()
 
 
@@ -476,7 +490,7 @@ def ordered_siblings(
     ]
     legacy = [task for task in group if task not in explicit]
     explicit.sort(key=lambda task: task["sort_order"])
-    if status in ("done", "archived"):
+    if status in ("delivering", "archived"):
         legacy.sort(key=lambda task: str(task.get("updated_at") or ""), reverse=True)
     else:
         legacy.sort(key=lambda task: (
@@ -506,19 +520,19 @@ def require_level_one(tasks: list[dict], parent_id: str) -> dict:
 
 CHECK_FIELDS = {
     "backlog": ("pain", "value"),
-    "todo": ("class", "scope", "deliverable", "criteria", "who"),
-    "doing": ("ship", "approach", "find", "risk"),
+    "defining": ("class", "scope", "deliverable", "criteria", "who"),
+    "in_progress": ("ship", "approach", "find", "risk"),
     "blocked": ("stuck", "wait", "when"),
-    "done": ("verify", "fit", "next"),
+    "delivering": ("verify", "fit", "next"),
 }
 REQUIRED_CHECKS = {
     "backlog": ("pain", "value"),
-    "todo": ("class", "who", "scope", "deliverable", "criteria"),
-    "doing": ("ship", "approach"),
+    "defining": ("class", "who", "scope", "deliverable", "criteria"),
+    "in_progress": ("ship", "approach"),
     "blocked": ("stuck", "wait", "when"),
-    "done": ("verify", "fit", "next"),
+    "delivering": ("verify", "fit", "next"),
 }
-EXIT_REVIEWS = {"doing": ("find", "risk")}
+EXIT_REVIEWS = {"in_progress": ("find", "risk")}
 LEGACY_CHECKS = {
     "keep", "finish", "time", "check", "sent",
     "what", "importance", "capacity", "resources",
@@ -529,15 +543,15 @@ CHOICES = {
     "class": {"idea", "suggestion", "decided"},
     "check": {"yes", "no"},
 }
-FLOW = ("backlog", "todo", "doing", "blocked", "done", "archived")
-NORMAL_FLOW = ("backlog", "todo", "doing", "done", "archived")
+FLOW = ("backlog", "defining", "in_progress", "blocked", "delivering", "archived")
+NORMAL_FLOW = ("backlog", "defining", "in_progress", "delivering", "archived")
 TRANSITIONS = {
-    "backlog": {"todo"},
-    "todo": {"backlog", "doing", "blocked"},
-    "doing": {"todo", "blocked", "done"},
-    "blocked": {"backlog", "todo", "doing", "done"},
-    "done": {"doing", "blocked", "archived"},
-    "archived": {"done", "blocked"},
+    "backlog": {"defining"},
+    "defining": {"backlog", "in_progress", "blocked"},
+    "in_progress": {"defining", "blocked", "delivering"},
+    "blocked": {"backlog", "defining", "in_progress", "delivering"},
+    "delivering": {"in_progress", "blocked", "archived"},
+    "archived": {"delivering", "blocked"},
 }
 
 
@@ -586,7 +600,7 @@ def ensure_stage(task: dict, new_status: str, enforce: bool = True) -> None:
     if new_status not in TRANSITIONS.get(current, set()):
         raise HTTPException(status_code=400, detail="This transition is not available; use the next workflow step")
     returning = (
-        current == "blocked" and new_status in {"backlog", "todo", "doing"}
+        current == "blocked" and new_status in {"backlog", "defining", "in_progress"}
     ) or (
         current in NORMAL_FLOW and new_status in NORMAL_FLOW
         and NORMAL_FLOW.index(new_status) < NORMAL_FLOW.index(current)
@@ -597,10 +611,16 @@ def ensure_stage(task: dict, new_status: str, enforce: bool = True) -> None:
     if current == "backlog" and any(not str(checks.get(key) or "").strip() for key in REQUIRED_CHECKS["backlog"]):
         raise HTTPException(status_code=400, detail="Answer this column before leaving it")
     needed = REQUIRED_CHECKS.get(new_status, ())
-    if current == "todo":
-        needed += REQUIRED_CHECKS["todo"]
-    if current == "doing" and new_status in ("blocked", "done"):
-        needed += EXIT_REVIEWS["doing"]
+    if current == "defining":
+        needed += REQUIRED_CHECKS["defining"]
+    # Execution is complete on entry to Delivering; acceptance is reviewed
+    # before archiving. Hover mode still bypasses these checks above.
+    if new_status == "delivering":
+        needed = ()
+    if current == "delivering" and new_status == "archived":
+        needed += REQUIRED_CHECKS["delivering"]
+    if current == "in_progress" and new_status in ("blocked", "delivering"):
+        needed += EXIT_REVIEWS["in_progress"]
     missing = [key for key in dict.fromkeys(needed) if not valid_check(key, checks.get(key))]
     if missing:
         labels = {"class": "Decide", "who": "Who", "wait": "Dependency", "when": "Follow-up"}
@@ -829,7 +849,7 @@ def assign_place(
 ) -> None:
     if parent_id == task.get("id"):
         raise HTTPException(status_code=400, detail="A task cannot contain itself")
-    finishing = new_status == "done" and task.get("status") != "done"
+    finishing = new_status == "delivering" and task.get("status") != "delivering"
     ensure_stage(task, new_status, enforce)
     when = human_now()
     if parent_id:
@@ -859,7 +879,7 @@ def assign_place(
         task["progress"] = 100
     mark_updated(task, stamp)
     for child in direct_children(tasks, task["id"]):
-        child_finishing = new_status == "done" and child.get("status") != "done"
+        child_finishing = new_status == "delivering" and child.get("status") != "delivering"
         log_change(child, "status", child.get("status"), new_status, when)
         child["status"] = new_status
         if child_finishing:
@@ -880,7 +900,7 @@ def week_stats(tasks: list[dict]) -> dict:
             continue
         if day >= start:
             week.append(task)
-    open_tasks = [task for task in tasks if task.get("status") not in ("done", "archived")]
+    open_tasks = [task for task in tasks if task.get("status") not in ("delivering", "archived")]
     blocked = sum(1 for task in open_tasks if task.get("status") == "blocked")
     if open_tasks:
         avg = round(sum(task_stress(task) for task in open_tasks) / len(open_tasks), 1)
@@ -1482,15 +1502,15 @@ def create_task(body: TaskIn) -> dict:
         parent_id = body.parent_id
         if parent_id:
             parent = require_level_one(project["tasks"], parent_id)
-            if parent.get("status") not in ("todo", "doing", "blocked", "done"):
-                raise HTTPException(status_code=400, detail="Subtasks can be created in Define, In progress, Blocked or Deliver")
+            if parent.get("status") not in ("defining", "in_progress", "blocked", "delivering"):
+                raise HTTPException(status_code=400, detail="Subtasks can be created in Defining, In progress, Blocked or Delivering")
             status = parent["status"]
         else:
             status = body.status
             ensure_archive(None, status)
         stamp = now_iso()
         started = body.started_at
-        if status == "doing" and not started:
+        if status == "in_progress" and not started:
             started = today_iso()
         task = {
             "id": new_id("t", collect_ids(data)),
@@ -1503,7 +1523,7 @@ def create_task(body: TaskIn) -> dict:
             "stress_score": body.stress_score,
             "block_reason": body.block_reason,
             "priority": body.priority,
-            "progress": 100 if status in ("done", "archived") else body.progress,
+            "progress": 100 if status in ("delivering", "archived") else body.progress,
             "parent_id": parent_id,
             "estimate_hours": body.estimate_hours,
             "started_at": started,
@@ -1553,7 +1573,7 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
         if dates_changed and proposed_start and proposed_end and proposed_end < proposed_start:
             raise HTTPException(status_code=400, detail="Due date must be on or after Start date")
         status_changes = "status" in changes and changes["status"] != task.get("status")
-        if status_changes and changes["status"] == "done":
+        if status_changes and changes["status"] == "delivering":
             changes["progress"] = 100
         if status_changes:
             proposed = {**task, "checks": {**(task.get("checks") or {}), **(changes.get("checks") or {})}}
@@ -1587,14 +1607,14 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
         stamp = now_iso()
         task["updated_at"] = stamp
         date_only = bool(changes) and set(changes).issubset({"started_at", "deadline"})
-        if task.get("status") == "doing" and not task.get("started_at") and "started_at" not in changes and not date_only:
+        if task.get("status") == "in_progress" and not task.get("started_at") and "started_at" not in changes and not date_only:
             task["started_at"] = today_iso()
         if status_changes:
             for child in direct_children(_project["tasks"], task["id"]):
                 if record_log:
                     log_change(child, "status", child.get("status"), task["status"], when)
                 child["status"] = task["status"]
-                if task["status"] == "done":
+                if task["status"] == "delivering":
                     log_change(child, "progress", child.get("progress", 0), 100, when)
                     child["progress"] = 100
                 mark_updated(child, stamp)

@@ -11,14 +11,14 @@ import { registerGanttTests } from "./gantt-browser.mjs?v=task-milestone-links";
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 const rules = {
-  normal_flow: ["backlog", "todo", "doing", "done", "archived"],
-  transitions: { backlog: ["todo"], todo: ["backlog", "doing", "blocked"], doing: ["todo", "blocked", "done"], blocked: ["backlog", "todo", "doing", "done"], done: ["doing", "blocked", "archived"], archived: ["done", "blocked"] },
+  normal_flow: ["backlog", "defining", "in_progress", "delivering", "archived"],
+  transitions: { backlog: ["defining"], defining: ["backlog", "in_progress", "blocked"], in_progress: ["defining", "blocked", "delivering"], blocked: ["backlog", "defining", "in_progress", "delivering"], delivering: ["in_progress", "blocked", "archived"], archived: ["delivering", "blocked"] },
   check_fields: Object.fromEntries(Object.entries(QUESTIONS).map(([status, questions]) => [status, questions.map((item) => item.id)])),
 };
 const initial = {
   id: "test", name: "DOM checks", tasks: [
-    { id: "a", title: "A task", status: "doing", priority: 2, stress_type: "challenge", checks: { ship: "Keep this note" } },
-    { id: "b", title: "Another task", status: "todo", priority: 2, stress_type: "normal", checks: { class: "decided" } },
+    { id: "a", title: "A task", status: "in_progress", priority: 2, stress_type: "challenge", checks: { ship: "Keep this note" } },
+    { id: "b", title: "Another task", status: "defining", priority: 2, stress_type: "normal", checks: { class: "decided" } },
   ], plate: { closed: false, entries: [{ task_id: "a", active: true }] },
 };
 const boardNode = document.getElementById("board"), todayList = document.getElementById("today-list"), todayPanel = document.getElementById("today-panel");
@@ -27,7 +27,7 @@ let drops = [], errors = [], project, todayActions = [], opened = [], subtaskAct
 const board = createBoard({ board: boardNode, todayList, todayPanel, onOpen: (id, options) => opened.push({ id, ...options }), onMenu() {}, onAdd() {}, onSubtask: (id) => subtaskActions.push(id), onToday: (id, add) => todayActions.push({ id, add }), onDrop: (plan) => drops.push(plan), onError: (error) => errors.push(error) });
 function render(next = structuredClone(initial)) {
   project = next; drops = []; errors = [];
-  board.render({ project, rules, filters: { query: "", priority: "" }, showBacklog: false, showArchived: false, mobileStatus: "todo" });
+  board.render({ project, rules, filters: { query: "", priority: "" }, showBacklog: false, showArchived: false, mobileStatus: "defining" });
 }
 function drag(source, target) {
   const dataTransfer = new DataTransfer();
@@ -61,7 +61,7 @@ test("Stakeholder card previews keep names, roles and complete notes separate wi
   const host = el("div"), today = el("div"), panel = el("section"), opened = [];
   panel.append(today);
   const local = createBoard({ board: host, todayList: today, todayPanel: panel, onOpen: (id) => opened.push(id), onMenu() {}, onDrop() {}, onAdd() {}, onError() {} });
-  local.render({ project: { ...initial, stakeholders: options.stakeholders, tasks: [task] }, rules, filters: { stakeholder: ["alice"] }, stakeholderIds: ["alice"], showBacklog: false, showArchived: false, mobileStatus: "doing" });
+  local.render({ project: { ...initial, stakeholders: options.stakeholders, tasks: [task] }, rules, filters: { stakeholder: ["alice"] }, stakeholderIds: ["alice"], showBacklog: false, showArchived: false, mobileStatus: "in_progress" });
   host.querySelector(".card-communication-note").click();
   equal(opened, [task.id]);
   assert(!today.querySelector(".card-communications"), "Today remains unchanged");
@@ -72,7 +72,7 @@ test("Selected communication tags and task choices have a dark fill, white text 
   const tags = el("div", { class: "collaboration-tags" }, [selected, unselected]);
   const priority = choiceField("Priority", "test-priority", PRIORITIES, 1);
   const attention = choiceField("Attention", "test-attention", KINDS, "align");
-  const decide = questionField(QUESTIONS.todo[0], "idea");
+  const decide = questionField(QUESTIONS.defining[0], "idea");
   const host = el("div", {}, [tags, priority, attention, decide]); document.body.append(host);
   try {
     const contrast = (color) => {
@@ -208,15 +208,15 @@ test("project tabs drag without switching selection, clean up and support keyboa
 test("global filters apply to board and Today and expand matching subtasks", () => {
   const next = structuredClone(initial);
   next.tasks[0].stress_score = 2;
-  next.tasks.push({ id: "child", parent_id: "a", title: "Clarify requirements", status: "doing", priority: 0, stress_type: "unclear", stress_score: 9, checks: {}, agreement_pending: { id: "revision" } });
+  next.tasks.push({ id: "child", parent_id: "a", title: "Clarify requirements", status: "in_progress", priority: 0, stress_type: "unclear", stress_score: 9, checks: {}, agreement_pending: { id: "revision" } });
   next.plate.entries = [{ task_id: "child", active: true }];
-  board.render({ project: next, rules, filters: { query: "", priority: "", stress: "high-plus", attention: "unclear", scope: "pending" }, showBacklog: false, showArchived: false, mobileStatus: "doing" });
+  board.render({ project: next, rules, filters: { query: "", priority: "", stress: "high-plus", attention: "unclear", scope: "pending" }, showBacklog: false, showArchived: false, mobileStatus: "in_progress" });
   assert(card("a"), "A nonmatching parent stays as context");
   assert(card("child"), "Matching child is visible");
   assert(!card("child").closest(".children").hidden, "Matching children expand without a search term");
   assert(!card("b"), "Nonmatching task stays hidden");
-  equal(zone("doing").querySelector(".small-count").textContent, "2/2");
-  equal(zone("doing", "today").querySelectorAll(".card").length, 1);
+  equal(zone("in_progress").querySelector(".small-count").textContent, "2/2");
+  equal(zone("in_progress", "today").querySelectorAll(".card").length, 1);
   equal(card("child", "today").querySelector(".hold-mark").textContent, "Unclear");
   equal(next.tasks[0].stress_score, 2);
   render();
@@ -240,21 +240,21 @@ function hoverPreview(node, options = {}) {
 test("four stage headers show stress bars, ratios and hover details, including Deliver and Today", () => {
   const next = structuredClone(initial);
   next.tasks[0].stress_score = 6;
-  next.tasks.push({ id: "delivered", title: "Delivered task", status: "done", stress_score: 10, checks: {} });
+  next.tasks.push({ id: "delivered", title: "Delivered task", status: "delivering", stress_score: 10, checks: {} });
   next.plate.entries.push({ task_id: "delivered", active: true });
   render(next);
   for (const source of ["board", "today"]) {
-    for (const status of ["todo", "doing", "blocked", "done"]) {
+    for (const status of ["defining", "in_progress", "blocked", "delivering"]) {
       const summary = zone(status, source).querySelector(".column-head .column-stress");
       assert(summary, `Missing stress summary: ${source}/${status}`);
       equal(summary.querySelectorAll(".stress-segment").length, 4);
       const distribution = JSON.parse(summary.dataset.previewStress);
       equal(distribution.rows.reduce((total, row) => total + row.count, 0), distribution.total);
       if (!distribution.total) assert(distribution.rows.every((row) => row.percent === 0), "Empty distributions show zero shares");
-      equal(summary.querySelector(".stress-ratio").textContent, status === "done" || status === "doing" ? "1/1" : source === "board" && status === "todo" ? "0/1" : "0/0");
+      equal(summary.querySelector(".stress-ratio").textContent, status === "delivering" || status === "in_progress" ? "1/1" : source === "board" && status === "defining" ? "0/1" : "0/0");
     }
   }
-  const summary = zone("done").querySelector(".column-stress");
+  const summary = zone("delivering").querySelector(".column-stress");
   hoverPreview(summary, { clientX: 100, clientY: 20 });
   const tooltip = document.getElementById("check-tooltip");
   equal(tooltip.querySelectorAll(".stress-tooltip-row").length, 4);
@@ -266,13 +266,13 @@ test("four stage headers show stress bars, ratios and hover details, including D
   assert(!tooltip.textContent.includes("9–10") && !tooltip.textContent.includes("Average"), "Main bar omits score explanations");
   assert(tooltip.style.visibility === "visible", "Top-edge headers keep their tooltip visible");
   tooltips.hide();
-  board.render({ project: next, rules, filters: { query: "No match", priority: "" }, showBacklog: true, showArchived: true, mobileStatus: "todo" });
-  equal(zone("doing").querySelector(".stress-ratio").textContent, "1/1");
+  board.render({ project: next, rules, filters: { query: "No match", priority: "" }, showBacklog: true, showArchived: true, mobileStatus: "defining" });
+  equal(zone("in_progress").querySelector(".stress-ratio").textContent, "1/1");
   assert(!zone("backlog").querySelector(".column-stress") && !zone("archived").querySelector(".column-stress"), "Only requested stages show stress");
 });
 
 test("Subtask shortcuts cover four stages, including Today, without opening details", () => {
-  for (const status of ["todo", "doing", "blocked", "done"]) {
+  for (const status of ["defining", "in_progress", "blocked", "delivering"]) {
     const task = { id: "parent", title: "Parent", status, checks: {} };
     for (const today of [false, true]) {
       const node = cardView(task, { today, rules });
@@ -295,7 +295,7 @@ test("Subtask shortcuts cover four stages, including Today, without opening deta
 
 test("Scope notices share one card rule on the board and Today and open the agreement", () => {
   for (const today of [false, true]) {
-    const task = { id: "scope-card", title: "Scope card", status: "doing", checks: {}, scope_pending: { id: "pending" } };
+    const task = { id: "scope-card", title: "Scope card", status: "in_progress", checks: {}, scope_pending: { id: "pending" } };
     const pending = cardView(task, { today, rules });
     equal(pending.querySelectorAll(".card-scope").length, 1);
     equal(pending.querySelector(".card-scope").textContent, "Work agreement · Awaiting alignment");
@@ -346,16 +346,16 @@ test("Real UI: menus and top-right shortcuts create children in every supported 
     let state = await request("/api/projects", "POST", { name: "Subtask entry checks" });
     projectId = state.projects.at(-1).id;
     const parents = [];
-    for (const status of ["todo", "doing", "blocked", "done"]) {
+    for (const status of ["defining", "in_progress", "blocked", "delivering"]) {
       const next = await request("/api/tasks", "POST", { project_id: projectId, title: `Parent ${status}`, status });
       parents.push(next.projects.find((item) => item.id === projectId).tasks.at(-1));
       await request("/api/tasks", "POST", { project_id: projectId, title: `Peer ${status}`, status });
     }
     let archivedId;
     for (const title of ["Archived one", "Archived two"]) {
-      const next = await request("/api/tasks", "POST", { project_id: projectId, title, status: "done" });
+      const next = await request("/api/tasks", "POST", { project_id: projectId, title, status: "delivering" });
       const id = next.projects.find((item) => item.id === projectId).tasks.at(-1).id;
-      await request(`/api/tasks/${id}/move?new_status=archived`, "POST", {});
+      await request(`/api/tasks/${id}/move?new_status=archived`, "POST", { checks: { verify: "Accepted", fit: "Meets value", next: "No follow-up needed" } });
       archivedId = id;
     }
     localStorage.setItem("proj_kanban_project", projectId);
@@ -383,7 +383,7 @@ test("Real UI: menus and top-right shortcuts create children in every supported 
       doc.getElementById("create-dialog").close();
       doc.querySelector(`${selector} [data-action="add-subtask"]`).click();
       assert(doc.getElementById("create-dialog").open, "Shortcut opens creation, not details");
-      assert(doc.getElementById("create-note").textContent.includes({ todo: "Defining", doing: "In progress", blocked: "Blocked", done: "Delivering" }[parent.status]), "Creation note matches the parent stage");
+      assert(doc.getElementById("create-note").textContent.includes({ defining: "Defining", in_progress: "In progress", blocked: "Blocked", delivering: "Delivering" }[parent.status]), "Creation note matches the parent stage");
       doc.getElementById("create-name").value = `Child ${parent.status}`;
       doc.getElementById("create-form").requestSubmit();
       await wait(() => !doc.getElementById("create-dialog").open);
@@ -468,7 +468,7 @@ test("With a stale dependency cached, the real app loads and Today drops work", 
     equal(doc.getElementById("today-form").elements.bandwidth.value, "");
     doc.getElementById("today-dialog").close();
 
-    drop(doc.querySelector('[data-drop-zone="today"][data-status="todo"]'));
+    drop(doc.querySelector('[data-drop-zone="today"][data-status="defining"]'));
     await wait(() => doc.getElementById("move-dialog").open);
     equal(doc.getElementById("move-title").textContent, doc.querySelector('.card[data-task-id="backlog"] .card-title').textContent);
     assert(doc.getElementById("move-note").hidden, "A regular move needs no waiting-for-confirmation note");
@@ -481,7 +481,7 @@ test("With a stale dependency cached, the real app loads and Today drops work", 
     await wait(() => !doc.getElementById("today-dialog").open);
     const planned = doc.querySelector('.card[data-task-id="backlog"][data-source="today"]');
     assert(planned, "Confirmed task must appear in Today");
-    equal(planned.closest("[data-status]").dataset.status, "todo");
+    equal(planned.closest("[data-status]").dataset.status, "defining");
     assert(planned.textContent.includes("1.5h"), "Today must show the saved allocation");
     assert(doc.getElementById("message").hidden, "Confirmed drop must not show an error");
   } finally {
@@ -525,7 +525,7 @@ test("Board and Today cards are natively draggable and retain their status", () 
   render();
   assert(card("a").draggable && card("a", "today").draggable, "Both task views must be draggable");
   equal(todayList.querySelectorAll(".focus-column").length, 4);
-  equal(card("a", "today").closest("[data-status]").dataset.status, "doing");
+  equal(card("a", "today").closest("[data-status]").dataset.status, "in_progress");
   assert(!card("a", "today").querySelector(".priority-mark"), "Priority is expressed only by the border");
   assert(card("a", "today").textContent.includes("Challenge"), "Obstacle metadata must remain visible");
 });
@@ -571,7 +571,7 @@ test("Completion hugs the card bottom border, with a distinct Today badge and ho
 
 test("Collapsed subtasks remain directly visible in Today with parent context", () => {
   const next = structuredClone(initial);
-  next.tasks.push({ id: "kid", title: "A small step", parent_id: "b", status: "todo", priority: 0, progress: 25, checks: {} });
+  next.tasks.push({ id: "kid", title: "A small step", parent_id: "b", status: "defining", priority: 0, progress: 25, checks: {} });
   next.plate.entries.push({ task_id: "kid", active: true });
   render(next);
   assert(card("kid").closest(".children").hidden, "Board children default to collapsed");
@@ -583,7 +583,7 @@ test("Collapsed subtasks remain directly visible in Today with parent context", 
 
 test("Planning a parent never gives its children inherited Today badges", () => {
   const next = structuredClone(initial);
-  next.tasks.push({ id: "kid", title: "Not selected", parent_id: "a", status: "doing", priority: 1, checks: {} });
+  next.tasks.push({ id: "kid", title: "Not selected", parent_id: "a", status: "in_progress", priority: 1, checks: {} });
   render(next);
   assert(!card("kid").querySelector(".today-mark"), "Only actual Today entries get the badge");
   assert(card("kid").querySelector(".card-today"), "A child can request replacing the planned parent");
@@ -620,8 +620,8 @@ test("Cards expose every current check and route clicks to that specific editor"
   const scope = card("b").querySelector('[data-check-id="scope"]');
   hoverPreview(scope);
   const tooltip = document.getElementById("check-tooltip");
-  assert(!tooltip.hidden && tooltip.textContent.includes("Not answered") && tooltip.textContent.includes(QUESTIONS.todo[1].hint), "Hover visibly includes both explanation and full value");
-  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.todo[1].hint);
+  assert(!tooltip.hidden && tooltip.textContent.includes("Not answered") && tooltip.textContent.includes(QUESTIONS.defining[1].hint), "Hover visibly includes both explanation and full value");
+  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.defining[1].hint);
   equal(tooltip.children.length, 2);
   equal(getComputedStyle(tooltip.querySelector(".tooltip-question")).fontWeight, "400");
   equal(tooltip.querySelector("strong").textContent, "Not answered");
@@ -669,12 +669,12 @@ test("Every card status previews only check explanations and answers, including 
 
 test("Dragging a child onto any Today column selects the step without changing status", () => {
   const next = structuredClone(initial);
-  next.tasks.push({ id: "kid", title: "Independent step", parent_id: "b", status: "todo", checks: {} });
+  next.tasks.push({ id: "kid", title: "Independent step", parent_id: "b", status: "defining", checks: {} });
   render(next);
   card("b").querySelector(".subtask-toggle").click();
-  const plan = drag(card("kid"), zone("doing", "today"));
+  const plan = drag(card("kid"), zone("in_progress", "today"));
   equal(plan.addToday, true);
-  equal(plan.status, "todo");
+  equal(plan.status, "defining");
   equal(plan.parentId, "b");
   equal(errors.length, 0);
 });
@@ -728,9 +728,9 @@ test("Native title hints and progress previews appear above the pointer and foll
 
 test("Many Input tasks scroll inside their own column without pushing Today away", () => {
   const next = structuredClone(initial);
-  for (let i = 0; i < 12; i++) next.tasks.push({ id: `extra-${i}`, title: `Additional Input task ${i}`, status: "todo", priority: 1, checks: {} });
+  for (let i = 0; i < 12; i++) next.tasks.push({ id: `extra-${i}`, title: `Additional Input task ${i}`, status: "defining", priority: 1, checks: {} });
   render(next);
-  const cards = zone("todo").querySelector(".cards");
+  const cards = zone("defining").querySelector(".cards");
   equal(getComputedStyle(cards).overflowY, "auto");
   assert(cards.scrollHeight > cards.clientHeight, "The column must have its own scroll area");
   assert(todayPanel.getBoundingClientRect().bottom <= innerHeight, "Today must stay in the viewport");
@@ -738,44 +738,44 @@ test("Many Input tasks scroll inside their own column without pushing Today away
 
 test("Re-rendering keeps the current column's scroll position", () => {
   const next = structuredClone(initial);
-  for (let i = 0; i < 12; i++) next.tasks.push({ id: `scroll-${i}`, title: `Scroll task ${i}`, status: "todo", checks: {} });
+  for (let i = 0; i < 12; i++) next.tasks.push({ id: `scroll-${i}`, title: `Scroll task ${i}`, status: "defining", checks: {} });
   render(next);
-  zone("todo").querySelector(".cards").scrollTop = 120;
+  zone("defining").querySelector(".cards").scrollTop = 120;
   render(next);
-  equal(zone("todo").querySelector(".cards").scrollTop, 120);
+  equal(zone("defining").querySelector(".cards").scrollTop, 120);
 });
 
 test("Board drag delegates a status move", () => {
   render();
-  const plan = drag(card("b"), zone("doing"));
-  equal(plan.status, "doing"); equal(plan.removeToday, false); equal(plan.addToday, false);
+  const plan = drag(card("b"), zone("in_progress"));
+  equal(plan.status, "in_progress"); equal(plan.removeToday, false); equal(plan.addToday, false);
 });
 
 test("Dropping on the Today header keeps the task's original status", () => {
   render();
   const before = JSON.stringify(project);
   const plan = drag(card("b"), todayPanel.querySelector(".focus-header"));
-  equal(plan.addToday, true); equal(plan.status, "todo");
+  equal(plan.addToday, true); equal(plan.status, "defining");
   equal(JSON.stringify(project), before);
 });
 
 test("Today-to-Today dragging moves status, not membership", () => {
   render();
-  const plan = drag(card("a", "today"), zone("done", "today"));
-  equal(plan.status, "done"); equal(plan.addToday, false); equal(plan.removeToday, false);
+  const plan = drag(card("a", "today"), zone("delivering", "today"));
+  equal(plan.status, "delivering"); equal(plan.addToday, false); equal(plan.removeToday, false);
 });
 
 test("Today-to-board dragging removes the reference", () => {
   render();
-  const plan = drag(card("a", "today"), zone("doing"));
-  equal(plan.status, "doing"); equal(plan.removeToday, true);
+  const plan = drag(card("a", "today"), zone("in_progress"));
+  equal(plan.status, "in_progress"); equal(plan.removeToday, true);
 });
 
 test("Invalid stage skipping never dispatches a mutation", () => {
   render();
-  drag(card("b"), zone("done"));
+  drag(card("b"), zone("delivering"));
   equal(drops.length, 0); equal(errors.length, 0);
-  assert(zone("done").querySelector('.drop-hint[data-persistent]'), "Skipped stage leaves a dismissible column hint");
+  assert(zone("delivering").querySelector('.drop-hint[data-persistent]'), "Skipped stage leaves a dismissible column hint");
 });
 
 test("Interactive card controls don't start a task drag", () => {
@@ -797,7 +797,7 @@ test("A single click changes a fixed choice and emits one change", () => {
 });
 
 test("Question choices enforce required answers and read only the selected option", () => {
-  const form = el("form", {}, [questionField(QUESTIONS.todo[0], "", { required: true })]);
+  const form = el("form", {}, [questionField(QUESTIONS.defining[0], "", { required: true })]);
   document.body.append(form);
   assert(!form.checkValidity(), "A required choice starts unanswered");
   clickChoice(form, "check-class", "idea");
@@ -807,7 +807,7 @@ test("Question choices enforce required answers and read only the selected optio
 });
 
 test("Decide has exactly three choices, even when saving a draft", () => {
-  const form = el("form", {}, [questionField(QUESTIONS.todo[0], "idea")]);
+  const form = el("form", {}, [questionField(QUESTIONS.defining[0], "idea")]);
   document.body.append(form);
   equal(form.querySelectorAll('input[name="check-class"]').length, 3);
   assert(!form.querySelector('input[value=""]'), "Not answered is not a fourth decision");
@@ -887,13 +887,13 @@ test("Attention has six hover explanations, saves Unclear and At risk and previe
     clickChoice(form, "stress_type", "unclear");
     assert(await detail.close(), "Unclear must save and close");
     equal(store.task("b").stress_type, "unclear");
-    equal(store.task("b").status, "todo");
+    equal(store.task("b").status, "defining");
     await detail.open("b");
     assert(form.querySelector('input[name="stress_type"][value="unclear"]').checked, "Unclear survives reopening");
     clickChoice(form, "stress_type", "at-risk");
     assert(await detail.close(), "At risk must save and close");
     equal(store.task("b").stress_type, "at-risk");
-    equal(store.task("b").status, "todo");
+    equal(store.task("b").status, "defining");
     const taskCard = cardView({ ...store.task("b"), block_reason: "Confirm acceptance with owner" }, { rules });
     document.body.append(taskCard);
     try {
@@ -905,7 +905,7 @@ test("Attention has six hover explanations, saves Unclear and At risk and previe
       badge.focus();
       assert(!document.getElementById("check-tooltip").hidden, "Keyboard focus also previews attention");
     } finally { taskCard.remove(); }
-    Object.assign(store.task("b"), { status: "done" });
+    Object.assign(store.task("b"), { status: "delivering" });
     await detail.open("b");
     equal(form.querySelector("[data-current-status]").textContent, "Delivering");
     assert(!form.textContent.includes("actual value in Fit"), "Delivering guidance does not occupy a paragraph");
@@ -916,11 +916,11 @@ test("Attention has six hover explanations, saves Unclear and At risk and previe
 test("Missing current-stage required checks highlight and preview without blocking save or close", async () => {
   const original = structuredClone(store.state);
   try {
-    for (const [status, ids] of Object.entries({ backlog: ["pain", "value"], todo: ["scope", "deliverable", "criteria", "class", "who"], doing: ["ship", "approach"], blocked: ["stuck", "wait", "when"], done: ["verify", "fit", "next"] })) {
+    for (const [status, ids] of Object.entries({ backlog: ["pain", "value"], defining: ["scope", "deliverable", "criteria", "class", "who"], in_progress: ["ship", "approach"], blocked: ["stuck", "wait", "when"], delivering: ["verify", "fit", "next"] })) {
       Object.assign(store.task("b"), { status, checks: {} });
       await detail.open("b");
       const form = document.getElementById("detail-form");
-      equal(form.querySelectorAll(".missing-required").length, status === "todo" ? ids.length : ids.length + 5);
+      equal(form.querySelectorAll(".missing-required").length, status === "defining" ? ids.length : ids.length + 5);
       assert(form.checkValidity(), "Required stage hints must not affect native validation");
       const input = form.querySelector(`[data-check="${ids[0]}"]`);
       input.focus();
@@ -944,8 +944,8 @@ test("Missing current-stage required checks highlight and preview without blocki
       assert(input.closest("label").classList.contains("missing-required"), "Whitespace restores highlight");
       assert(await detail.close(), "Missing answers still allow saving and closing");
     }
-    store.workflow = { ...rules, required_checks: { doing: ["risk"] } };
-    Object.assign(store.task("b"), { status: "doing", checks: {} });
+    store.workflow = { ...rules, required_checks: { in_progress: ["risk"] } };
+    Object.assign(store.task("b"), { status: "in_progress", checks: {} });
     await detail.open("b");
     equal(document.querySelectorAll(".missing-required").length, 6);
     assert(document.querySelector('[data-check="risk"]').closest("label").classList.contains("missing-required"), "Use authoritative required-check metadata");
@@ -958,7 +958,7 @@ test("Missing current-stage required checks highlight and preview without blocki
 test("Defining uses one agreement editor and a five-tag summary; Who input is visibly required", async () => {
   const original = structuredClone(store.state);
   try {
-    Object.assign(store.task("b"), { status: "todo", checks: { class: "suggestion", scope: "Scope", deliverable: "Export" } });
+    Object.assign(store.task("b"), { status: "defining", checks: { class: "suggestion", scope: "Scope", deliverable: "Export" } });
     await detail.open("b");
     const form = document.getElementById("detail-form"), agreement = form.querySelector(".work-agreement");
     equal([...agreement.querySelectorAll("[data-check-preview]")].map(b => b.dataset.checkPreview), ["class", "who", "scope", "deliverable", "criteria"]);
@@ -981,7 +981,7 @@ test("Defining uses one agreement editor and a five-tag summary; Who input is vi
     assert(node.querySelector('[data-check-id="class"]').classList.contains("decision-suggestion"), "Decision tag has semantic color");
     assert(!node.textContent.includes("3/5") && !node.textContent.includes("Missing:"), "Cards omit readiness text");
     assert(await detail.close(), "Incomplete drafts still save");
-    Object.assign(store.task("b"), { status: "doing", checks: {} });
+    Object.assign(store.task("b"), { status: "in_progress", checks: {} });
     await detail.open("b");
     assert(!form.querySelector(".defining-checks"), "Other states use ordinary current editors");
     assert(form.querySelector('[data-check="who"]').closest("label").classList.contains("missing-required"), "Agreement gaps remain highlighted in every status");
@@ -992,8 +992,8 @@ test("Defining uses one agreement editor and a five-tag summary; Who input is vi
 test("Detail marks past checks and universal agreement gaps; cards stay current-only", async () => {
   const original = structuredClone(store.state);
   try {
-    for (const status of ["backlog", "todo", "doing", "blocked", "done", "archived"]) {
-      Object.assign(store.task("b"), { status, checks: {}, action_log: status === "blocked" ? [{ field_name: "status", origin_state: "todo", new_state: "blocked" }] : [] });
+    for (const status of ["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]) {
+      Object.assign(store.task("b"), { status, checks: {}, action_log: status === "blocked" ? [{ field_name: "status", origin_state: "defining", new_state: "blocked" }] : [] });
       await detail.open("b");
       const form = document.getElementById("detail-form");
       for (const button of form.querySelectorAll(".work-agreement [data-check-preview]")) {
@@ -1003,14 +1003,14 @@ test("Detail marks past checks and universal agreement gaps; cards stay current-
       const pain = form.querySelector('[data-check-preview="pain"]');
       equal(pain.classList.contains("check-attention"), true);
       const find = form.querySelector('[data-check-preview="find"]');
-      equal(find.classList.contains("check-attention"), ["done", "archived"].includes(status));
+      equal(find.classList.contains("check-attention"), ["delivering", "archived"].includes(status));
       const stuck = form.querySelector('[data-check-preview="stuck"]');
       equal(stuck.classList.contains("check-attention"), status === "blocked");
       const taskCard = cardView(store.task("b"), { rules });
       equal([...taskCard.querySelectorAll("[data-check-id]")].map((node) => node.dataset.checkId), (QUESTIONS[status] || []).map((item) => item.id));
       assert(await detail.close(), "Missing checks never block closing");
     }
-    Object.assign(store.task("b"), { status: "done", checks: {}, action_log: [] });
+    Object.assign(store.task("b"), { status: "delivering", checks: {}, action_log: [] });
     await detail.open("b");
     const form = document.getElementById("detail-form");
     const past = form.querySelector('[data-check-preview="pain"]');
@@ -1069,7 +1069,7 @@ test("Task detail shows only its current status and saves a one-click choice", a
   const form = document.getElementById("detail-form");
   equal([...form.querySelectorAll("select")].filter((node) => !node.closest(".collaboration-editor")).length, 0);
   equal(form.querySelectorAll("button[data-status]").length, 0);
-  equal(form.querySelector("[data-current-status]").dataset.currentStatus, "todo");
+  equal(form.querySelector("[data-current-status]").dataset.currentStatus, "defining");
   assert(form.querySelector(".detail-heading").contains(form.querySelector("[data-current-status]")), "Status belongs alongside the title");
   clickChoice(form, "priority", "1");
   clickChoice(form, "stress_type", "align");
@@ -1182,7 +1182,7 @@ test("Current checks are directly editable while Other checks remain collapsed",
   const form = document.getElementById("detail-form");
   equal(form.querySelectorAll("[data-check-preview]").length, Object.values(QUESTIONS).flat().length);
   assert(document.getElementById("check-editor").hidden, "Opening details must not open an editor or history");
-  const editableChecks = [...QUESTIONS.todo, ...QUESTIONS.doing];
+  const editableChecks = [...QUESTIONS.defining, ...QUESTIONS.in_progress];
   equal(form.querySelectorAll("[data-check]").length, editableChecks.reduce((count, question) => count + (question.options?.length || 1), 0));
   assert(form.querySelector(".work-agreement").matches("section"), "Work agreement is always expanded, not collapsible");
   equal([...form.querySelector(".detail-checks").children].filter((node) => node.matches(".detail-section")).map((node) => node.querySelector("h3").textContent), ["Work agreement", "Current checks", "Other checks", "Subtasks"]);
@@ -1218,7 +1218,7 @@ test("Current checks are directly editable while Other checks remain collapsed",
   assert(ship.getAttribute("aria-invalid") === "true", "Missing required checks retain accessible feedback");
   assert(!ship.hasAttribute("data-tooltip"), "Missing inputs do not show required-stage hover instructions");
   hoverPreview(form.querySelector('[data-check-preview="ship"]'));
-  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.doing[0].hint);
+  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.in_progress[0].hint);
   equal(tooltip.querySelector(".tooltip-value").textContent, "Not answered");
   ship.value = "Keep this note";
   ship.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1238,11 +1238,11 @@ test("Current tag text, history icon and keyboard show question plus the live an
   const tooltip = document.getElementById("check-tooltip");
   hoverPreview(tag);
   assert(!tooltip.hidden, "Hovering the tag text shows the question after resting");
-  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.doing[0].hint);
+  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.in_progress[0].hint);
   equal(tooltip.querySelector(".tooltip-value").textContent, "Keep this note");
   tag.querySelector("svg").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
   equal(tooltip.children.length, 2);
-  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.doing[0].hint);
+  equal(tooltip.querySelector(".tooltip-question").textContent, QUESTIONS.in_progress[0].hint);
   equal(writes.length, 0);
   tooltips.hide();
   tag.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
@@ -1427,7 +1427,7 @@ test("Today stays accessible on mobile and short desktop windows", async () => {
         doc.getElementById("fold-today").click();
         assert(!doc.getElementById("today-content").hidden && panel.getBoundingClientRect().bottom <= height, "Expanded Today also stays in the viewport");
         if (width > 760) {
-          doc.querySelector('.card[data-task-id="todo"]').dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+          doc.querySelector('.card[data-task-id="defining"]').dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
           assert(doc.getElementById("task-detail").open, "The responsive task detail opens");
           const form = doc.getElementById("detail-form"), checks = form.querySelector(".detail-checks");
           equal(form.querySelectorAll("[data-check-preview]").length, Object.values(QUESTIONS).flat().length);
@@ -1459,7 +1459,7 @@ test("Real API: child Today replacement, editing, pressure statistics and priori
   try {
     let state = await request("/api/projects", "POST", { name: "Isolated end-to-end check" });
     projectId = state.projects.at(-1).id;
-    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Parent work", status: "todo" });
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Parent work", status: "defining" });
     const parentId = state.projects.find((item) => item.id === projectId).tasks[0].id;
     state = await request("/api/tasks", "POST", { project_id: projectId, title: "Today's small step", parent_id: parentId, stress_score: 9 });
     const childId = state.projects.find((item) => item.id === projectId).tasks[1].id;
@@ -1566,7 +1566,7 @@ test("Real UI: bandwidth stays mandatory, settings persist, delivery references 
   try {
     let state = await request("/api/projects", "POST", { name: "Definition and bandwidth UI" });
     projectId = state.projects.at(-1).id;
-    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Deliver against criteria", status: "doing" });
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Deliver against criteria", status: "in_progress" });
     const taskId = state.projects.find((p) => p.id === projectId).tasks[0].id;
     await request(`/api/tasks/${taskId}`, "PATCH", { checks: { scope: "Only feature A", deliverable: "Working feature A", criteria: "Regression checks pass", pain: "Manual work", value: "Less manual work" } });
     localStorage.setItem("proj_kanban_project", projectId);
@@ -1601,20 +1601,38 @@ test("Real UI: bandwidth stays mandatory, settings persist, delivery references 
     await waitFor(doc, () => doc.getElementById("move-dialog").open);
     assert(doc.getElementById("move-context").textContent.includes("Regression checks pass"), "Delivery shows the existing Criteria");
     const move = doc.getElementById("move-form");
-    for (const key of ["find", "risk", "verify", "fit", "next"]) assert(move.querySelector(`[data-check="${key}"]`).required, `${key} is required on exit/delivery`);
+    for (const key of ["find", "risk"]) assert(move.querySelector(`[data-check="${key}"]`).required, `${key} is required on execution exit`);
+    for (const key of ["verify", "fit", "next"]) assert(!move.querySelector(`[data-check="${key}"]`), `${key} is deferred to archive`);
     doc.getElementById("move-dialog").close();
     state = await request("/api/state");
-    equal(state.projects.find((p) => p.id === projectId).tasks[0].status, "doing");
+    equal(state.projects.find((p) => p.id === projectId).tasks[0].status, "in_progress");
     doc.querySelector(`.card[data-task-id="${taskId}"][data-source="board"] [data-action="menu"]`).click();
     [...doc.querySelectorAll("#context-menu button")].find((button) => button.textContent.includes("Move to Deliver")).click();
     await waitFor(doc, () => doc.getElementById("move-dialog").open);
-    for (const [key, value] of Object.entries({ find: "No new findings", risk: "No known risks", verify: "Criteria passed, sent to owner", fit: "Original issue resolved", next: "Owner validates tomorrow" })) move.querySelector(`[data-check="${key}"]`).value = value;
+    for (const [key, value] of Object.entries({ find: "No new findings", risk: "No known risks" })) move.querySelector(`[data-check="${key}"]`).value = value;
     move.requestSubmit();
     await waitFor(doc, () => !doc.getElementById("move-dialog").open);
     state = await request("/api/state");
     const p = state.projects.find((p) => p.id === projectId);
-    equal(p.tasks[0].status, "done");
+    equal(p.tasks[0].status, "delivering");
     equal(p.plate.entries.find((e) => e.active).bandwidth, 1.5);
+    equal(p.tasks[0].progress, 100);
+    assert(!p.tasks[0].checks.verify, "Execution finishes before acceptance reflection");
+    doc.querySelector(`.card[data-task-id="${taskId}"][data-source="board"] [data-action="menu"]`).click();
+    [...doc.querySelectorAll("#context-menu button")].find((button) => button.textContent.includes("Move to Archived")).click();
+    await waitFor(doc, () => doc.getElementById("move-dialog").open);
+    assert(doc.getElementById("move-context").textContent.includes("Regression checks pass"), "Archive retains acceptance definitions");
+    for (const [key, value] of Object.entries({ verify: "Criteria passed, accepted by owner", fit: "Original issue resolved", next: "No follow-up needed" })) {
+      const input = move.querySelector(`[data-check="${key}"]`);
+      assert(input.required, `${key} is required before archive`);
+      input.value = value;
+    }
+    move.requestSubmit();
+    await waitFor(doc, () => !doc.getElementById("move-dialog").open);
+    state = await request("/api/state");
+    const closed = state.projects.find((p) => p.id === projectId);
+    equal(closed.tasks[0].status, "archived");
+    assert(!closed.plate.entries.some(e => e.active), "Archive releases Today allocation");
   } finally {
     frame?.remove();
     if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
@@ -1634,7 +1652,7 @@ test("Real UI: agreement reflection, deferral, persistent history and shared sub
   try {
     let state = await request("/api/projects", "POST", { name: "Scope integration" });
     projectId = state.projects.at(-1).id;
-    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Scope parent", status: "todo", checks: { scope: "Original", deliverable: "Export", criteria: "Pass" } });
+    state = await request("/api/tasks", "POST", { project_id: projectId, title: "Scope parent", status: "defining", checks: { scope: "Original", deliverable: "Export", criteria: "Pass" } });
     const id = state.projects.find((p) => p.id === projectId).tasks[0].id;
     localStorage.setItem("proj_kanban_project", projectId);
     frame = el("iframe", { src: "/", title: "Scope integration", style: "width:1200px;height:900px" });
@@ -1757,7 +1775,7 @@ test("Real UI: agreement reflection, deferral, persistent history and shared sub
     equal(saved.action_log.filter((row) => row.field_name === "Agreement alignment").length, 2);
     assert(!("agreement_shifts" in saved) && !("scope_shifts" in saved), "New history is stored only in action_log");
     equal(saved.scope_initial, "Original");
-    await request(`/api/tasks/${id}/move?new_status=doing`, "POST", { checks: { class: "decided", who: "Alex", ship: "Export", approach: "Validate the export first" } });
+    await request(`/api/tasks/${id}/move?new_status=in_progress`, "POST", { checks: { class: "decided", who: "Alex", ship: "Export", approach: "Validate the export first" } });
     await request(`/api/tasks/${id}`, "PATCH", { checks: { scope: "Another scope update", find: "Reviewed findings", risk: "Reviewed risks" } });
     const reloaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
     frame.contentWindow.location.reload(); await reloaded;
@@ -1775,7 +1793,7 @@ test("Real UI: agreement reflection, deferral, persistent history and shared sub
     deliveryDoc.getElementById("move-form").requestSubmit();
     await wait(() => !deliveryDoc.getElementById("move-dialog").open);
     state = await request("/api/state"); saved = state.projects.find((p) => p.id === projectId).tasks.find((task) => task.id === id);
-    equal(saved.status, "done"); assert(saved.scope_pending, "Delivery does not auto-confirm scope or add a scope gate");
+    equal(saved.status, "delivering"); assert(saved.scope_pending, "Delivery does not auto-confirm scope or add a scope gate");
   } finally {
     frame?.remove(); if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
     if (previousProject == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", previousProject);

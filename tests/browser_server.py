@@ -32,17 +32,17 @@ def seed():
          "deadline": (date.today() + timedelta(days=5)).isoformat(),
          "checks": dict(checks), "action_log": [], "sort_order": index}
         for index, (task_id, title, status) in enumerate([
-            ("doing", "Native drag regression", "doing"),
-            ("todo", "Prepare a change", "todo"),
+            ("in_progress", "Native drag regression", "in_progress"),
+            ("defining", "Prepare a change", "defining"),
             ("blocked", "Waiting for access", "blocked"),
             ("backlog", "An idea for later", "backlog"),
         ])
     ]
-    tasks.append({**tasks[1], "id": "child", "title": "Validate the change", "parent_id": "todo", "priority": 1, "stress_score": 9, "progress": 30})
+    tasks.append({**tasks[1], "id": "child", "title": "Validate the change", "parent_id": "defining", "priority": 1, "stress_score": 9, "progress": 30})
     return {"settings": dict(main.DEFAULT_SETTINGS), "projects": [
         {"id": "browser", "name": "Isolated browser checks", "tasks": tasks,
          "scenes": [{"id": id, "name": name, "description": ""} for id, name in [("weekly", "Project weekly"), ("technical", "Technical review"), ("business", "Business alignment"), ("one-on-one", "1:1")]],
-         "plate": {"closed": False, "entries": [{"task_id": task_id, "active": True} for task_id in ("doing", "child")], "reviews": []}},
+         "plate": {"closed": False, "entries": [{"task_id": task_id, "active": True} for task_id in ("in_progress", "child")], "reviews": []}},
     ]}
 
 

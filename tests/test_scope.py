@@ -29,7 +29,7 @@ class ScopeTests(unittest.TestCase):
         return [row for row in (task or self.task())["action_log"] if row["field_name"] == field]
 
     def create(self, title, **fields):
-        return main.create_task(main.TaskIn(project_id="p", title=title, status="todo", **fields))["projects"][0]["tasks"][-1]
+        return main.create_task(main.TaskIn(project_id="p", title=title, status="defining", **fields))["projects"][0]["tasks"][-1]
 
     def scope(self, value, **fields):
         main.patch_task(self.task_id, main.TaskPatch(checks={"scope": value}, **fields))
@@ -84,7 +84,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(len(self.events(task, "Scope confirmation")), 1)
         self.assertIn("Expanded", self.events(task, "Scope confirmation")[0]["new_state"])
         self.assertTrue(self.events(task, "Scope confirmation")[0]["timestamp"])
-        self.assertEqual(child["status"], "todo")
+        self.assertEqual(child["status"], "defining")
         self.assertNotIn("actions", task)
         self.assertNotIn("subtask_ids", self.events(task, "Scope confirmation")[0])
         self.scope("Another")
@@ -288,7 +288,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual({row["field_name"] for row in task["action_log"] if row.get("agreement_cycle") == cycle}, {"scope", "deliverable", "criteria"})
         self.assertEqual(len([row for row in task["action_log"] if row.get("agreement_cycle") == cycle]), 3)
         self.assertNotIn("scope_pending", task)
-        self.assertEqual(task["status"], "todo")
+        self.assertEqual(task["status"], "defining")
         self.scope("Another")
         self.agreement_operation("align", note="Next: implement")
         self.assertEqual(self.events()[1]["new_state"], event["new_state"])

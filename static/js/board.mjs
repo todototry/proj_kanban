@@ -4,7 +4,7 @@ import { stakeholderCardNotes } from "./collaboration.mjs";
 import { COLUMNS, KINDS, STRESS_LEVELS, stressSummary, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, checkState, sortTasks, visibleTaskIds, hasTaskFilters, todayTaskIds, todayEntry, transitionAllowed, transitionHint, progressState, progressSummary, canAddSubtask } from "./workflow.mjs";
 
 export function columnStress(tasks, status) {
-  if (!["todo", "doing", "blocked", "done"].includes(status)) return null;
+  if (!["defining", "in_progress", "blocked", "delivering"].includes(status)) return null;
   const stress = stressSummary(tasks);
   const rows = STRESS_LEVELS.map((level, index) => ({ id: level.id, label: level.label, count: stress.counts[index], percent: stress.total ? Math.round(stress.counts[index] / stress.total * 100) : 0 }));
   const hint = rows.map((row) => `${row.label}: ${row.count} · ${row.percent}%`).join("\n");

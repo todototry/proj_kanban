@@ -1,5 +1,7 @@
 # 今日盘子与自检
 
+> **当前规则（2026-12-21，以下为历史设计）：** 状态值统一为 `backlog` / `defining` / `in_progress` / `blocked` / `delivering` / `archived`。Today 引用与任务状态、归属独立，子任务可单独加入。Delivering 按执行工作已完成处理，不计入待处理压力，但保留已分配小时数直到移除或归档。归档前检查 Verify/Fit/Next，hover 模式允许跳过。最新完整规则以 README 为准。
+
 记录于 2026-12-10。这是当前需求，尚未改界面。
 
 盘子是「今天打算主动推进的任务集合」。Backlog、Input、In progress、Blocked、Deliver 都能入盘。Archived 不能入盘。拖进 Archived 时，卡片同时出盘。入盘门槛在拖入盘子时触发，不要求任务先走到 Input。
