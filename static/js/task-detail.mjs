@@ -265,7 +265,8 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     };
     agreement = el("section", { class: "work-agreement detail-section", "aria-label": "Work agreement" });
     const agreementHeader = el("div", { class: "agreement-header" }, [el("h3", {}, ["Work agreement"]), el("span", { class: "agreement-notice", "data-tooltip": "Review changed fields below." })]);
-    agreement.append(agreementHeader, el("div", { class: "agreement-fields check-rows" }, agreementQuestions.map(editableCheck)));
+    const agreementEditors = ["scope", "deliverable", "criteria", "who", "class"].map((id) => editableCheck(agreementQuestions.find((item) => item.id === id)));
+    agreement.append(agreementHeader, el("div", { class: "agreement-fields check-rows" }, agreementEditors));
     scopePanel = createScopePanel({ task, readAgreement: () => readForm().checks, onHistoryOpen: commit, onOperation: async (note) => {
       decidingScope = true;
       form.inert = true;

@@ -23,14 +23,14 @@ export const KINDS = [
 ];
 export const QUESTIONS = {
   backlog: [
-    { id: "pain", label: "Pain", hint: "What goes wrong if nobody does it?" },
-    { id: "value", label: "Value", hint: "What benefit will doing this create?" },
+    { id: "pain", label: "Pain", hint: "Understand the problem: Who faces what difficulty, in what situation? What is a concrete example?\n理解问题：谁在什么情境下遇到什么困难？有什么具体例子？" },
+    { id: "value", label: "Value", hint: "Desired change: When this is done well, who will find it easier to complete which task or make which decision?\n期待变化：做好以后，谁会更容易完成什么，或作出什么判断？" },
   ],
   defining: [
     { id: "class", label: "Decide", hint: "Is this an idea, a suggestion, or work we decided to do?", options: [["idea", "Idea"], ["suggestion", "Suggestion"], ["decided", "Decided work"]] },
-    { id: "scope", label: "Scope", hint: "What is inside this scope, and what is not?" },
-    { id: "deliverable", label: "Deliverable", hint: "What concrete result will this task deliver?" },
-    { id: "criteria", label: "Criteria", hint: "How will we verify that the deliverable meets the scope and is complete?" },
+    { id: "scope", label: "Scope", hint: "Which part will we address first? What is this round's focus, and what will we leave out for now? Prioritize the biggest pain in Pain and the greatest value in Value.\n这次先解决哪一部分？本轮聚焦什么，什么暂时不碰？优先回应 Pain 中的最大痛点与 Value 中的最大价值。" },
+    { id: "deliverable", label: "Deliverable", hint: "What usable output should we deliver?\n需要留下什么可用成果？" },
+    { id: "criteria", label: "Criteria", hint: "What evidence shows that the deliverable meets our agreement?\n哪些证据说明成果符合约定？" },
     { id: "who", label: "Who", hint: "Who does it, and who else is needed?" },
   ],
   in_progress: [

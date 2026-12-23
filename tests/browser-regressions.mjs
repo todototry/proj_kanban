@@ -1356,7 +1356,7 @@ test("Defining uses one agreement editor and a five-tag summary; Who input is vi
     Object.assign(store.task("b"), { status: "defining", checks: { class: "suggestion", scope: "Scope", deliverable: "Export" } });
     await detail.open("b");
     const form = document.getElementById("detail-form"), agreement = form.querySelector(".work-agreement");
-    equal([...agreement.querySelectorAll("[data-check-preview]")].map(b => b.dataset.checkPreview), ["class", "who", "scope", "deliverable", "criteria"]);
+    equal([...agreement.querySelectorAll("[data-check-preview]")].map(b => b.dataset.checkPreview), ["scope", "deliverable", "criteria", "who", "class"]);
     equal(form.querySelectorAll('[data-check="class"]').length, 3);
     const who = form.querySelector('[data-check="who"]');
     equal(who.tagName, "INPUT");
@@ -1366,6 +1366,7 @@ test("Defining uses one agreement editor and a five-tag summary; Who input is vi
     equal(who.getAttribute("aria-invalid"), "true");
     assert(who.closest(".current-check").querySelector(".required-star"), "Who tag explicitly marks required");
     equal(form.querySelectorAll("[data-definition-check]").length, 5);
+    equal([...form.querySelectorAll("[data-definition-check]")].map(node => node.dataset.definitionCheck), ["class", "who", "scope", "deliverable", "criteria"]);
     assert(!form.querySelector(".defining-checks [data-check]"), "Summary never duplicates editable fields");
     form.querySelector('[data-definition-check="who"]').click();
     assert(document.activeElement === who, "Summary focuses the existing Who input");
@@ -1391,6 +1392,7 @@ test("Detail marks past checks and universal agreement gaps; cards stay current-
       Object.assign(store.task("b"), { status, checks: {}, action_log: status === "blocked" ? [{ field_name: "status", origin_state: "defining", new_state: "blocked" }] : [] });
       await detail.open("b");
       const form = document.getElementById("detail-form");
+      equal([...form.querySelectorAll(".agreement-fields [data-check-preview]")].map(node => node.dataset.checkPreview), ["scope", "deliverable", "criteria", "who", "class"]);
       for (const button of form.querySelectorAll(".work-agreement [data-check-preview]")) {
         assert(button.classList.contains("check-attention"), `${status}: agreement gap is red`);
         assert(!button.querySelector(".required-star").hidden, `${status}: agreement gap has a star`);

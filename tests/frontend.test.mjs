@@ -61,6 +61,27 @@ test("check previews contain explanations and complete values, not history", () 
   assert.equal(checkPreview(QUESTIONS.defining[1], "").value, "Not answered");
 });
 
+test("definition check hints provide English and Chinese problem-framing guidance", () => {
+  const prompts = [
+    ["backlog", "pain", "Pain", "Understand the problem:", "理解问题：谁在什么情境下遇到什么困难？有什么具体例子？"],
+    ["backlog", "value", "Value", "Desired change:", "期待变化：做好以后，谁会更容易完成什么，或作出什么判断？"],
+    ["defining", "scope", "Scope", "Which part will we address first?", "这次先解决哪一部分？本轮聚焦什么，什么暂时不碰？优先回应 Pain 中的最大痛点与 Value 中的最大价值。"],
+    ["defining", "deliverable", "Deliverable", "What usable output", "需要留下什么可用成果？"],
+    ["defining", "criteria", "Criteria", "What evidence", "哪些证据说明成果符合约定？"],
+  ];
+  for (const [stage, id, label, englishPrefix, chinese] of prompts) {
+    const item = QUESTIONS[stage].find((item) => item.id === id);
+    const lines = item.hint.split("\n");
+    assert.equal(item.label, label);
+    assert.equal(lines.length, 2);
+    assert.ok(lines[0].startsWith(englishPrefix));
+    assert.equal(lines[1], chinese);
+    const preview = checkPreview(item, "Existing answer");
+    assert.ok(lines.every((line) => preview.tooltip.includes(line)));
+    assert.equal(preview.value, "Existing answer");
+  }
+});
+
 test("normal delivery does not require a Blocked detour", () => {
   assert.equal(transitionAllowed("in_progress", "delivering", rules), true);
   assert.equal(transitionAllowed("defining", "delivering", rules), false);
