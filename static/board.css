@@ -616,12 +616,17 @@ dialog .detail-title-input { flex: 1; width: 100%; padding: 0; border: 0; backgr
 .subtask-create input { min-width: 0; flex: 1; }
 .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
 .detail-attention-group { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.detail-attention-group .choice-label .field-history-button { margin-left: 4px; }
+.attention-note-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+.attention-note-heading .field-history-button { display: inline-flex; align-items: center; }
+.detail-form .detail-attention-group .choice-options { flex-wrap: nowrap; gap: 3px; min-width: 0; overflow-x: auto; padding: 3px; }
+.detail-form .detail-attention-group .choice-option { flex: none; }
+.detail-form .detail-attention-group .choice-button { padding: 4px 5px; white-space: nowrap; }
+.detail-attention-group .choice-button::before { display: none; }
 .detail-grid > .detail-wide-field { grid-column: 1 / -1; }
 :is(.detail-grid, .detail-attention-group) > .choice-field { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
 :is(.detail-grid, .detail-attention-group) > .choice-field, .current-check-row > fieldset { min-width: 0; }
 :is(.detail-grid, .detail-attention-group) > .choice-field .choice-label { float: left; width: 58px; flex: none; margin: 0; }
-.detail-form .detail-attention-group > .choice-field .choice-label { display: flex; align-items: center; width: 84px; white-space: nowrap; }
+.detail-form .detail-attention-group > .choice-field .choice-label { width: 58px; white-space: nowrap; }
 .detail-form .choice-label { margin-bottom: 5px; }
 .detail-form .choice-options { gap: 4px; }
 .detail-form .choice-button { min-height: 28px; padding: 4px 7px; font-size: 11px; }

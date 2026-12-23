@@ -218,9 +218,11 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     const attentionHistory = el("button", { type: "button", class: "field-history-button", "aria-label": "Attention history", title: "Attention and Attention note history" }, [icon("history", 14)]);
     attentionHistory.addEventListener("click", (event) => { event.preventDefault(); history("attention"); });
     const attentionChoices = choiceField("Attention", "attention_action", ATTENTION_ACTIONS, initial.attention_action, { groupLabel: "Attention" });
-    attentionChoices.querySelector("legend").append(attentionHistory);
-    const noteInput = el("textarea", { name: "attention_note", rows: 2, maxlength: 500, "aria-label": "Attention note" }, [initial.attention_note]);
-    const attentionNote = el("label", { class: "detail-wide-field" }, ["Attention note", noteInput]);
+    const noteInput = el("textarea", { id: "detail-attention-note", name: "attention_note", rows: 2, maxlength: 500, "aria-label": "Attention note" }, [initial.attention_note]);
+    const attentionNote = el("div", { class: "detail-wide-field" }, [
+      el("div", { class: "attention-note-heading" }, [el("label", { for: "detail-attention-note" }, ["Attention note"]), attentionHistory]),
+      noteInput,
+    ]);
     const attentionGroup = el("section", { class: "detail-attention-group", "aria-label": "Task attention" }, [attentionChoices, attentionNote]);
     const refreshAttention = () => {
       const action = attentionChoices.querySelector("input:checked")?.value;
