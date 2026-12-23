@@ -1312,11 +1312,12 @@ test("Missing current-stage required checks highlight and preview without blocki
   const original = structuredClone(store.state);
   try {
     for (const [status, ids] of Object.entries({ backlog: ["pain", "value"], defining: ["scope", "deliverable", "criteria", "class", "who"], in_progress: ["ship", "approach"], blocked: ["stuck", "wait", "when"], delivering: ["verify", "fit", "next"] })) {
-      Object.assign(store.task("b"), { status, checks: {} });
+      Object.assign(store.task("b"), { status, checks: {}, action_log: [] });
       await detail.open("b");
       const form = document.getElementById("detail-form");
-      equal(form.querySelectorAll(".missing-required").length, status === "defining" ? ids.length : ids.length + 5);
+      equal(form.querySelectorAll(".missing-required").length, { backlog: 7, defining: 7, in_progress: 9, blocked: 8, delivering: 10 }[status]);
       assert(form.checkValidity(), "Required stage hints must not affect native validation");
+      assert([...form.querySelectorAll(".required-check-hint")].every(node => node.hidden && !node.textContent), "Missing checks do not display workflow-reminder paragraphs");
       const input = form.querySelector(`[data-check="${ids[0]}"]`);
       input.focus();
       input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
@@ -1342,7 +1343,7 @@ test("Missing current-stage required checks highlight and preview without blocki
     store.workflow = { ...rules, required_checks: { in_progress: ["risk"] } };
     Object.assign(store.task("b"), { status: "in_progress", checks: {} });
     await detail.open("b");
-    equal(document.querySelectorAll(".missing-required").length, 6);
+    equal(document.querySelectorAll(".missing-required").length, 8);
     assert(document.querySelector('[data-check="risk"]').closest("label").classList.contains("missing-required"), "Use authoritative required-check metadata");
     assert(await detail.close(), "Custom required metadata is also non-blocking");
   } finally {
@@ -1350,7 +1351,30 @@ test("Missing current-stage required checks highlight and preview without blocki
   }
 });
 
-test("Defining uses one agreement editor and a five-tag summary; Who input is visibly required", async () => {
+test("Detail omits missing-answer boilerplate but retains real validation errors", async () => {
+  const original = structuredClone(store.state);
+  try {
+    Object.assign(store.task("b"), { status: "delivering", checks: {}, action_log: [] });
+    await detail.open("b");
+    const form = document.getElementById("detail-form");
+    form.querySelector('[data-check-preview="find"]').click();
+    const find = form.querySelector('[data-check="find"]');
+    assert(find.closest("label").classList.contains("missing-required"), "Past checks keep their missing marker");
+    assert([...form.querySelectorAll(".required-check-hint")].every(node => node.hidden && !node.textContent), "Expanded past checks do not add reminder text");
+    assert(!/Missing answer from|Required in|Saving and closing are not blocked/.test(form.textContent), "Workflow boilerplate never appears in task details");
+    assert(await detail.close(), "Missing answers still allow closing a draft");
+    Object.assign(store.task("b"), { status: "defining", checks: { class: "invalid-choice" }, action_log: [] });
+    await detail.open("b");
+    const decision = form.querySelector('[data-check="class"]').closest("fieldset"), error = decision.querySelector(".required-check-hint");
+    assert(!error.hidden && error.textContent === "Choose one of the listed answers.", "Invalid values retain their actual error explanation");
+    assert(decision.querySelector('[aria-invalid="true"]'), "Invalid values retain accessible error state");
+    clickChoice(form, "check-class", "decided");
+    assert(error.hidden && !error.textContent, "Correcting the value clears its error text");
+    assert(await detail.close(), "Corrected values save normally");
+  } finally { await detail.close(); store.state = original; tooltips.hide(); }
+});
+
+test("Defining uses one permanent definition editor without a duplicate summary; Who stays required", async () => {
   const original = structuredClone(store.state);
   try {
     Object.assign(store.task("b"), { status: "defining", checks: { class: "suggestion", scope: "Scope", deliverable: "Export" } });
@@ -1365,14 +1389,12 @@ test("Defining uses one agreement editor and a five-tag summary; Who input is vi
     equal(who.getAttribute("aria-required"), "true");
     equal(who.getAttribute("aria-invalid"), "true");
     assert(who.closest(".current-check").querySelector(".required-star"), "Who tag explicitly marks required");
-    equal(form.querySelectorAll("[data-definition-check]").length, 5);
-    equal([...form.querySelectorAll("[data-definition-check]")].map(node => node.dataset.definitionCheck), ["class", "who", "scope", "deliverable", "criteria"]);
-    assert(!form.querySelector(".defining-checks [data-check]"), "Summary never duplicates editable fields");
-    form.querySelector('[data-definition-check="who"]').click();
-    assert(document.activeElement === who, "Summary focuses the existing Who input");
+    assert(form.querySelector(".task-definition").contains(agreement), "Work agreement belongs to the permanent definition");
+    assert(!form.querySelector(".defining-checks, [data-definition-check]"), "Defining does not repeat the agreement tags");
+    assert(![...form.querySelectorAll(".detail-checks > .detail-section > h3")].some(node => node.textContent === "Current checks"), "Defining has no empty current-checks panel");
     who.value = "Alex"; who.dispatchEvent(new Event("input", { bubbles: true }));
     assert(!who.closest("label").classList.contains("missing-required"), "Typing removes the red input state immediately");
-    assert(form.querySelector('[data-definition-check="who"]').classList.contains("filled"), "Summary updates from the same value");
+    assert(form.querySelector('[data-check-preview="who"]').classList.contains("filled"), "The original tag updates from the same value");
     const node = cardView(store.task("b"), { rules });
     assert(node.querySelector('[data-check-id="class"]').classList.contains("decision-suggestion"), "Decision tag has semantic color");
     assert(!node.textContent.includes("3/5") && !node.textContent.includes("Missing:"), "Cards omit readiness text");
@@ -1383,6 +1405,167 @@ test("Defining uses one agreement editor and a five-tag summary; Who input is vi
     assert(form.querySelector('[data-check="who"]').closest("label").classList.contains("missing-required"), "Agreement gaps remain highlighted in every status");
     assert(!form.querySelector(".agreement-gap") && !form.textContent.includes("Previous agreement incomplete"), "No extra agreement-gap reminder in any status");
   } finally { await detail.close(); store.state = original; tooltips.hide(); }
+});
+
+test("Permanent task definitions are unique in every status and untouched tasks write nothing", async () => {
+  const original = structuredClone(store.state);
+  try {
+    for (const status of ["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]) {
+      for (const checks of [{ pain: "A concrete difficulty", value: "A useful change" }, {}]) {
+        Object.assign(store.task("b"), { status, checks: structuredClone(checks), action_log: [] });
+        writes = [];
+        await detail.open("b");
+        const form = document.getElementById("detail-form"), definition = form.querySelector(".task-definition");
+        assert(definition && !definition.hidden, `${status}: task definition is always present`);
+        const dialog = document.getElementById("task-detail");
+        assert(dialog.scrollWidth <= dialog.clientWidth + 1, "Hidden definition labels do not widen the dialog");
+        equal([...definition.querySelectorAll("[data-check-preview]")].map(node => node.dataset.checkPreview), ["pain", "value", "scope", "deliverable", "criteria", "who", "class"]);
+        for (const id of ["pain", "value", "scope", "deliverable", "criteria", "who"]) {
+          equal(form.querySelectorAll(`[data-check="${id}"]`).length, 1);
+          equal(form.querySelectorAll(`[data-check-preview="${id}"]`).length, 1);
+          assert(!form.querySelector(`.other-checks [data-check-preview="${id}"]`), `${id} never appears in Other checks`);
+        }
+        equal(form.querySelector('[data-check="pain"]').value, checks.pain || "");
+        equal(form.querySelector('[data-check="value"]').value, checks.value || "");
+        assert(!form.querySelector(".defining-checks, [data-definition-check]"), "No duplicate definition summary");
+        if (["backlog", "defining"].includes(status)) assert(![...form.querySelectorAll(".detail-checks > .detail-section > h3")].some(node => node.textContent === "Current checks"), "No empty Current checks section");
+        assert(await detail.close(), `${status}: unchanged definitions can close`);
+        equal(writes.length, 0);
+        equal(store.task("b").checks, checks);
+      }
+    }
+  } finally { await detail.close(); store.state = original; tooltips.hide(); }
+});
+
+test("Permanent Pain and Value preserve drafts through history, failed saves and reopening", async () => {
+  const original = structuredClone(store.state);
+  try {
+    Object.assign(store.task("b"), { status: "defining", checks: { pain: "Original pain", value: "Original value", scope: "Focus", deliverable: "Output", criteria: "Evidence", who: "Owner", class: "decided" }, action_log: [] });
+    writes = [];
+    await detail.open("b", { checkId: "pain" });
+    const form = document.getElementById("detail-form"), editor = document.getElementById("check-editor");
+    const pain = form.querySelector('[data-check="pain"]'), value = form.querySelector('[data-check="value"]');
+    assert(editor.parentElement === pain.closest(".current-check"), "Card navigation locates the original Pain editor");
+    assert(!editor.querySelector("[data-check]"), "History never creates a second input");
+    failSave = true;
+    pain.value = "Observed difficulty"; pain.dispatchEvent(new Event("input", { bubbles: true }));
+    value.value = "Expected improvement"; value.dispatchEvent(new Event("input", { bubbles: true }));
+    form.querySelector('[data-check-preview="value"]').click();
+    assert(editor.parentElement === value.closest(".current-check"), "Value history stays beneath its original input");
+    equal(await detail.close(), false);
+    assert(detail.isOpen && detail.dirty && !document.getElementById("retry-save").hidden, "Failed save keeps the definition draft and retry");
+    equal(pain.value, "Observed difficulty"); equal(value.value, "Expected improvement");
+    failSave = false;
+    assert(await detail.close(), "The same definition draft can recover");
+    equal(store.task("b").checks.pain, "Observed difficulty"); equal(store.task("b").checks.value, "Expected improvement");
+    equal(store.task("b").action_log.filter(row => ["pain", "value"].includes(row.field_name)).length, 2);
+    equal(store.task("b").status, "defining");
+    Object.assign(store.task("b"), { status: "in_progress" });
+    await detail.open("b", { checkId: "value" });
+    equal(form.querySelector('[data-check="pain"]').value, "Observed difficulty");
+    equal(form.querySelector('[data-check="value"]').value, "Expected improvement");
+    assert(!editor.querySelector("[data-check]"), "Reopening preserves one editor per definition field");
+    assert(await detail.close(), "A later status retains the same definition");
+  } finally { failSave = false; await detail.close(); store.state = original; tooltips.hide(); }
+});
+
+test("All statuses use left definition tags and short input placeholders without changing shared forms", async () => {
+  const original = structuredClone(store.state);
+  let expectedLayout = null;
+  try {
+    for (const status of ["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]) {
+      Object.assign(store.task("b"), { status, checks: { pain: "Original pain", value: "Original value", scope: "Focus", deliverable: "Output", criteria: "Evidence", who: "Owner", class: "decided" }, action_log: [] });
+      await detail.open("b");
+      const form = document.getElementById("detail-form"), definition = form.querySelector(".task-definition");
+      const rows = [...definition.querySelectorAll(".definition-check > .current-check-row")];
+      equal(rows.length, 7);
+      assert(!definition.querySelector(".definition-question, .definition-prompt, .definition-separator"), "Questions do not occupy a separate row");
+      const layout = [];
+      for (const row of rows) {
+        const tag = row.querySelector("[data-check-preview]"), id = tag.dataset.checkPreview;
+        const item = Object.values(QUESTIONS).flat().find(item => item.id === id);
+        assert(row.children[0] === tag && tag.querySelector("svg"), "The tag and history icon sit on the left");
+        equal(tag.dataset.previewHint, item.hint);
+        const input = definition.querySelector(`[data-check="${id}"]`);
+        assert(tag.getBoundingClientRect().right <= input.getBoundingClientRect().left, "The original input sits to the right of its tag");
+        if (input.type !== "radio") {
+          equal(input.placeholder, item.prompt);
+          equal(input.getAttribute("aria-label"), `${item.label}: ${item.prompt}`);
+        } else assert(!input.hasAttribute("placeholder"), "Decide remains a fixed choice, not a text input");
+        if (input.tagName === "TEXTAREA") equal(input.rows, 1);
+        layout.push([id, input.placeholder || "", getComputedStyle(row).gridTemplateColumns.split(" ")[0], input.tagName]);
+      }
+      if (expectedLayout) equal(layout, expectedLayout); else expectedLayout = layout;
+      if (status === "defining") {
+        const pain = definition.querySelector('[data-check="pain"]');
+        pain.value = ""; pain.dispatchEvent(new Event("input", { bubbles: true }));
+        assert(pain.getAttribute("aria-invalid") === "true", "Existing past-check feedback remains intact");
+        equal(pain.placeholder, QUESTIONS.backlog[0].prompt);
+        assert(pain.getAttribute("aria-label").includes(QUESTIONS.backlog[0].prompt), "The short question remains accessible after validation refresh");
+        assert(pain.matches(":placeholder-shown"), "An empty answer shows the short question, not a stored answer");
+        pain.value = "Original pain"; pain.dispatchEvent(new Event("input", { bubbles: true }));
+        assert(!pain.matches(":placeholder-shown"), "An existing answer hides the placeholder without changing the answer");
+      }
+      assert(!form.querySelector(".other-checks [data-definition-question]"), "Guidance does not leak into other-stage editors");
+      assert(!cardView(store.task("b"), { rules }).querySelector("[data-definition-question]"), "Cards retain compact tags");
+      assert(await detail.close(), "Guidance does not introduce a save gate");
+    }
+    const compact = questionField(QUESTIONS.defining.find(item => item.id === "scope"), "", { required: true, compact: true });
+    assert(compact.querySelector(".field-hint").hidden && !compact.querySelector("[data-definition-question]"), "Move confirmations keep compact shared rendering");
+    const creation = questionField(QUESTIONS.backlog[0], "", { required: true });
+    assert(creation.querySelector("[data-check]").required && !creation.querySelector("[data-definition-question]"), "Creation retains its existing shared rendering and validation");
+  } finally { await detail.close(); store.state = original; tooltips.hide(); }
+});
+
+test("Real UI: definition input placeholders fit narrow and short viewports", async () => {
+  const previousProject = localStorage.getItem("proj_kanban_project"), previousView = localStorage.getItem("proj_kanban_view");
+  localStorage.setItem("proj_kanban_project", "browser"); localStorage.setItem("proj_kanban_view", "board");
+  try {
+    for (const [width, height, taskId] of [[320, 640, "defining"], [320, 640, "in_progress"], [360, 640, "defining"], [360, 640, "in_progress"], [1000, 600, "defining"], [1000, 600, "in_progress"]]) {
+      const frame = el("iframe", { src: "/", width, height, style: "position:fixed;left:-2000px;top:0;border:0", title: `Definition responsive check: ${taskId} at ${width}` });
+      const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+      document.body.append(frame);
+      try {
+        await loaded;
+        const doc = frame.contentDocument, win = frame.contentWindow;
+        const wait = async (check) => { const deadline = Date.now() + 8000; while (!check()) { assert(Date.now() < deadline, "Definition UI timed out"); await pause(20); } };
+        await wait(() => doc.getElementById("board").getAttribute("aria-busy") === "false");
+        const card = doc.querySelector(`.card[data-task-id="${taskId}"][data-source="board"]`);
+        assert(card, "Seeded task remains available in both statuses");
+        card.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        const dialog = doc.getElementById("task-detail");
+        await wait(() => dialog.open);
+        const form = doc.getElementById("detail-form"), rows = [...form.querySelectorAll(".task-definition .definition-check > .current-check-row")];
+        equal(rows.length, 7);
+        for (const row of rows) {
+          const bounds = row.getBoundingClientRect(), input = row.querySelector("[data-check]"), rect = input.getBoundingClientRect();
+          assert(rect.width > 0 && rect.right <= bounds.right + 1, "Answers stay within the same field width");
+          assert(row.querySelector("[data-check-preview]").getBoundingClientRect().right <= rect.left, "Tags remain left of the input in both statuses");
+          if (input.type !== "radio") {
+            const item = Object.values(QUESTIONS).flat().find(item => item.id === input.dataset.check);
+            equal(input.placeholder, item.prompt);
+            assert(input.getAttribute("aria-label").includes(item.prompt), "The complete English template remains accessible even in a narrow single-line input");
+            const answer = input.value;
+            input.value = "";
+            try {
+              assert(input.matches(":placeholder-shown"), "Empty inputs show the English template");
+              assert(input.scrollWidth <= input.clientWidth + 1, "Longer templates wrap inside textareas without horizontal overflow");
+            } finally { input.value = answer; }
+            equal(win.getComputedStyle(input, "::placeholder").opacity, "0.65");
+          }
+        }
+        const footer = dialog.querySelector(".detail-footer").getBoundingClientRect();
+        assert(dialog.scrollWidth <= dialog.clientWidth + 1, "Guidance and hidden choice labels do not introduce horizontal scrolling");
+        assert(footer.top >= 0 && footer.bottom <= height && footer.height <= 44, "Save controls remain visible and compact");
+        assert(form.scrollHeight <= form.clientHeight + 1, "Only the existing detail scroll region grows");
+        doc.getElementById("detail-close").click();
+        await wait(() => !dialog.open);
+      } finally { frame.remove(); }
+    }
+  } finally {
+    if (previousProject == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", previousProject);
+    if (previousView == null) localStorage.removeItem("proj_kanban_view"); else localStorage.setItem("proj_kanban_view", previousView);
+  }
 });
 
 test("Detail marks past checks and universal agreement gaps; cards stay current-only", async () => {
@@ -1579,10 +1762,10 @@ test("Current checks are directly editable while Other checks remain collapsed",
   const form = document.getElementById("detail-form");
   equal(form.querySelectorAll("[data-check-preview]").length, Object.values(QUESTIONS).flat().length);
   assert(document.getElementById("check-editor").hidden, "Opening details must not open an editor or history");
-  const editableChecks = [...QUESTIONS.defining, ...QUESTIONS.in_progress];
+  const editableChecks = [...QUESTIONS.backlog, ...QUESTIONS.defining, ...QUESTIONS.in_progress];
   equal(form.querySelectorAll("[data-check]").length, editableChecks.reduce((count, question) => count + (question.options?.length || 1), 0));
   assert(form.querySelector(".work-agreement").matches("section"), "Work agreement is always expanded, not collapsible");
-  equal([...form.querySelector(".detail-checks").children].filter((node) => node.matches(".detail-section")).map((node) => node.querySelector("h3").textContent), ["Work agreement", "Current checks", "Other checks", "Subtasks"]);
+  equal([...form.querySelector(".detail-checks").children].filter((node) => node.matches(".detail-section")).map((node) => node.querySelector("h3").textContent), ["Task definition", "Current checks", "Other checks", "Subtasks"]);
   assert(!form.querySelector(".agreement-preview, .scope-reference, .subtask-create button"), "Redundant summaries and Add button are absent");
   assert([...form.querySelectorAll(".required-check-hint")].every(node => node.hidden === (!node.textContent || !node.parentElement.classList.contains("missing-required"))), "Only meaningful validation hints are shown");
   assert(!form.textContent.includes("Required in Work agreement in every status. Saving and closing are not blocked."), "Agreement fields do not repeat required-field instructions");
@@ -1595,7 +1778,8 @@ test("Current checks are directly editable while Other checks remain collapsed",
   equal(form.querySelector('[data-check-preview="find"]').dataset.requirement, "review");
   for (const id of ["scope", "deliverable", "criteria"]) equal(form.querySelectorAll(`[data-check="${id}"]`).length, 1);
   equal(form.querySelector('[data-check="ship"]').value, "Keep this note");
-  assert(!form.querySelector('[data-check="pain"]'), "Other inputs stay hidden until clicked");
+  assert(form.querySelector('.task-definition [data-check="pain"]'), "Pain stays directly editable in the definition");
+  assert(!form.querySelector('[data-check="stuck"]'), "Other inputs stay hidden until clicked");
   assert(form.querySelector('[data-check-preview="ship"]').hasAttribute("data-preview-label"), "The whole Current tag supports the same immediate preview");
   assert(!form.querySelector('[data-check-preview="ship"]').hasAttribute("title"), "No delayed native tooltip competes with the question preview");
   const pain = form.querySelector('[data-check-preview="pain"]');
@@ -1671,19 +1855,19 @@ test("Tags expand four-column history in place and preserve drafts when switchin
   assert(!editor.textContent.includes("Unrelated history"), "History must be filtered to the selected tag");
   const ship = form.querySelector('[data-check="ship"]');
   ship.value = "New draft"; ship.dispatchEvent(new Event("input", { bubbles: true }));
-  form.querySelector('[data-check-preview="pain"]').click();
-  assert(editor.parentElement === form.querySelector('[data-check-preview="pain"]').closest(".check-stage"), "Other editing belongs beneath the entire selected stage row");
+  form.querySelector('[data-check-preview="stuck"]').click();
+  assert(editor.parentElement === form.querySelector('[data-check-preview="stuck"]').closest(".check-stage"), "Other editing belongs beneath the entire selected stage row");
   assert(!editor.querySelector("h3, h4, .check-editor-head"), "Other expansion has no redundant edit or history titles");
   assert(!editor.textContent.includes("Saved history") && !editor.textContent.includes("edit & history"), "Other expansion contains only its field and history table");
-  const pain = form.querySelector('[data-check="pain"]');
-  pain.value = "Backlog context"; pain.dispatchEvent(new Event("input", { bubbles: true }));
+  const stuck = form.querySelector('[data-check="stuck"]');
+  stuck.value = "Dependency context"; stuck.dispatchEvent(new Event("input", { bubbles: true }));
   form.querySelector('[data-check-preview="ship"]').click();
   equal(form.querySelector('[data-check="ship"]').value, "New draft");
   form.querySelector('[data-check-preview="ship"]').click();
   assert(editor.hidden, "Clicking the selected tag again collapses history");
   equal(form.querySelector('[data-check="ship"]').value, "New draft");
   assert(await detail.close(), "Switching editors must preserve both drafts");
-  equal(store.task("a").checks.ship, "New draft"); equal(store.task("a").checks.pain, "Backlog context");
+  equal(store.task("a").checks.ship, "New draft"); equal(store.task("a").checks.stuck, "Dependency context");
 });
 
 test("Other panels span the whole stage without rearranging any sibling tags", async () => {

@@ -53,6 +53,17 @@ test("agreement drafts compare all three fields independently of history", () =>
   assert.equal(scopeSummary({ agreement_pending: {} }).label, "Work agreement · Awaiting alignment");
 });
 
+test("permanent Pain and Value remain outside agreement comparison and history", () => {
+  const task = { checks: { pain: "Original pain", value: "Original value", scope: "Focus", deliverable: "Output", criteria: "Evidence", class: "decided", who: "Owner" } };
+  task.agreement_reference = { ...task.checks };
+  const changed = agreementState(task, { ...task.checks, pain: "Observed difficulty", value: "Expected improvement" });
+  assert.equal(changed.pending, false);
+  assert.deepEqual(changed.changed, []);
+  assert.deepEqual(Object.keys(changed.after), ["class", "who", "scope", "deliverable", "criteria"]);
+  assert.equal(agreementHistoryRows([{ field_name: "pain" }, { field_name: "value" }]).length, 0);
+  assert.deepEqual(agreementState(task, { ...task.checks, scope: "New focus" }).changed, ["scope"]);
+});
+
 test("alignment drafts preserve legacy notes and intentional clearing, independently of pending edits", () => {
   const task = { scope_pending: { change: "Goal", resolution: "Cost and consensus" } };
   assert.equal(alignmentNote(task), "Goal\nCost and consensus");

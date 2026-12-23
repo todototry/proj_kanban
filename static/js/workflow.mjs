@@ -23,31 +23,31 @@ export const KINDS = [
 ];
 export const QUESTIONS = {
   backlog: [
-    { id: "pain", label: "Pain", hint: "Understand the problem: Who faces what difficulty, in what situation? What is a concrete example?\n理解问题：谁在什么情境下遇到什么困难？有什么具体例子？" },
-    { id: "value", label: "Value", hint: "Desired change: When this is done well, who will find it easier to complete which task or make which decision?\n期待变化：做好以后，谁会更容易完成什么，或作出什么判断？" },
+    { id: "pain", label: "Pain", prompt: "When [who] is in [situation], they need to [get a job done], but [barrier], resulting in [negative impact].", hint: "When [who] is in [situation], they need to [get a job done], but [barrier], resulting in [negative impact].\n当[谁]处于[情境]时，需要[完成什么事]，但受阻于[障碍]，导致[负面影响]。" },
+    { id: "value", label: "Value", prompt: "Help [who] achieve [desired change], creating [benefit].", hint: "Help [who] achieve [desired change], creating [benefit].\n帮助[谁]实现[期望变化]，带来[具体收益]。" },
   ],
   defining: [
-    { id: "class", label: "Decide", hint: "Is this an idea, a suggestion, or work we decided to do?", options: [["idea", "Idea"], ["suggestion", "Suggestion"], ["decided", "Decided work"]] },
-    { id: "scope", label: "Scope", hint: "Which part will we address first? What is this round's focus, and what will we leave out for now? Prioritize the biggest pain in Pain and the greatest value in Value.\n这次先解决哪一部分？本轮聚焦什么，什么暂时不碰？优先回应 Pain 中的最大痛点与 Value 中的最大价值。" },
-    { id: "deliverable", label: "Deliverable", hint: "What usable output should we deliver?\n需要留下什么可用成果？" },
-    { id: "criteria", label: "Criteria", hint: "What evidence shows that the deliverable meets our agreement?\n哪些证据说明成果符合约定？" },
-    { id: "who", label: "Who", hint: "Who does it, and who else is needed?" },
+    { id: "class", label: "Decide", prompt: "Idea, suggestion, or decided work?", hint: "Idea, suggestion, or decided work?\n这是[初步想法]、[行动建议]，还是[已决定开展的工作]？", options: [["idea", "Idea"], ["suggestion", "Suggestion"], ["decided", "Decided work"]] },
+    { id: "scope", label: "Scope", prompt: "Address [main pain] for [key value]; exclude [out of scope].", hint: "Address [main pain] for [key value]; exclude [out of scope].\n本轮解决[主要痛点]，实现[关键价值]；不包括[范围外事项]。" },
+    { id: "deliverable", label: "Deliverable", prompt: "Provide [usable output] for [who] to [use].", hint: "Provide [usable output] for [who] to [use].\n交付[可用成果]，供[谁]用于[具体用途]。" },
+    { id: "criteria", label: "Criteria", prompt: "Accept when [observable evidence] meets [agreed standard].", hint: "Accept when [observable evidence] meets [agreed standard].\n当[可观察的证据]达到[约定标准]时，通过验收。" },
+    { id: "who", label: "Who", prompt: "[owner] is responsible; [support] helps with [contribution].", hint: "[owner] is responsible; [support] helps with [contribution].\n由[负责人]负责；[协作方]提供[具体支持]。" },
   ],
   in_progress: [
-    { id: "ship", label: "Ship", hint: "What will this step deliver toward the task's deliverable and criteria?" },
-    { id: "approach", label: "Approach", hint: "How will you carry out the work? Describe the current approach and what you will try or validate first." },
-    { id: "find", label: "Find", hint: "What have we learned, and which assumptions changed? State explicitly if there are no new findings." },
-    { id: "risk", label: "Risk", hint: "What risks remain, and who or what could they affect? State explicitly if there are no known risks." },
+    { id: "ship", label: "Ship", prompt: "This step delivers [output], advancing [deliverable or criterion].", hint: "This step delivers [output], advancing [deliverable or criterion].\n这一步产出[成果]，推进[交付物或验收要求]。" },
+    { id: "approach", label: "Approach", prompt: "Use [approach]; first test [key assumption or step].", hint: "Use [approach]; first test [key assumption or step].\n采用[方法]；先验证[关键假设或步骤]。" },
+    { id: "find", label: "Find", prompt: "We learned [finding], changing [assumption or decision]; or no new findings.", hint: "We learned [finding], changing [assumption or decision]; or no new findings.\n发现[新信息]，调整[假设或决策]；若无，写“暂无新发现”。" },
+    { id: "risk", label: "Risk", prompt: "[risk] may affect [outcome or people]; mitigate with [action], or state no known risks.", hint: "[risk] may affect [outcome or people]; mitigate with [action], or state no known risks.\n[风险]可能影响[结果或相关方]，以[措施]应对；若无，写“暂无已知风险”。" },
   ],
   blocked: [
-    { id: "stuck", label: "Stuck", hint: "At which step is work stuck? Which specific action cannot continue?" },
-    { id: "wait", label: "Dependency", hint: "What condition is missing? Who must provide what so work can continue?" },
-    { id: "when", label: "Follow-up", hint: "On which date will you check again or follow up with the dependency owner?", type: "date" },
+    { id: "stuck", label: "Stuck", prompt: "Blocked at [step]: [specific action] cannot continue because [reason].", hint: "Blocked at [step]: [specific action] cannot continue because [reason].\n卡在[步骤]：[具体行动]因[原因]无法继续。" },
+    { id: "wait", label: "Dependency", prompt: "Need [input or condition] from [who] to resume [action].", hint: "Need [input or condition] from [who] to resume [action].\n需要[谁]提供[输入或条件]，才能继续[行动]。" },
+    { id: "when", label: "Follow-up", prompt: "Follow up with the dependency owner on [date].", hint: "Follow up with the dependency owner on [date].\n在[日期]向依赖方跟进。", type: "date" },
   ],
   delivering: [
-    { id: "verify", label: "Verify", hint: "Against the latest Scope, Deliverable and Criteria, what is satisfied or outstanding? Explain delivery and receipt." },
-    { id: "fit", label: "Fit", hint: "Did this address the original Pain and achieve the Value? Explain what remains unresolved or unverified." },
-    { id: "next", label: "Next", hint: "What is the next follow-up, and who owns it? If none is needed, explain why." },
+    { id: "verify", label: "Verify", prompt: "Against latest Scope, Deliverable and Criteria: [met / outstanding]; delivered to [who], receipt [status].", hint: "Against latest Scope, Deliverable and Criteria: [met / outstanding]; delivered to [who], receipt [status].\n对照最新范围、交付物和验收标准：[已满足／未满足项]；已交给[谁]，接收状态为[状态]。" },
+    { id: "fit", label: "Fit", prompt: "Pain addressed: [extent]; Value achieved: [evidence]; remaining gaps: [unresolved or unverified items].", hint: "Pain addressed: [extent]; Value achieved: [evidence]; remaining gaps: [unresolved or unverified items].\n痛点解决到[什么程度]，价值实现的证据是[证据]；仍有[未解决或未验证项]。" },
+    { id: "next", label: "Next", prompt: "[owner] will [follow-up action]; or no follow-up needed because [reason].", hint: "[owner] will [follow-up action]; or no follow-up needed because [reason].\n由[负责人]跟进[行动]；若无需跟进，说明[原因]。" },
   ],
 };
 export const REQUIRED_CHECKS = { backlog: ["pain", "value"], defining: ["class", "who", "scope", "deliverable", "criteria"], in_progress: ["ship", "approach"], blocked: ["stuck", "wait", "when"], delivering: ["verify", "fit", "next"] };

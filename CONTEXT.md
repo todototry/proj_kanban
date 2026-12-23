@@ -8,6 +8,8 @@ A personal workspace for executing tasks and planning key project outcomes.
 
 **Task**: A piece of work with an execution stage, completion progress and optional schedule.
 
+**Task definition**: A task's problem, desired value and work agreement, retained across execution stages. Clarifying or revising the definition does not itself change the task's stage.
+
 **Defining**: The stage for clarifying the problem, scope, deliverable, acceptance criteria and responsibility before execution starts.
 
 **In progress**: The stage in which the agreed work is being executed.

@@ -235,12 +235,11 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     } });
     properties.append(collaborationEditor.node);
     properties.append(el("label", {}, ["Notes", el("textarea", { name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description])]));
-    const agreementIds = new Set(AGREEMENT_FIELDS);
-    const current = questionsFor(task.status, store.workflow).filter((item) => !agreementIds.has(item.id));
+    const definitionIds = new Set(["pain", "value", ...AGREEMENT_FIELDS]);
+    const current = questionsFor(task.status, store.workflow).filter((item) => !definitionIds.has(item.id));
     const currentFields = new Map();
     const previews = new Map();
     const agreementQuestions = AGREEMENT_FIELDS.map((id) => QUESTIONS.defining.find((item) => item.id === id));
-    const summaryTags = new Map();
     let selectedField = null;
     const previewButton = (item, isCurrent = false) => {
       const requirement = detailCheckRequirement(item.id, task, store.workflow);
@@ -249,7 +248,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       previews.set(item.id, { button, item, isCurrent });
       return button;
     };
-    const editableCheck = (item) => {
+    const editableCheck = (item, { definition = false } = {}) => {
       const button = previewButton(item, true);
       const field = questionField(item, initial.checks[item.id] || "");
       field.querySelector(".question-head, .choice-label").classList.add("sr-only");
@@ -259,13 +258,21 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       currentFields.set(item.id, { field, hint, item });
       for (const input of field.querySelectorAll("[data-check]")) {
         input.setAttribute("aria-describedby", hint.id);
+        if (definition && input.type !== "radio") {
+          input.setAttribute("placeholder", item.prompt);
+          input.setAttribute("aria-label", `${item.label}: ${item.prompt}`);
+        }
         input.setAttribute("aria-required", String(detailCheckRequirement(item.id, task, store.workflow).kind === "required"));
       }
-      return el("div", { class: "current-check" }, [el("div", { class: "current-check-row" }, [button, field])]);
+      return el("div", { class: `current-check${definition ? " definition-check" : ""}` }, [el("div", { class: "current-check-row" }, [button, field])]);
     };
+    const definition = el("section", { class: "task-definition detail-section", "aria-label": "Task definition" }, [
+      el("h3", {}, ["Task definition"]),
+      el("div", { class: "definition-fields check-rows" }, questionsFor("backlog", store.workflow).map(item => editableCheck(item, { definition: true }))),
+    ]);
     agreement = el("section", { class: "work-agreement detail-section", "aria-label": "Work agreement" });
     const agreementHeader = el("div", { class: "agreement-header" }, [el("h3", {}, ["Work agreement"]), el("span", { class: "agreement-notice", "data-tooltip": "Review changed fields below." })]);
-    const agreementEditors = ["scope", "deliverable", "criteria", "who", "class"].map((id) => editableCheck(agreementQuestions.find((item) => item.id === id)));
+    const agreementEditors = ["scope", "deliverable", "criteria", "who", "class"].map((id) => editableCheck(agreementQuestions.find((item) => item.id === id), { definition: true }));
     agreement.append(agreementHeader, el("div", { class: "agreement-fields check-rows" }, agreementEditors));
     scopePanel = createScopePanel({ task, readAgreement: () => readForm().checks, onHistoryOpen: commit, onOperation: async (note) => {
       decidingScope = true;
@@ -286,24 +293,9 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     } });
     agreement.append(scopePanel.node);
     agreementHeader.append(scopePanel.realignButton, scopePanel.historyButton);
-    checkSection.append(agreement);
-    if (task.status === "defining") {
-      const summary = el("section", { class: "detail-section defining-checks" }, [el("h3", {}, ["Current checks"])]);
-      const tags = el("div", { class: "check-tags" });
-      for (const item of agreementQuestions) {
-        const button = el("button", { type: "button", class: "check-tag", "data-definition-check": item.id }, [item.label, el("span", { class: "required-star", "aria-hidden": "true", hidden: true }, ["*"]), el("span", { class: "check-value", "aria-hidden": "true" })]);
-        button.addEventListener("click", () => {
-          const field = currentFields.get(item.id).field;
-          field.querySelector("[data-check]")?.focus();
-          field.scrollIntoView({ block: "nearest" });
-        });
-        summaryTags.set(item.id, button);
-        tags.append(button);
-      }
-      summary.append(tags);
-      checkSection.append(summary);
-    }
-    if (current.length) checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), el("div", { class: "check-rows" }, current.map(editableCheck))]));
+    definition.append(agreement);
+    checkSection.append(definition);
+    if (current.length) checkSection.append(el("section", { class: "detail-section" }, [el("h3", {}, ["Current checks"]), el("div", { class: "check-rows" }, current.map(item => editableCheck(item)))]));
     const subtasks = el("section", { class: "detail-section detail-subtasks" });
     const childList = el("div", { class: "subtask-list" });
     const childInput = el("input", { name: "subtask_title", maxlength: 200, placeholder: "New subtask title", "aria-label": "New subtask title" });
@@ -342,7 +334,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     const other = el("section", { class: "detail-section other-checks" }, [el("h3", {}, ["Other checks"])]);
     for (const column of COLUMNS) {
       if (column.id === task.status) continue;
-      const items = questionsFor(column.id, store.workflow).filter((item) => !agreementIds.has(item.id));
+      const items = questionsFor(column.id, store.workflow).filter((item) => !definitionIds.has(item.id));
       if (!items.length) continue;
       other.append(el("div", { class: "check-stage" }, [el("span", { class: "check-stage-name" }, [column.name]), el("div", { class: "check-tags" }, items.map((item) => el("div", { class: "check-item" }, [previewButton(item)])))]));
     }
@@ -353,8 +345,9 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     const applyFeedback = (field, hint, item, values) => {
       const state = detailCheckState(item, values[item.id], task, store.workflow);
       field.classList.toggle("missing-required", state.attention);
-      hint.textContent = state.message;
-      hint.hidden = !state.attention || !state.message;
+      // Missing answers keep their markers; inline text is reserved for invalid values.
+      hint.textContent = state.error;
+      hint.hidden = !state.error;
       for (const input of field.querySelectorAll("[data-check]")) {
         // Advisory only: never set native `required` or block save/close.
         input.setAttribute("aria-required", String(state.requirement.kind === "required"));
@@ -389,16 +382,6 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
         button.dataset.previewValue = preview.value;
         button.setAttribute("aria-label", `${item.label}: ${preview.value}. ${button.dataset.previewHint}. Click ${isCurrent ? "for history" : "to edit and view history"}`);
         if (!isCurrent) button.querySelector(".check-value").textContent = preview.filled ? "•" : "—";
-      }
-      for (const [id, button] of summaryTags) {
-        const item = agreementQuestions.find((item) => item.id === id);
-        const state = detailCheckState(item, values[id], task, store.workflow);
-        button.classList.toggle("filled", state.filled);
-        button.classList.toggle("empty", !state.filled);
-        button.classList.toggle("check-attention", state.attention);
-        button.querySelector(".required-star").hidden = !state.attention;
-        button.querySelector(".check-value").textContent = state.filled ? "✓" : "—";
-        button.setAttribute("aria-label", `${item.label}: ${state.message || (state.filled ? "Defined" : "Not answered")}. Go to field.`);
       }
       const summary = agreementState(store.task(id));
       const notice = agreement.querySelector(".agreement-notice");
@@ -451,7 +434,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     }, onStatus: showStatus });
     dialog.showModal();
     if (scope) { scopePanel.focus(); }
-    else if (checkId || checks && current.length) selectCheck(checkId || current[0].id);
+    else if (checkId || checks && (current.length || task.status === "backlog")) selectCheck(checkId || current[0]?.id || "pain");
     else form.querySelector('[name="title"]')?.focus();
   }
 

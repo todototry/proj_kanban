@@ -61,13 +61,13 @@ test("check previews contain explanations and complete values, not history", () 
   assert.equal(checkPreview(QUESTIONS.defining[1], "").value, "Not answered");
 });
 
-test("definition check hints provide English and Chinese problem-framing guidance", () => {
+test("definition check hints provide concise English and Chinese templates", () => {
   const prompts = [
-    ["backlog", "pain", "Pain", "Understand the problem:", "理解问题：谁在什么情境下遇到什么困难？有什么具体例子？"],
-    ["backlog", "value", "Value", "Desired change:", "期待变化：做好以后，谁会更容易完成什么，或作出什么判断？"],
-    ["defining", "scope", "Scope", "Which part will we address first?", "这次先解决哪一部分？本轮聚焦什么，什么暂时不碰？优先回应 Pain 中的最大痛点与 Value 中的最大价值。"],
-    ["defining", "deliverable", "Deliverable", "What usable output", "需要留下什么可用成果？"],
-    ["defining", "criteria", "Criteria", "What evidence", "哪些证据说明成果符合约定？"],
+    ["backlog", "pain", "Pain", "When [who]", "当[谁]处于[情境]时，需要[完成什么事]，但受阻于[障碍]，导致[负面影响]。"],
+    ["backlog", "value", "Value", "Help [who]", "帮助[谁]实现[期望变化]，带来[具体收益]。"],
+    ["defining", "scope", "Scope", "Address [main pain]", "本轮解决[主要痛点]，实现[关键价值]；不包括[范围外事项]。"],
+    ["defining", "deliverable", "Deliverable", "Provide [usable output]", "交付[可用成果]，供[谁]用于[具体用途]。"],
+    ["defining", "criteria", "Criteria", "Accept when", "当[可观察的证据]达到[约定标准]时，通过验收。"],
   ];
   for (const [stage, id, label, englishPrefix, chinese] of prompts) {
     const item = QUESTIONS[stage].find((item) => item.id === id);
@@ -80,6 +80,36 @@ test("definition check hints provide English and Chinese problem-framing guidanc
     assert.ok(lines.every((line) => preview.tooltip.includes(line)));
     assert.equal(preview.value, "Existing answer");
   }
+});
+
+test("definition prompts use concise English templates matching their hints", () => {
+  const prompts = { pain: "When [who] is in [situation], they need to [get a job done], but [barrier], resulting in [negative impact].", value: "Help [who] achieve [desired change], creating [benefit].", scope: "Address [main pain] for [key value]; exclude [out of scope].", deliverable: "Provide [usable output] for [who] to [use].", criteria: "Accept when [observable evidence] meets [agreed standard].", who: "[owner] is responsible; [support] helps with [contribution].", class: "Idea, suggestion, or decided work?" };
+  for (const [id, prompt] of Object.entries(prompts)) {
+    const item = Object.values(QUESTIONS).flat().find(item => item.id === id);
+    assert.equal(item.prompt, prompt);
+    assert.ok(prompt.length <= 120 && !prompt.includes("\n"));
+    assert.doesNotMatch(prompt, /\p{Script=Han}/u);
+    assert.ok(item.hint.length > prompt.length);
+    assert.ok(checkPreview(item, "Original answer").tooltip.includes(item.hint));
+    assert.equal(checkPreview(item, "Original answer").value, "Original answer");
+  }
+});
+
+test("every check tag has a short bilingual hint without changing field types or choices", () => {
+  const items = Object.values(QUESTIONS).flat();
+  assert.equal(items.length, 17);
+  for (const item of items) {
+    const lines = item.hint.split("\n");
+    assert.equal(lines.length, 2, item.id);
+    assert.equal(lines[0], item.prompt, item.id);
+    assert.ok(lines[0].length <= 120, item.id);
+    assert.doesNotMatch(lines[0], /\p{Script=Han}/u);
+    assert.match(lines[1], /\p{Script=Han}/u);
+    assert.ok(lines[1].length <= 70, item.id);
+    assert.ok(checkPreview(item, "Saved answer").tooltip.includes(item.hint));
+  }
+  assert.equal(QUESTIONS.blocked.find(item => item.id === "when").type, "date");
+  assert.deepEqual(QUESTIONS.defining.find(item => item.id === "class").options, [["idea", "Idea"], ["suggestion", "Suggestion"], ["decided", "Decided work"]]);
 });
 
 test("normal delivery does not require a Blocked detour", () => {
