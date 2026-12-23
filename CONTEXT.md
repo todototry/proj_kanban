@@ -8,6 +8,10 @@ A personal workspace for executing tasks and planning key project outcomes.
 
 **Task**: A piece of work with an execution stage, completion progress and optional schedule.
 
+**Attention category**: A task's current main attention label: None, Clarify, Align, Solve, Follow up or At Risk. The first five describe the needed action; At Risk signals a threat to the due date or acceptance goal. It is independent of execution stage, stress and schedule indicators. Choosing Solve does not mean the problem is solved; choosing At Risk does not make the task Blocked.
+
+**Attention note**: A task's current explanation of its concern, next action, responsible person and optional delivery risk. It remains separate from delivery reflection and stakeholder-specific communication notes.
+
 **Task definition**: A task's problem, desired value and work agreement, retained across execution stages. Clarifying or revising the definition does not itself change the task's stage.
 
 **Defining**: The stage for clarifying the problem, scope, deliverable, acceptance criteria and responsibility before execution starts.

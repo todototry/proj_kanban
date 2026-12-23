@@ -41,8 +41,8 @@ def default_meeting_scenes() -> list[dict]:
 
 Status = Literal["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]
 LEGACY_TASK_STATUSES = {"todo": "defining", "doing": "in_progress", "done": "delivering"}
-Kind = Literal["normal", "challenge", "unclear", "align", "wait", "at-risk"]
-KIND_ALIAS = {
+AttentionAction = Literal["none", "clarify", "align", "solve", "follow_up", "at_risk"]
+LEGACY_ATTENTION_LABELS = {
     "normal": "normal",
     "challenge": "challenge",
     "unclear": "unclear",
@@ -53,6 +53,49 @@ KIND_ALIAS = {
     "阻碍性": "wait",
     "hindrance": "wait",
 }
+LEGACY_ATTENTION_ACTIONS = {"normal": "none", "challenge": "solve", "unclear": "clarify", "align": "align", "wait": "follow_up", "at-risk": "at_risk"}
+ATTENTION_ACTION_ALIASES = {value: key for key, value in LEGACY_ATTENTION_ACTIONS.items()}
+
+
+def normalize_attention_input(value):
+    """Accept old request names at the compatibility seam, not in task logic."""
+    if not isinstance(value, dict):
+        return value
+    data = dict(value)
+    if "stress_type" in data:
+        legacy = legacy_attention_label(data.pop("stress_type"))
+        data.setdefault("attention_action", LEGACY_ATTENTION_ACTIONS.get(legacy, "at_risk"))
+    if "attention_action" in data and data["attention_action"] in (None, "at-risk"):
+        data["attention_action"] = "at_risk"
+    if "delivery_risk" in data:
+        risk = data.pop("delivery_risk")
+        if not isinstance(risk, bool):
+            raise ValueError("Legacy delivery risk must be a boolean")
+        if risk:
+            data["attention_action"] = "at_risk"
+    if "block_reason" in data:
+        data.setdefault("attention_note", data.pop("block_reason"))
+    return data
+
+
+def sync_attention_aliases(task):
+    """Temporary response/storage mirrors for clients using the pre-upgrade names."""
+    action = task.get("attention_action")
+    task["stress_type"] = ATTENTION_ACTION_ALIASES.get(action, "at-risk")
+    task["block_reason"] = task.get("attention_note", "")
+
+
+def migrate_attention(task):
+    before = dict(task)
+    if "attention_action" not in task:
+        value = task.get("stress_type", "normal")
+        raw = LEGACY_ATTENTION_LABELS.get(value, "at-risk") if isinstance(value, str) else "at-risk"
+        task["attention_action"] = LEGACY_ATTENTION_ACTIONS[raw]
+    if task.pop("delivery_risk", False) is True or not isinstance(task["attention_action"], str) or task["attention_action"] not in ATTENTION_ACTION_ALIASES:
+        task["attention_action"] = "at_risk"
+    task.setdefault("attention_note", task.get("block_reason") or "")
+    sync_attention_aliases(task)
+    return task != before
 
 
 def now_iso() -> str:
@@ -409,17 +452,7 @@ def migrate_task(task: dict) -> bool:
     if "progress" not in task:
         task["progress"] = 100 if task.get("status") in ("delivering", "archived") else 0
         changed = True
-    raw = task.get("stress_type")
-    if raw in ("hindrance", "阻碍性"):
-        reason = str(task.get("block_reason") or "")
-        task["stress_type"] = "align" if any(token in reason for token in ("部门", "人", "同事")) else "wait"
-        changed = True
-    elif raw == "挑战性":
-        task["stress_type"] = "challenge"
-        changed = True
-    elif raw not in ("normal", "challenge", "unclear", "align", "wait", "at-risk"):
-        task["stress_type"] = "normal"
-        changed = True
+    changed = migrate_attention(task) or changed
     if "stress_score" not in task:
         try:
             control = int(task.get("control_score", 5))
@@ -986,12 +1019,10 @@ def check_day(value: str | None) -> str | None:
     return value
 
 
-def canon_kind(value):
-    if value is None:
-        return None
-    mapped = KIND_ALIAS.get(value)
+def legacy_attention_label(value):
+    mapped = LEGACY_ATTENTION_LABELS.get(value) if isinstance(value, str) else None
     if mapped is None:
-        raise ValueError("Attention must be normal, challenge, unclear, align, wait, or at-risk")
+        return "at-risk"
     return mapped
 
 
@@ -1015,9 +1046,9 @@ class TaskIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=4000)
     status: Status = "backlog"
-    stress_type: Kind = "normal"
+    attention_action: AttentionAction = "none"
     stress_score: int = Field(default=5, ge=0, le=10)
-    block_reason: str = Field(default="", max_length=500)
+    attention_note: str = Field(default="", max_length=500)
     # Preserve existing 1=High, 2=Medium, 3=Low; 0 adds Very high safely.
     priority: int = Field(default=2, ge=0, le=3)
     progress: int = Field(default=0, ge=0, le=100)
@@ -1038,19 +1069,14 @@ class TaskIn(BaseModel):
     def legacy_score(cls, value):
         if isinstance(value, dict) and any(key in value for key in ("planned_start", "planned_end")):
             raise ValueError("Use task Start date and Due date; separate planning fields are no longer supported")
-        return lift_legacy_score(value)
-
-    @field_validator("stress_type", mode="before")
-    @classmethod
-    def normalize_kind(cls, value):
-        return canon_kind(value)
+        return normalize_attention_input(lift_legacy_score(value))
 
     @field_validator("ticket_url", mode="before")
     @classmethod
     def ticket(cls, value):
         return clean_ticket(value) or ""
 
-    @field_validator("project_id", "title", "description", "block_reason", mode="before")
+    @field_validator("project_id", "title", "description", "attention_note", mode="before")
     @classmethod
     def strip_text(cls, value):
         if isinstance(value, str):
@@ -1090,9 +1116,9 @@ class TaskPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=4000)
     status: Status | None = None
-    stress_type: Kind | None = None
+    attention_action: AttentionAction = "none"
     stress_score: int | None = Field(default=None, ge=0, le=10)
-    block_reason: str | None = Field(default=None, max_length=500)
+    attention_note: str = Field(default="", max_length=500)
     priority: int | None = Field(default=None, ge=0, le=3)
     progress: int | None = Field(default=None, ge=0, le=100)
     estimate_hours: float | None = Field(default=None, ge=0, le=10000)
@@ -1117,7 +1143,7 @@ class TaskPatch(BaseModel):
     def legacy_score(cls, value):
         if isinstance(value, dict) and any(key in value for key in ("planned_start", "planned_end")):
             raise ValueError("Use task Start date and Due date; separate planning fields are no longer supported")
-        return lift_legacy_score(value)
+        return normalize_attention_input(lift_legacy_score(value))
 
     @field_validator("log_origin", mode="before")
     @classmethod
@@ -1126,14 +1152,17 @@ class TaskPatch(BaseModel):
             return None
         if not isinstance(value, dict):
             raise ValueError("log_origin must be an object")
+        value = normalize_attention_input(value)
         origin = {}
-        for key in ("title", "description", "block_reason", "ticket_url"):
+        for key in ("title", "description", "attention_note", "ticket_url"):
             if key not in value:
                 continue
             item = value[key]
             origin[key] = "" if item is None else str(item).strip()
-        if "stress_type" in value:
-            origin["stress_type"] = canon_kind(value["stress_type"])
+        if "attention_action" in value:
+            if not isinstance(value["attention_action"], str) or value["attention_action"] not in ATTENTION_ACTION_ALIASES:
+                raise ValueError("Invalid attention action in log origin")
+            origin["attention_action"] = value["attention_action"]
         for key in ("stress_score", "priority", "progress"):
             if key in value and value[key] is not None:
                 origin[key] = value[key]
@@ -1154,11 +1183,6 @@ class TaskPatch(BaseModel):
             origin["scene_ids"] = value["scene_ids"]
         return origin
 
-    @field_validator("stress_type", mode="before")
-    @classmethod
-    def normalize_kind(cls, value):
-        return canon_kind(value)
-
     @field_validator("checks", mode="before")
     @classmethod
     def normalize_checks(cls, value):
@@ -1169,7 +1193,7 @@ class TaskPatch(BaseModel):
     def ticket(cls, value):
         return clean_ticket(value)
 
-    @field_validator("title", "description", "block_reason", mode="before")
+    @field_validator("title", "description", "attention_note", mode="before")
     @classmethod
     def strip_text(cls, value):
         if isinstance(value, str):
@@ -1525,9 +1549,9 @@ def create_task(body: TaskIn) -> dict:
             "scene_ids": body.scene_ids.copy(),
             "description": body.description,
             "status": status,
-            "stress_type": body.stress_type,
+            "attention_action": body.attention_action,
             "stress_score": body.stress_score,
-            "block_reason": body.block_reason,
+            "attention_note": body.attention_note,
             "priority": body.priority,
             "progress": 100 if status in ("delivering", "archived") else body.progress,
             "parent_id": parent_id,
@@ -1545,11 +1569,14 @@ def create_task(body: TaskIn) -> dict:
         }
         log_change(task, "title", "", task["title"], human_now())
         log_change(task, "status", "", status, human_now())
+        sync_attention_aliases(task)
         for key, value in task["checks"].items():
             if value:
                 log_change(task, key, "", value, human_now())
         if task["ticket_url"]:
             log_change(task, "ticket_url", "", task["ticket_url"], human_now())
+        for key, default in (("attention_action", "none"), ("attention_note", "")):
+            log_change(task, key, default, task[key], human_now())
         project["tasks"].append(task)
         insert_sibling(project["tasks"], task, status, parent_id, 10**9)
 
@@ -1608,6 +1635,7 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
                 origin = log_origin[key] if isinstance(log_origin, dict) and key in log_origin else task.get(key)
                 log_change(task, key, origin, value, when)
         task.update(changes)
+        sync_attention_aliases(task)
         stamp = now_iso()
         task["updated_at"] = stamp
         date_only = bool(changes) and set(changes).issubset({"started_at", "deadline"})

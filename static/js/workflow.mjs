@@ -1,6 +1,7 @@
 import { el, choiceField } from "./ui.mjs";
 import { AGREEMENT_FIELDS, matchesScopeFilter } from "./scope.mjs";
 import { dayNumber } from "./schedule.mjs";
+import { attentionState, attentionActionOf } from "./attention.mjs";
 
 export const COLUMNS = [
   { id: "backlog", name: "Backlog" }, { id: "defining", name: "Defining" },
@@ -12,14 +13,6 @@ export const canonicalStatus = (status) => ({ todo: "defining", doing: "in_progr
 export const STRESS_LEVELS = [
   { id: "low", label: "Low", max: 3 }, { id: "medium", label: "Medium", max: 5 },
   { id: "high", label: "High", max: 8 }, { id: "very-high", label: "Very high", max: 10 },
-];
-export const KINDS = [
-  { id: "normal", label: "Normal", hint: "Work is progressing normally; no special attention is needed." },
-  { id: "challenge", label: "Challenge", hint: "A technical or execution difficulty needs solving; delivery is not necessarily at risk." },
-  { id: "unclear", label: "Unclear", hint: "Requirements, expected outcomes or your understanding are unclear; clarify what is meant before choosing an approach. This differs from Align, which needs agreement with others." },
-  { id: "align", label: "Align", hint: "Scope, approach, responsibilities or a decision need alignment with others." },
-  { id: "wait", label: "Wait", hint: "Waiting for external input or a dependency; other work may still continue. This does not automatically mean Blocked." },
-  { id: "at-risk", label: "At risk", hint: "The task may miss its due date or acceptance goals, even if work can still continue. When choosing one attention label, prioritize this over the underlying cause." },
 ];
 export const QUESTIONS = {
   backlog: [
@@ -89,14 +82,6 @@ export function checkRequirement(id, status, rules) {
 
 export const stageName = (status) => COLUMNS.find((column) => column.id === status)?.name || status;
 export const priorityOf = (task) => PRIORITIES.find((item) => task.priority != null && item.id === Number(task.priority)) || PRIORITIES[2];
-export function kindOf(value) {
-  if (value === "unclear") return "unclear";
-  if (value === "at-risk") return "at-risk";
-  if (value === "challenge" || value === "挑战性") return "challenge";
-  if (value === "align") return "align";
-  if (["wait", "hindrance", "阻碍性"].includes(value)) return "wait";
-  return "normal";
-}
 export const stressOf = (task) => task.stress_score != null ? Number(task.stress_score) : task.control_score != null ? 10 - Number(task.control_score) : 5;
 export const stressLevel = (score) => STRESS_LEVELS.find((level) => Number(score) <= level.max) || STRESS_LEVELS[3];
 export const progressOf = (task) => Math.max(0, Math.min(100, Number(task.progress ?? (["delivering", "archived"].includes(task.status) ? 100 : 0)) || 0));
@@ -308,10 +293,11 @@ export function visibleTaskIds(tasks, { query = "", priority = "", stress = "", 
   const visible = new Set();
   for (const task of tasks) {
     const links = task.stakeholders || [];
-    const text = [task.title, task.description, task.block_reason, task.ticket_url, ...Object.values(task.checks || {}), ...links.map((link) => link.reason)].join(" ").toLocaleLowerCase();
+    const state = attentionState(task);
+    const text = [task.title, task.description, state.attention_note, task.ticket_url, ...Object.values(task.checks || {}), ...links.map((link) => link.reason)].join(" ").toLocaleLowerCase();
     if (term && !text.includes(term) || priority && priorityOf(task).id !== Number(priority)) continue;
     if (stress && (stress === "high-plus" ? stressOf(task) < 6 : stressLevel(stressOf(task)).id !== stress)) continue;
-    if (attention && kindOf(task.stress_type) !== attention) continue;
+    if (attention && state.attention_action !== attentionActionOf(attention)) continue;
     if (!matchesScopeFilter(task, scope)) continue;
     if (people.length && !(people.includes("unassigned") && !links.length) && !links.some((link) => people.includes(link.stakeholder_id) && (!roles.length || roles.includes(link.role)))) continue;
     if (roles.length && !links.some((link) => (!people.length || people.includes(link.stakeholder_id)) && roles.includes(link.role))) continue;
@@ -342,6 +328,6 @@ export function fieldName(key) {
   const legacy = { keep: "Value (formerly Keep)", finish: "Criteria (formerly Done)", time: "Time (legacy)", check: "Check (legacy)", sent: "Sent (legacy)", estimate_hours: "Estimated effort" };
   if (legacy[key]) return legacy[key];
   const question = Object.values(QUESTIONS).flat().find((item) => item.id === key);
-  const names = { stakeholders: "Stakeholders", scene_ids: "Meeting scenes", title: "Title", description: "Notes", priority: "Priority", progress: "Progress", stress_type: "Attention", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
+  const names = { stakeholders: "Stakeholders", scene_ids: "Meeting scenes", title: "Title", description: "Notes", priority: "Priority", progress: "Progress", attention_action: "Attention", attention_note: "Attention note", delivery_risk: "Delivery risk (legacy)", stress_type: "Attention (legacy)", block_reason: "Attention note (legacy)", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
   return question?.label || names[key] || key;
 }

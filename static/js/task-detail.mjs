@@ -1,5 +1,6 @@
 import { el, icon, choiceField } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, KINDS, QUESTIONS, stageName, priorityOf, kindOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, detailCheckRequirement, detailCheckState, questionField, readChecks, canAddSubtask, subtaskSummary, executionComplete, transitionAllowed } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, QUESTIONS, stageName, priorityOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, detailCheckRequirement, detailCheckState, questionField, readChecks, canAddSubtask, subtaskSummary, executionComplete, transitionAllowed } from "./workflow.mjs";
+import { ATTENTION_ACTIONS, attentionState, attentionNotePrompt } from "./attention.mjs";
 import { historyRows, historyTable } from "./history.mjs";
 import { createScopePanel } from "./scope-panel.mjs";
 import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from "./scope.mjs";
@@ -14,8 +15,8 @@ export function taskPayload(task) {
   const checks = Object.fromEntries(Object.entries(task.checks || {}).filter(([id]) => known.has(id)));
   for (const item of QUESTIONS[task.status] || []) checks[item.id] ??= "";
   return {
-    title: task.title || "", description: task.description || "", block_reason: task.block_reason || "",
-    priority: priorityOf(task).id, stress_type: kindOf(task.stress_type), stress_score: stressOf(task),
+    title: task.title || "", description: task.description || "", ...attentionState(task),
+    priority: priorityOf(task).id, stress_score: stressOf(task),
     progress: progressOf(task),
     stakeholders: structuredClone(task.stakeholders || []), scene_ids: [...(task.scene_ids || [])],
     started_at: task.started_at || null, deadline: task.deadline || null, estimate_hours: task.estimate_hours ?? null, ticket_url: task.ticket_url || "", checks,
@@ -90,8 +91,9 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   function readForm() {
     const fields = form.elements;
     return {
-      title: fields.title.value.trim(), description: fields.description.value.trim(), block_reason: fields.block_reason.value.trim(),
-      priority: Number(fields.priority.value), stress_type: fields.stress_type.value, stress_score: Number(fields.stress_score.value),
+      title: fields.title.value.trim(), description: fields.description.value.trim(),
+      attention_action: fields.attention_action.value, attention_note: fields.attention_note.value.trim(),
+      priority: Number(fields.priority.value), stress_score: Number(fields.stress_score.value),
       progress: Number(fields.progress.value),
       ...collaborationEditor?.read(),
       started_at: fields.started_at.value || null, deadline: fields.deadline.value || null, estimate_hours: fields.estimate_hours.value === "" ? null : Number(fields.estimate_hours.value), ticket_url: fields.ticket_url.value.trim(),
@@ -147,9 +149,10 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   }
   async function history(field = null) { if (await commit()) onHistory(taskId, field); }
 
-  async function open(id, { checks = false, checkId = null, scope = false } = {}) {
+  const focusAttention = () => { const input = form.querySelector('[name="attention_note"]'); input?.focus({ preventScroll: true }); input?.closest(".detail-attention-group")?.scrollIntoView({ block: "nearest" }); };
+  async function open(id, { checks = false, checkId = null, scope = false, attention = false } = {}) {
     if (creatingChild || decidingScope || managingCatalog) return;
-    if (taskId === id && dialog.open) { if (scope) { scopePanel?.focus(); } else if (checkId) selectCheck(checkId); else form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus(); return; }
+    if (taskId === id && dialog.open) { if (attention) focusAttention(); else if (scope) { scopePanel?.focus(); } else if (checkId) selectCheck(checkId); else form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus(); return; }
     if (dialog.open && !await close({ restoreFocus: false })) return;
     const task = store.task(id);
     if (!task) return;
@@ -212,14 +215,28 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     };
     progressSlider.addEventListener("input", () => { progressInput.value = progressSlider.value; refreshProgress(); });
     progressInput.addEventListener("input", () => { progressSlider.value = progressInput.value; refreshProgress(); });
-    const nextActionNote = el("label", { class: "detail-wide-field" }, ["Next Action Note", el("textarea", { name: "block_reason", rows: 1, maxlength: 500, placeholder: "Describe the next action or follow-up, if needed." }, [initial.block_reason])]);
+    const attentionHistory = el("button", { type: "button", class: "field-history-button", "aria-label": "Attention history", title: "Attention and Attention note history" }, [icon("history", 14)]);
+    attentionHistory.addEventListener("click", (event) => { event.preventDefault(); history("attention"); });
+    const attentionChoices = choiceField("Attention", "attention_action", ATTENTION_ACTIONS, initial.attention_action, { groupLabel: "Attention" });
+    attentionChoices.querySelector("legend").append(attentionHistory);
+    const noteInput = el("textarea", { name: "attention_note", rows: 2, maxlength: 500, "aria-label": "Attention note" }, [initial.attention_note]);
+    const attentionNote = el("label", { class: "detail-wide-field" }, ["Attention note", noteInput]);
+    const attentionGroup = el("section", { class: "detail-attention-group", "aria-label": "Task attention" }, [attentionChoices, attentionNote]);
+    const refreshAttention = () => {
+      const action = attentionChoices.querySelector("input:checked")?.value;
+      const prompt = attentionNotePrompt(action);
+      noteInput.placeholder = prompt;
+      noteInput.setAttribute("aria-label", `Attention note: ${prompt}`);
+    };
+    attentionGroup.addEventListener("change", refreshAttention);
+    refreshAttention();
     const effortField = el("label", {}, [
       el("span", { tabindex: "0", "data-tooltip": "Total work hours, not calendar duration or today's allocation." }, ["Estimated effort (hours)"]),
       el("input", { name: "estimate_hours", value: initial.estimate_hours ?? "", type: "number", min: 0, max: 10000, step: "any" }),
     ]);
     const grid = el("div", { class: "detail-grid" }, [
       choiceField("Priority", "priority", PRIORITIES, initial.priority),
-      el("section", { class: "detail-attention-group", "aria-label": "Task attention" }, [choiceField("Attention", "stress_type", KINDS, initial.stress_type, { groupLabel: "Attention" }), nextActionNote]),
+      attentionGroup,
       textField("Start date", "started_at", initial.started_at, { type: "date" }),
       textField("Due date", "deadline", initial.deadline, { type: "date" }),
       stressField, progressField,
@@ -248,9 +265,17 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       previews.set(item.id, { button, item, isCurrent });
       return button;
     };
+    const detailQuestionField = (item, value) => {
+      const field = questionField(item, value);
+      for (const input of field.querySelectorAll('textarea[data-check], input[data-check][type="text"]')) {
+        input.setAttribute("placeholder", item.prompt);
+        input.setAttribute("aria-label", `${item.label}: ${item.prompt}`);
+      }
+      return field;
+    };
     const editableCheck = (item, { definition = false } = {}) => {
       const button = previewButton(item, true);
-      const field = questionField(item, initial.checks[item.id] || "");
+      const field = detailQuestionField(item, initial.checks[item.id] || "");
       field.querySelector(".question-head, .choice-label").classList.add("sr-only");
       field.querySelector("textarea")?.setAttribute("rows", "1");
       const hint = el("span", { id: `required-${item.id}`, class: "required-check-hint", hidden: true });
@@ -258,10 +283,6 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       currentFields.set(item.id, { field, hint, item });
       for (const input of field.querySelectorAll("[data-check]")) {
         input.setAttribute("aria-describedby", hint.id);
-        if (definition && input.type !== "radio") {
-          input.setAttribute("placeholder", item.prompt);
-          input.setAttribute("aria-label", `${item.label}: ${item.prompt}`);
-        }
         input.setAttribute("aria-required", String(detailCheckRequirement(item.id, task, store.workflow).kind === "required"));
       }
       return el("div", { class: `current-check${definition ? " definition-check" : ""}` }, [el("div", { class: "current-check-row" }, [button, field])]);
@@ -412,7 +433,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       for (const [key, { button }] of previews) button.setAttribute("aria-expanded", String(key === field));
       const historyList = el("div", { class: "check-history" });
       editor.setAttribute("aria-label", `${selected.item.label} ${selected.isCurrent ? "history" : "edit and history"}`);
-      editor.replaceChildren(...(selected.isCurrent ? [] : [questionField(selected.item, baseChecks[field] || "")]), historyList);
+      editor.replaceChildren(...(selected.isCurrent ? [] : [detailQuestionField(selected.item, baseChecks[field] || "")]), historyList);
       editor.querySelector(".question-head, .choice-label")?.classList.add("sr-only");
       editor.querySelector("[data-check]")?.setAttribute("data-tooltip", selected.button.dataset.previewHint);
       // Keep the chip row intact; the Other panel spans the whole stage below it.
@@ -433,7 +454,8 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       if (taskId === id) refreshChecks();
     }, onStatus: showStatus });
     dialog.showModal();
-    if (scope) { scopePanel.focus(); }
+    if (attention) focusAttention();
+    else if (scope) { scopePanel.focus(); }
     else if (checkId || checks && (current.length || task.status === "backlog")) selectCheck(checkId || current[0]?.id || "pain");
     else form.querySelector('[name="title"]')?.focus();
   }

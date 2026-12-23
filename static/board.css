@@ -371,11 +371,13 @@ dialog.catalog-dialog { width: min(820px, calc(100vw - 32px)); max-width: 820px;
 .card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; color: var(--muted); font-size: 11px; }
 .due.overdue { color: var(--danger); }
 .hold-mark { color: #626b61; background: #f2f3ee; border: 1px solid #d9ded4; border-radius: 4px; padding: 0 4px; }
-.hold-mark[data-attention="challenge"] { color: #92400e; background: #fff4de; border-color: #e8c88d; }
-.hold-mark[data-attention="unclear"] { color: #6b4694; background: #f3ecfa; border-color: #d7c4e8; }
+.hold-mark[data-attention="solve"] { color: #92400e; background: #fff4de; border-color: #e8c88d; }
+.hold-mark[data-attention="clarify"] { color: #6b4694; background: #f3ecfa; border-color: #d7c4e8; }
 .hold-mark[data-attention="align"] { color: #285e91; background: #eaf3fc; border-color: #bbd3ea; }
-.hold-mark[data-attention="wait"] { color: #526174; background: #edf1f5; border-color: #cbd4df; }
-.hold-mark[data-attention="at-risk"] { color: #b42318; background: #fff1f0; border-color: #e7aaa4; }
+.hold-mark[data-attention="follow_up"] { color: #526174; background: #edf1f5; border-color: #cbd4df; }
+.hold-mark[data-attention="at_risk"] { color: #b42318; background: #fff1f0; border-color: #e7aaa4; }
+.card-meta .hold-mark { min-height: 0; font: inherit; cursor: pointer; }
+button.card-note { display: block; width: 100%; min-height: 0; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .ticket-link { color: var(--accent-dark); text-decoration: none; border-bottom: 1px solid #b7c7b2; }
 .card-bottom { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .check-tag { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 1px 5px; background: #f5f6f1; border: 1px solid var(--line); border-radius: 5px; font-size: 11px; color: var(--muted); }
@@ -614,10 +616,12 @@ dialog .detail-title-input { flex: 1; width: 100%; padding: 0; border: 0; backgr
 .subtask-create input { min-width: 0; flex: 1; }
 .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
 .detail-attention-group { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.detail-attention-group .choice-label .field-history-button { margin-left: 4px; }
 .detail-grid > .detail-wide-field { grid-column: 1 / -1; }
 :is(.detail-grid, .detail-attention-group) > .choice-field { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
 :is(.detail-grid, .detail-attention-group) > .choice-field, .current-check-row > fieldset { min-width: 0; }
 :is(.detail-grid, .detail-attention-group) > .choice-field .choice-label { float: left; width: 58px; flex: none; margin: 0; }
+.detail-form .detail-attention-group > .choice-field .choice-label { display: flex; align-items: center; width: 84px; white-space: nowrap; }
 .detail-form .choice-label { margin-bottom: 5px; }
 .detail-form .choice-options { gap: 4px; }
 .detail-form .choice-button { min-height: 28px; padding: 4px 7px; font-size: 11px; }

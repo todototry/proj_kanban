@@ -6,16 +6,18 @@ import { detailCheckState, detailStage, transitionHint } from "../static/js/work
 import { AGREEMENT_FIELDS } from "../static/js/scope.mjs";
 import { historyRows, historyValue } from "../static/js/history.mjs";
 import { dropIntent, todayGroups } from "../static/js/board.mjs";
-import { COLUMNS, KINDS, kindOf, stageName, fieldName, PRIORITIES, priorityOf, progressState, progressSummary, progressOf, stressLevel, stressSummary, todayStress, todayRelated, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, REQUIRED_CHECKS, questionsFor, checkPreview, checkValueState, checkState, readChecks } from "../static/js/workflow.mjs";
+import { COLUMNS, stageName, fieldName, PRIORITIES, priorityOf, progressState, progressSummary, progressOf, stressLevel, stressSummary, todayStress, todayRelated, moveQuestions, transitionAllowed, transitionTargets, visibleTaskIds, todayTaskIds, sortTasks, overdue, QUESTIONS, REQUIRED_CHECKS, questionsFor, checkPreview, checkValueState, checkState, readChecks } from "../static/js/workflow.mjs";
+import { ATTENTION_ACTIONS, attentionActionOf, attentionState } from "../static/js/attention.mjs";
 
-test("attention choices have explanations and preserve At risk in task drafts", () => {
-  assert.deepEqual(KINDS.map((item) => item.id), ["normal", "challenge", "unclear", "align", "wait", "at-risk"]);
-  assert.ok(KINDS.every((item) => item.hint.length > 30));
-  assert.equal(kindOf("at-risk"), "at-risk");
-  assert.equal(kindOf("unclear"), "unclear");
-  assert.equal(kindOf("hindrance"), "wait");
-  assert.equal(kindOf("挑战性"), "challenge");
-  assert.equal(fieldName("stress_type"), "Attention");
+test("attention choices include At Risk and preserve legacy concerns", () => {
+  assert.deepEqual(ATTENTION_ACTIONS.map((item) => item.id), ["none", "clarify", "align", "solve", "follow_up", "at_risk"]);
+  assert.ok(ATTENTION_ACTIONS.every((item) => item.hint.split("\n").length === 2));
+  assert.equal(attentionActionOf("at-risk"), "at_risk");
+  assert.equal(attentionActionOf("unclear"), "clarify");
+  assert.equal(attentionActionOf("hindrance"), "follow_up");
+  assert.equal(attentionActionOf("挑战性"), "solve");
+  assert.deepEqual(attentionState({ stress_type: "at-risk", block_reason: "Missing access" }), { attention_action: "at_risk", attention_note: "Missing access" });
+  assert.equal(fieldName("attention_action"), "Attention");
   assert.equal(stageName("defining"), "Defining");
   assert.equal(stageName("delivering"), "Delivering");
 });

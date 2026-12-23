@@ -1,7 +1,11 @@
 import { el } from "./ui.mjs";
 import { fieldName, PRIORITIES } from "./workflow.mjs";
+import { ATTENTION_ACTIONS, ATTENTION_FIELDS, attentionActionOf } from "./attention.mjs";
 
 export function historyValue(field, value) {
+  if (field === "attention_action") return value == null || value === "" ? "Not specified (legacy)" : ATTENTION_ACTIONS.find(item => item.id === value)?.label || value;
+  if (field === "stress_type") return value == null || value === "" ? "" : ATTENTION_ACTIONS.find(item => item.id === attentionActionOf(value))?.label || value;
+  if (field === "delivery_risk") return value == null || value === "" ? "" : value === true || value === "True" || value === "true" ? "Flagged" : value === false || value === "False" || value === "false" ? "Not flagged" : value;
   if (value == null || value === "") return "";
   if (field === "priority") return PRIORITIES.find((item) => String(item.id) === String(value))?.label || value;
   if (field === "progress") return `${value}%`;
@@ -9,7 +13,7 @@ export function historyValue(field, value) {
 }
 
 export function historyRows(log = [], field = null) {
-  const aliases = { value: ["keep"], criteria: ["finish"], verify: ["check", "sent"] };
+  const aliases = { value: ["keep"], criteria: ["finish"], verify: ["check", "sent"], attention: ATTENTION_FIELDS, attention_action: ["stress_type"], attention_note: ["block_reason"] };
   return [...log].filter((row) => !field || row.field_name === field || aliases[field]?.includes(row.field_name))
     .sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
 }

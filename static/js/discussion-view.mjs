@@ -1,6 +1,7 @@
 import { el } from "./ui.mjs";
 import { stageName, filterValues } from "./workflow.mjs";
 import { discussionGroups, roleName } from "./collaboration.mjs";
+import { attentionState } from "./attention.mjs";
 
 /** Read-only projections; all catalog editing uses project management. */
 export function createDiscussionView({ host, onOpen, onFilter, onManage }) {
@@ -41,7 +42,8 @@ export function createDiscussionView({ host, onOpen, onFilter, onManage }) {
         if (!links.length) item.append(el("p", { class: "field-hint" }, ["No stakeholders linked"]));
         const names = (task.scene_ids || []).map((id) => project.scenes.find((scene) => scene.id === id)?.name).filter(Boolean);
         if (names.length) item.append(el("p", { class: "field-hint" }, [`Meetings: ${names.join(" · ")}`]));
-        if (task.block_reason) item.append(el("p", { class: "discussion-next" }, [`Next action: ${task.block_reason}`]));
+        const attentionNote = attentionState(task).attention_note;
+        if (attentionNote) item.append(el("p", { class: "discussion-next" }, [`Attention note: ${attentionNote}`]));
         if (task.deadline) item.append(el("p", { class: "field-hint" }, [`Due: ${task.deadline}`]));
         section.append(item);
       }

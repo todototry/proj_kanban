@@ -5,7 +5,8 @@ import { createTaskDetail } from "../static/js/task-detail.mjs";
 import { createSubtaskMove } from "../static/js/subtask-move.mjs";
 import { createCatalogManager } from "../static/js/catalog-manager.mjs";
 import { createCheckTooltips } from "../static/js/check-tooltip.mjs?v=compact-progress";
-import { KINDS, PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
+import { PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
+import { ATTENTION_ACTIONS, attentionNotePrompt } from "../static/js/attention.mjs";
 import { historyTable } from "../static/js/history.mjs";
 import { createProjectTabSorting } from "../static/js/project-tabs.mjs";
 import { registerGanttTests } from "./gantt-browser.mjs?v=independent-subtasks-2";
@@ -247,7 +248,7 @@ test("Selected communication tags and task choices have a dark fill, white text 
   const unselected = el("button", { class: "button quiet selection-tag", "aria-pressed": "false" }, ["Review"]);
   const tags = el("div", { class: "collaboration-tags" }, [selected, unselected]);
   const priority = choiceField("Priority", "test-priority", PRIORITIES, 1);
-  const attention = choiceField("Attention", "test-attention", KINDS, "align");
+  const attention = choiceField("Attention", "test-attention", ATTENTION_ACTIONS, "align");
   const decide = questionField(QUESTIONS.defining[0], "idea");
   const host = el("div", {}, [tags, priority, attention, decide]); document.body.append(host);
   try {
@@ -266,7 +267,7 @@ test("Selected communication tags and task choices have a dark fill, white text 
     assert(!getComputedStyle(unselected, "::before").content.includes("✓"), "Unselected tags have no checkmark");
   } finally { host.remove(); }
 });
-test("Next Action Note sits below attention and due date and truncates to one line", () => {
+test("Attention note sits below attention and due date and truncates to one line", () => {
   const next = structuredClone(initial);
   const note = "Confirm the next action with the team.\n" + "Follow up on the dependency. ".repeat(30);
   next.tasks[0].block_reason = note;
@@ -276,14 +277,13 @@ test("Next Action Note sits below attention and due date and truncates to one li
     equal(preview.textContent, note.trim());
     equal(preview.previousElementSibling.className, "card-meta");
     equal(preview.nextElementSibling.className, "card-bottom");
-    equal(preview.dataset.previewLabel, "next action note:");
+    equal(preview.dataset.previewLabel, "Attention note");
     equal(preview.dataset.previewValue, note.trim());
     assert(!preview.hasAttribute("title"), "Notes use the shared structured preview");
     preview.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     const tooltip = document.getElementById("check-tooltip");
     equal(tooltip.children.length, 2);
-    equal(tooltip.querySelector(".tooltip-question").textContent, "next action note:");
-    equal(getComputedStyle(tooltip.querySelector(".tooltip-question")).fontWeight, "400");
+    equal(tooltip.querySelector(".tooltip-question").textContent, "Attention note");
     equal(tooltip.querySelector(".tooltip-value strong").textContent, note.trim());
     assert(Number(getComputedStyle(tooltip.querySelector(".tooltip-value strong")).fontWeight) >= 600, "Note value is bold");
     tooltips.hide();
@@ -393,7 +393,7 @@ test("global filters apply to board and Today and expand matching subtasks", () 
   assert(!card("b"), "Nonmatching task stays hidden");
   equal(zone("in_progress").querySelector(".small-count").textContent, "2/2");
   equal(zone("in_progress", "today").querySelectorAll(".card").length, 1);
-  equal(card("child", "today").querySelector(".hold-mark").textContent, "Unclear");
+  equal(card("child", "today").querySelector(".hold-mark").textContent, "Clarify");
   equal(next.tasks[0].stress_score, 2);
   render();
 });
@@ -735,7 +735,7 @@ test("Board and Today cards are natively draggable and retain their status", () 
   equal(todayList.querySelectorAll(".focus-column").length, 4);
   equal(card("a", "today").closest("[data-status]").dataset.status, "in_progress");
   assert(!card("a", "today").querySelector(".priority-mark"), "Priority is expressed only by the border");
-  assert(card("a", "today").textContent.includes("Challenge"), "Obstacle metadata must remain visible");
+  assert(card("a", "today").textContent.includes("Solve"), "Attention metadata must remain visible");
 });
 
 test("Card shortcuts toggle Today without opening task details", () => {
@@ -845,8 +845,8 @@ test("Every card status previews only check explanations and answers, including 
       for (const parent_id of [null, "parent"]) {
         for (const filled of [false, true]) {
           const checks = filled ? Object.fromEntries((QUESTIONS[status] || []).map(item => [item.id, item.options?.[0][0] || (item.type === "date" ? "2026-12-15" : "A full answer")])) : {};
-          for (const attention of KINDS) {
-            const node = cardView({ id: "preview", title: "Preview task", status, parent_id, checks, stress_type: attention.id, block_reason: "Confirm the next action" }, { today, rules });
+          for (const attention of ATTENTION_ACTIONS) {
+            const node = cardView({ id: "preview", title: "Preview task", status, parent_id, checks, attention_action: attention.id, attention_note: "Confirm the next action" }, { today, rules });
             document.body.append(node);
             try {
               for (const tag of node.querySelectorAll(".check-tag")) {
@@ -860,14 +860,18 @@ test("Every card status previews only check explanations and answers, including 
                 equal(tooltip.querySelector(".tooltip-question").textContent, item.hint);
               }
               const attentionTag = node.querySelector(".hold-mark");
+              if (attention.id === "none") {
+                assert(!attentionTag && node.querySelector(".card-note"), "None is quiet while notes keep their shortcut");
+                continue;
+              }
               equal(attentionTag.dataset.attention, attention.id);
               const palette = {
                 normal: ["rgb(98, 107, 97)", "rgb(242, 243, 238)"],
-                challenge: ["rgb(146, 64, 14)", "rgb(255, 244, 222)"],
-                unclear: ["rgb(107, 70, 148)", "rgb(243, 236, 250)"],
+                solve: ["rgb(146, 64, 14)", "rgb(255, 244, 222)"],
+                clarify: ["rgb(107, 70, 148)", "rgb(243, 236, 250)"],
                 align: ["rgb(40, 94, 145)", "rgb(234, 243, 252)"],
-                wait: ["rgb(82, 97, 116)", "rgb(237, 241, 245)"],
-                "at-risk": ["rgb(180, 35, 24)", "rgb(255, 241, 240)"],
+                follow_up: ["rgb(82, 97, 116)", "rgb(237, 241, 245)"],
+                at_risk: ["rgb(180, 35, 24)", "rgb(255, 241, 240)"],
               };
               const attentionStyle = getComputedStyle(attentionTag);
               equal([attentionStyle.color, attentionStyle.backgroundColor], palette[attention.id]);
@@ -1036,7 +1040,7 @@ test("Decide has exactly three choices, even when saving a draft", () => {
   form.remove();
 });
 
-let writes = [], failSave = false, histories = [], milestoneActions = [], stakeholderActions = [];
+let writes = [], failSave = false, histories = [], attentionHistoryRequests = [], milestoneActions = [], stakeholderActions = [];
 const store = {
   state: { projects: [structuredClone(initial)] }, workflow: rules,
   task(id) { return this.state.projects[0].tasks.find((task) => task.id === id); },
@@ -1056,7 +1060,7 @@ const store = {
     return this.state;
   },
 };
-const detail = createTaskDetail({ store, onToday() {}, onHistory: (id) => histories.push(id), onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => detailCatalogs.open(projectId, "scenes") });
+const detail = createTaskDetail({ store, onToday() {}, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => detailCatalogs.open(projectId, "scenes") });
 const detailCatalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 
 test("Archived subtasks hide completion shortcuts on cards and in details", async () => {
@@ -1264,7 +1268,143 @@ for (const kind of ["stakeholders", "scenes"]) test(`Real UI: ${kind} management
   }
 });
 
-test("Attention has six hover explanations, saves Unclear and At risk and previews its note on cards", async () => {
+test("Board and Today At Risk and note buttons locate Attention without dispatching a move", () => {
+  const next = structuredClone(initial);
+  Object.assign(next.tasks[0], { attention_action: "at_risk", attention_note: "Investigate cause" });
+  render(next);
+  opened = []; moveActions = []; todayActions = [];
+  for (const source of ["board", "today"]) {
+    const controls = card("a", source).querySelectorAll('[data-action="attention"]');
+    equal(controls.length, 2);
+    equal(card("a", source).querySelector(".hold-mark").textContent, "At Risk");
+    for (const button of controls) {
+      equal(button.tagName, "BUTTON");
+      button.click();
+      equal(opened.at(-1), { id: "a", checks: false, attention: true });
+    }
+  }
+  equal(moveActions, []); equal(todayActions, []);
+  render();
+});
+
+test("Real UI: At Risk card shortcuts, single attention filter and grouped history persist through the API", async () => {
+  assert(location.pathname === "/__tests__", "Use the isolated browser test server");
+  const keys = ["proj_kanban_project", "proj_kanban_view", "proj_kanban_backlog"];
+  const previous = keys.map(key => localStorage.getItem(key));
+  let frame, projectId;
+  const request = async (path, method = "GET", body) => {
+    const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    assert(response.ok, `Request failed: ${path}`); return response.json();
+  };
+  try {
+    const state = await request("/api/projects", "POST", { name: "Attention integration" });
+    projectId = state.projects.at(-1).id;
+    for (const [title, action] of [["Risky task", "at_risk"], ["Clarify task", "clarify"], ["Follow up task", "follow_up"]]) {
+      await request("/api/tasks", "POST", { project_id: projectId, title, attention_action: action, attention_note: "Original note" });
+    }
+    const tasks = (await request("/api/state")).projects.find(item => item.id === projectId).tasks;
+    const target = tasks.find(item => item.title === "Risky task");
+    localStorage.setItem(keys[0], projectId); localStorage.setItem(keys[1], "board"); localStorage.setItem(keys[2], "open");
+    frame = el("iframe", { src: "/", title: "Attention integration", style: "width:1100px;height:800px" });
+    const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame); await loaded;
+    const doc = frame.contentDocument, win = frame.contentWindow;
+    const wait = async (predicate) => { const deadline = Date.now() + 8000; while (!predicate()) { assert(Date.now() < deadline, "Attention integration timed out"); await pause(20); } };
+    await wait(() => doc.getElementById("board").getAttribute("aria-busy") === "false");
+    for (const [id, value] of [["attention-filter", "at_risk"]]) {
+      doc.getElementById(id).value = value; doc.getElementById(id).dispatchEvent(new win.Event("change", { bubbles: true }));
+    }
+    equal([...doc.querySelectorAll('#board .card[data-source="board"]')].map(node => node.dataset.taskId), [target.id]);
+    assert(doc.getElementById("active-filters").textContent.includes("At Risk"), "At Risk has a removable attention filter chip");
+    assert(!doc.getElementById("delivery_risk-filter"), "There is no second risk filter");
+    doc.querySelector(`[data-task-id="${target.id}"] .hold-mark`).click();
+    await wait(() => doc.getElementById("task-detail").open);
+    const form = doc.getElementById("detail-form");
+    equal(doc.activeElement, form.elements.attention_note);
+    form.querySelector('[name="attention_action"][value="solve"]').closest("label").click();
+    assert(!form.elements.delivery_risk, "There is no risk checkbox");
+    form.elements.attention_note.value = "Investigate cause";
+    form.elements.attention_note.dispatchEvent(new win.Event("input", { bubbles: true }));
+    form.querySelector('[aria-label="Attention history"]').click();
+    await wait(() => doc.getElementById("history-dialog").open);
+    equal(doc.getElementById("history-title").textContent, "Attention · history");
+    const content = doc.getElementById("history-content").textContent;
+    assert(content.includes("At Risk") && content.includes("Solve") && content.includes("Investigate cause"), "Group history shows category and note changes with readable labels");
+    assert(!form.querySelector('[aria-label="Attention note history"]'), "Note uses the shared history entry");
+    const names = [...doc.querySelectorAll("#history-content tbody tr")].map(row => row.children[1].textContent);
+    assert(names.includes("Attention") && names.includes("Attention note"), "Shared history contains both fields");
+    assert(names.every(name => ["Attention", "Attention note"].includes(name)), "Shared history excludes unrelated fields");
+    doc.querySelector('[data-dismiss="history-dialog"]').click();
+    doc.getElementById("detail-close").click();
+    await wait(() => !doc.getElementById("task-detail").open);
+    const saved = (await request("/api/state")).projects.find(item => item.id === projectId).tasks.find(item => item.id === target.id);
+    equal(saved.attention_action, "solve"); assert(!("delivery_risk" in saved)); equal(saved.attention_note, "Investigate cause"); equal(saved.status, "backlog");
+    assert(!saved.action_log.some(row => ["stress_type", "block_reason"].includes(row.field_name)), "Compatibility mirrors do not duplicate canonical logs");
+  } finally {
+    frame?.remove();
+    if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
+    keys.forEach((key, index) => previous[index] == null ? localStorage.removeItem(key) : localStorage.setItem(key, previous[index]));
+  }
+});
+
+test("At Risk remains selected and unchanged in every task-detail status", async () => {
+  const original = structuredClone(store.state);
+  try {
+    for (const status of ["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]) {
+      Object.assign(store.task("b"), { status, attention_action: "at_risk", attention_note: "Missing access" });
+      writes = [];
+      await detail.open("b", { attention: true });
+      const form = document.getElementById("detail-form");
+      equal(form.elements.attention_action.value, "at_risk");
+      for (const input of form.querySelectorAll("input[placeholder], textarea[placeholder]")) {
+        assert(!/\p{Script=Han}/u.test(input.placeholder), `${status}: ${input.name} has an English-only placeholder`);
+      }
+      assert(!form.elements.delivery_risk, "At Risk is just a category");
+      equal(document.activeElement, form.elements.attention_note);
+      assert(!form.querySelector(".detail-attention-group").textContent.includes("Action not specified"), "No unspecified category is displayed");
+      assert(await detail.close(), "At Risk does not create a validation gate");
+      equal(writes.length, 0);
+      equal(store.task("b").attention_action, "at_risk");
+    }
+  } finally { await detail.close(); store.state = original; }
+});
+
+test("One shared Attention history commits category and note drafts and refuses failed-save navigation", async () => {
+  const original = structuredClone(store.state);
+  try {
+    Object.assign(store.task("b"), { attention_action: "none", attention_note: "" });
+    attentionHistoryRequests = []; writes = [];
+    await detail.open("b", { attention: true });
+    const form = document.getElementById("detail-form");
+    equal(form.querySelectorAll('.detail-attention-group .field-history-button').length, 1);
+    assert(!form.querySelector('[aria-label="Attention note history"]'), "No duplicate note-history entry");
+    failSave = true;
+    clickChoice(form, "attention_action", "at_risk");
+    form.elements.attention_note.value = "Alex provides access";
+    form.elements.attention_note.dispatchEvent(new Event("input", { bubbles: true }));
+    form.querySelector('[aria-label="Attention history"]').click();
+    await pause(0);
+    equal(attentionHistoryRequests, []);
+    equal(form.elements.attention_note.value, "Alex provides access");
+    assert(detail.isOpen && detail.dirty, "Failed history navigation keeps the draft");
+    failSave = false;
+    form.querySelector('[aria-label="Attention history"]').click();
+    await pause(0);
+    equal(attentionHistoryRequests.at(-1), { id: "b", field: "attention" });
+    const commit = writes.at(-1);
+    assert(commit.record_log && commit.attention_action === "at_risk", "History commits the whole attention snapshot");
+    equal(commit.log_origin.attention_action, "none");
+    assert(!("delivery_risk" in commit), "Retired risk flag is never saved");
+    equal(commit.attention_note, "Alex provides access");
+    form.querySelector('[aria-label="Attention history"]').click();
+    await pause(0);
+    equal(attentionHistoryRequests.at(-1), { id: "b", field: "attention" });
+    equal(writes.at(-1), commit);
+    assert(await detail.close(), "History never changes workflow status");
+  } finally { failSave = false; await detail.close(); store.state = original; }
+});
+
+test("Attention has bilingual category hints and English-only note placeholders", async () => {
   const original = structuredClone(store.state);
   try {
     await detail.open("b");
@@ -1273,30 +1413,41 @@ test("Attention has six hover explanations, saves Unclear and At risk and previe
     equal(group.querySelector("legend").textContent, "Attention");
     equal(form.querySelector("[data-current-status]").textContent, "Defining");
     equal(group.querySelectorAll("input").length, 6);
-    for (const item of KINDS) {
+    for (const item of ATTENTION_ACTIONS) {
       const option = group.querySelector(`input[value="${item.id}"]`).closest("label");
       hoverPreview(option);
       equal(document.getElementById("check-tooltip").querySelector(".tooltip-question").textContent, item.label);
       equal(document.getElementById("check-tooltip").querySelector(".tooltip-value strong").textContent, item.hint);
     }
-    clickChoice(form, "stress_type", "unclear");
-    assert(await detail.close(), "Unclear must save and close");
-    equal(store.task("b").stress_type, "unclear");
+    clickChoice(form, "attention_action", "clarify");
+    const note = form.elements.attention_note;
+    equal(note.placeholder, attentionNotePrompt("clarify"));
+    note.value = "Confirm acceptance with owner";
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+    clickChoice(form, "attention_action", "at_risk");
+    equal(note.placeholder, attentionNotePrompt("at_risk"));
+    equal(note.value, "Confirm acceptance with owner");
+    assert(await detail.close(), "At Risk must save and close");
+    equal(store.task("b").attention_action, "at_risk");
     equal(store.task("b").status, "defining");
     await detail.open("b");
-    assert(form.querySelector('input[name="stress_type"][value="unclear"]').checked, "Unclear survives reopening");
-    clickChoice(form, "stress_type", "at-risk");
-    assert(await detail.close(), "At risk must save and close");
-    equal(store.task("b").stress_type, "at-risk");
+    assert(form.querySelector('input[name="attention_action"][value="at_risk"]').checked, "At Risk survives reopening");
+    clickChoice(form, "attention_action", "clarify");
+    equal(form.elements.attention_note.value, "Confirm acceptance with owner");
+    clickChoice(form, "attention_action", "at_risk");
+    assert(await detail.close(), "At Risk must save and close after switching");
+    equal(store.task("b").attention_action, "at_risk");
     equal(store.task("b").status, "defining");
-    const taskCard = cardView({ ...store.task("b"), block_reason: "Confirm acceptance with owner" }, { rules });
+    const taskCard = cardView(store.task("b"), { rules });
     document.body.append(taskCard);
     try {
       const badge = taskCard.querySelector(".hold-mark");
-      equal(badge.textContent, "At risk");
+      equal(badge.textContent, "At Risk");
+      assert(!taskCard.querySelector(".delivery-risk-mark"), "There is just one attention badge");
+      equal(getComputedStyle(badge).color, "rgb(180, 35, 24)");
       hoverPreview(badge);
       const text = document.getElementById("check-tooltip").textContent;
-      assert(text.includes("At risk") && text.includes("acceptance goals") && text.includes("Confirm acceptance with owner"), "Preview combines definition and note");
+      assert(text.includes("At Risk") && text.includes("acceptance goal") && text.includes("Confirm acceptance with owner"), "Preview combines definition and note");
       badge.focus();
       assert(!document.getElementById("check-tooltip").hidden, "Keyboard focus also previews attention");
     } finally { taskCard.remove(); }
@@ -1517,6 +1668,52 @@ test("All statuses use left definition tags and short input placeholders without
   } finally { await detail.close(); store.state = original; tooltips.hide(); }
 });
 
+test("All statuses show field-specific placeholders in Current and Other check editors", async () => {
+  const original = structuredClone(store.state);
+  try {
+    for (const status of ["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]) {
+      Object.assign(store.task("b"), { status, checks: {}, action_log: [] });
+      writes = [];
+      await detail.open("b");
+      const form = document.getElementById("detail-form");
+      const checkPlaceholder = (input, item) => {
+        if (item.type === "date") {
+          equal(input.type, "date");
+          assert(!input.hasAttribute("placeholder"), "Dates retain the native date input");
+        } else {
+          equal(input.placeholder, item.prompt);
+          equal(input.getAttribute("aria-label"), `${item.label}: ${item.prompt}`);
+          assert(input.matches(":placeholder-shown"), `${status}: ${item.id} shows guidance when empty`);
+        }
+        equal(input.value, "");
+        assert(!input.required, "Guidance never adds a native save gate");
+      };
+      for (const item of QUESTIONS[status] || []) {
+        if (["pain", "value", "class", "who", "scope", "deliverable", "criteria"].includes(item.id)) continue;
+        checkPlaceholder(form.querySelector(`[data-check="${item.id}"]`), item);
+      }
+      for (const tag of form.querySelectorAll('.other-checks [data-check-preview]')) {
+        const item = Object.values(QUESTIONS).flat().find(item => item.id === tag.dataset.checkPreview);
+        tag.click();
+        const editor = document.getElementById("check-editor");
+        const input = editor.querySelector(`[data-check="${item.id}"]`);
+        checkPlaceholder(input, item);
+        if (item.type !== "date") {
+          // Change only the DOM to verify placeholder visibility without saving an answer.
+          input.value = "Existing answer";
+          assert(!input.matches(":placeholder-shown"), "Filled answers hide the guidance");
+          equal(input.placeholder, item.prompt);
+          input.value = "";
+        }
+        tag.click();
+      }
+      assert(await detail.close(), "Empty checks still allow saving and closing");
+      equal(writes.length, 0);
+      equal(store.task("b").checks, {});
+    }
+  } finally { await detail.close(); store.state = original; tooltips.hide(); }
+});
+
 test("Real UI: definition input placeholders fit narrow and short viewports", async () => {
   const previousProject = localStorage.getItem("proj_kanban_project"), previousView = localStorage.getItem("proj_kanban_view");
   localStorage.setItem("proj_kanban_project", "browser"); localStorage.setItem("proj_kanban_view", "board");
@@ -1652,11 +1849,11 @@ test("Task detail shows only its current status and saves a one-click choice", a
   equal(form.querySelector("[data-current-status]").dataset.currentStatus, "defining");
   assert(form.querySelector(".detail-heading").contains(form.querySelector("[data-current-status]")), "Status belongs alongside the title");
   clickChoice(form, "priority", "1");
-  clickChoice(form, "stress_type", "align");
+  clickChoice(form, "attention_action", "align");
   form.querySelector('[data-check-preview="class"]').click();
   clickChoice(form, "check-class", "idea");
   assert(await detail.close(), "The changed detail must save and close");
-  equal(writes.at(-1).priority, 1); equal(writes.at(-1).stress_type, "align"); equal(writes.at(-1).checks.class, "idea");
+  equal(writes.at(-1).priority, 1); equal(writes.at(-1).attention_action, "align"); equal(writes.at(-1).checks.class, "idea");
   assert(writes.some((body) => !body.record_log), "Choice changes must save immediately");
   assert(writes.at(-1).record_log, "Closing still records the net-change log");
   assert(writes.every((body) => !("status" in body)), "Autosave must never change status");
@@ -1691,10 +1888,12 @@ test("Detail groups attention, pairs task properties and keeps the save footer c
   await detail.open("b");
   const form = document.getElementById("detail-form");
   const grid = form.querySelector(".detail-grid");
-  const obstacle = form.elements.stress_type[0].closest("fieldset");
-  const note = form.elements.block_reason.closest("label");
-  equal(note.firstChild.textContent, "Next Action Note");
-  assert(obstacle.nextElementSibling === note, "Obstacle note immediately follows Obstacle");
+  const actions = form.elements.attention_action[0].closest("fieldset");
+  const note = form.elements.attention_note.closest("label");
+  equal(note.firstChild.textContent, "Attention note");
+  assert(!form.elements.delivery_risk, "Attention does not have a separate risk checkbox");
+  const legend = actions.querySelector("legend"), history = actions.querySelector('[aria-label="Attention history"]');
+  assert(history.getBoundingClientRect().top >= legend.getBoundingClientRect().top && history.getBoundingClientRect().bottom <= legend.getBoundingClientRect().bottom + 1, "Attention history stays on the label line");
   const attention = form.querySelector(".detail-attention-group");
   assert(note.parentElement === attention && attention.parentElement === grid, "Attention and its note share a group inside task properties");
   equal(getComputedStyle(attention).gridColumn, "1 / -1");
@@ -2103,13 +2302,13 @@ test("Real API: child Today replacement, editing, pressure statistics and priori
     form.elements.progress.value = "65";
     form.elements.progress.dispatchEvent(new win.Event("input", { bubbles: true }));
     form.querySelector('input[name="priority"][value="0"]').closest("label").click();
-    form.querySelector('input[name="stress_type"][value="unclear"]').closest("label").click();
+    form.querySelector('input[name="attention_action"][value="clarify"]').closest("label").click();
     doc.getElementById("detail-done").click();
     await waitFor(doc, () => !doc.getElementById("task-detail").open);
     state = await request("/api/state");
     const savedChild = state.projects.find((item) => item.id === projectId).tasks.find((item) => item.id === childId);
     equal([savedChild.progress, savedChild.priority, savedChild.parent_id], [65, 0, parentId]);
-    equal(savedChild.stress_type, "unclear");
+    equal(savedChild.attention_action, "clarify");
     assert(savedChild.action_log.some((row) => row.field_name === "progress" && row.new_state === "65"), "Progress persists in session history");
     equal(childCard().querySelector('[role="progressbar"]').getAttribute("aria-valuenow"), "65");
     doc.getElementById("priority-filter").value = "0";

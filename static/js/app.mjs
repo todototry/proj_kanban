@@ -1,6 +1,7 @@
 import { api, createStore } from "./api.mjs";
 import { el, icon, createMenu, openDialog, showError, submitDialog } from "./ui.mjs";
-import { COLUMNS, PRIORITIES, KINDS, STRESS_LEVELS, QUESTIONS, hasTaskFilters, stageName, moveQuestions, questionsFor, questionField, readChecks, transitionAllowed, transitionHint, transitionTargets, todayTaskIds, todayRelated, todayStress, todayBandwidth, todayEntry, visibleTaskIds, fieldName, canAddSubtask } from "./workflow.mjs";
+import { COLUMNS, PRIORITIES, STRESS_LEVELS, QUESTIONS, hasTaskFilters, stageName, moveQuestions, questionsFor, questionField, readChecks, transitionAllowed, transitionHint, transitionTargets, todayTaskIds, todayRelated, todayStress, todayBandwidth, todayEntry, visibleTaskIds, fieldName, canAddSubtask } from "./workflow.mjs";
+import { ATTENTION_ACTIONS } from "./attention.mjs";
 import { createBoard, statusLabel } from "./board.mjs";
 import { createTaskDetail } from "./task-detail.mjs";
 import { createCheckTooltips } from "./check-tooltip.mjs?v=compact-progress";
@@ -30,7 +31,7 @@ let filterExpanded = false;
 let filterOverflowExpanded = false;
 $('priority-filter').replaceChildren(el("option", { value: "" }, ["All priorities"]), ...PRIORITIES.map((item) => el("option", { value: item.id }, [`${item.label} priority`])));
 $("stress-filter").replaceChildren(el("option", { value: "" }, ["All stress levels"]), el("option", { value: "high-plus" }, ["High stress · 6–10"]), ...STRESS_LEVELS.map((item, index) => el("option", { value: item.id }, [`${item.label} · ${["0–3", "4–5", "6–8", "9–10"][index]}`])));
-$("attention-filter").replaceChildren(el("option", { value: "" }, ["All attention"]), ...KINDS.map((item) => el("option", { value: item.id, title: item.hint }, [item.label])));
+$("attention-filter").replaceChildren(el("option", { value: "" }, ["All attention"]), ...ATTENTION_ACTIONS.map((item) => el("option", { value: item.id, title: item.hint }, [item.label])));
 $("scope-filter").replaceChildren(...[
   ["", "All scope states"], ["pending", "Awaiting alignment"], ["recorded", "Alignment recorded"],
   ["history", "Changes / history"], ["none", "No changes / history"],
@@ -393,7 +394,7 @@ function showTaskHistory(id, field = null) {
   if (!task) return;
   const rows = historyRows(task.action_log, field);
   $("history-eyebrow").textContent = task.title;
-  $("history-title").textContent = field ? `${fieldName(field)} · history` : "Change history";
+  $("history-title").textContent = field ? `${field === "attention" ? "Attention" : fieldName(field)} · history` : "Change history";
   const content = $("history-content");
   content.replaceChildren(el("p", { class: "dialog-note" }, ["Saved changes, newest first. Autosave keeps the data safe; finishing an editing session records its net changes here."]));
   content.append(historyTable(rows));

@@ -29,6 +29,7 @@ def task(task_id="t1", status="in_progress", parent_id=None):
     return {
         "id": task_id, "title": task_id, "status": status, "parent_id": parent_id,
         "stress_type": "normal", "stress_score": 5, "priority": 2,
+        "attention_action": "none", "attention_note": "", "block_reason": "",
         "progress": 100 if status in ("delivering", "archived") else 0,
         "checks": {}, "action_log": [], "sort_order": 0,
         "created_at": "2026-12-11T09:00:00+08:00",
@@ -137,7 +138,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(updated["status"], "in_progress")
         reloaded = main.read_state()["projects"][0]["tasks"]
         self.assertTrue(all(item["stress_type"] == "at-risk" for item in reloaded))
-        self.assertEqual(main.TaskPatch(log_origin={"stress_type": "at-risk"}).log_origin["stress_type"], "at-risk")
+        self.assertEqual(main.TaskPatch(log_origin={"stress_type": "at-risk"}).log_origin["attention_action"], "at_risk")
 
     def test_unclear_attention_survives_creation_updates_and_reload(self):
         created = main.create_task(main.TaskIn(project_id="p1", title="Clarify requirements", stress_type="unclear"))["projects"][0]["tasks"][-1]
@@ -147,7 +148,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(updated["stress_type"], "unclear")
         self.assertEqual(updated["status"], "in_progress")
         self.assertTrue(all(item["stress_type"] == "unclear" for item in main.read_state()["projects"][0]["tasks"]))
-        self.assertEqual(main.TaskPatch(log_origin={"stress_type": "unclear"}).log_origin["stress_type"], "unclear")
+        self.assertEqual(main.TaskPatch(log_origin={"stress_type": "unclear"}).log_origin["attention_action"], "clarify")
 
     def test_subtasks_inherit_parent_status_at_creation_with_independent_progress(self):
         for status in ("defining", "in_progress", "blocked", "delivering"):

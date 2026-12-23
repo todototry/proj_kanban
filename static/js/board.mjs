@@ -1,7 +1,8 @@
 import { el, icon } from "./ui.mjs";
 import { scopeSummary } from "./scope.mjs";
 import { stakeholderCardNotes } from "./collaboration.mjs";
-import { COLUMNS, KINDS, STRESS_LEVELS, stressSummary, stageName, priorityOf, kindOf, formatDay, overdue, questionsFor, checkPreview, checkState, sortTasks, visibleTaskIds, hasTaskFilters, todayTaskIds, todayEntry, transitionAllowed, transitionHint, progressState, progressSummary, canAddSubtask, executionComplete, subtaskSummary } from "./workflow.mjs";
+import { COLUMNS, STRESS_LEVELS, stressSummary, stageName, priorityOf, formatDay, overdue, questionsFor, checkPreview, checkState, sortTasks, visibleTaskIds, hasTaskFilters, todayTaskIds, todayEntry, transitionAllowed, transitionHint, progressState, progressSummary, canAddSubtask, executionComplete, subtaskSummary } from "./workflow.mjs";
+import { ATTENTION_ACTIONS, attentionState } from "./attention.mjs";
 
 export function columnStress(tasks, status) {
   if (!["defining", "in_progress", "blocked", "delivering"].includes(status)) return null;
@@ -39,7 +40,7 @@ export function dropIntent(task, { source, destination, status = task.status }, 
 
 export function cardView(task, { today = false, planned = false, rules, parent = null, nested = false, tasks = [], bandwidth = null, stakeholders = [], stakeholderIds = [] }) {
   const priority = priorityOf(task);
-  const kind = kindOf(task.stress_type);
+  const attentionStateValue = attentionState(task);
   const card = el("article", {
     class: `card p${priority.id}${task.parent_id ? ` subtask-card${executionComplete(task) ? " is-delivered" : ""}` : ""}`, draggable: true, tabindex: "0", "data-task-id": task.id,
     "data-parent-id": task.parent_id || "", "data-source": today ? "today" : "board",
@@ -65,9 +66,9 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   const summary = subtaskSummary(tasks, task.id);
   const meta = el("div", { class: "card-meta" });
   if (task.stakeholders?.length) meta.append(el("span", { class: "field-hint", title: "Related stakeholders · Open details for roles and reasons" }, [`People ${task.stakeholders.length}`]));
-  const attention = KINDS.find((item) => item.id === kind);
-  const attentionHint = `Attention · ${attention.label}\n${attention.hint}${task.block_reason ? `\n${task.block_reason}` : ""}`;
-  meta.append(el("span", { class: "hold-mark", "data-attention": kind, tabindex: "0", "data-preview-label": "Attention", "data-preview-hint": attention.hint, "data-preview-value": `${attention.label}${task.block_reason ? `\n${task.block_reason}` : ""}`, "aria-label": attentionHint }, [attention.label]));
+  const attention = ATTENTION_ACTIONS.find((item) => item.id === attentionStateValue.attention_action);
+  const attentionHint = `Attention · ${attention.label}\n${attention.hint}${attentionStateValue.attention_note ? `\n${attentionStateValue.attention_note}` : ""}`;
+  if (attentionStateValue.attention_action !== "none") meta.append(el("button", { type: "button", class: "hold-mark", "data-action": "attention", "data-attention": attentionStateValue.attention_action, "data-preview-label": "Attention", "data-preview-hint": attention.hint, "data-preview-value": `${attention.label}${attentionStateValue.attention_note ? `\n${attentionStateValue.attention_note}` : ""}`, "aria-label": `${attentionHint}\nOpen Attention` }, [attention.label]));
   if (task.deadline) meta.append(el("span", { class: `due${overdue(task) ? " overdue" : ""}`, title: task.deadline }, [`${overdue(task) ? "Overdue · " : "Due "}${formatDay(task.deadline)}`]));
   if (task.ticket_url) meta.append(el("a", { class: "ticket-link", href: task.ticket_url, target: "_blank", rel: "noopener noreferrer", "aria-label": `Open ticket for ${task.title}` }, ["Ticket"]));
   card.append(meta);
@@ -76,8 +77,8 @@ export function cardView(task, { today = false, planned = false, rules, parent =
     el("div", { class: "card-communication-heading" }, [el("strong", {}, [item.name]), el("span", { class: "card-communication-role" }, [item.role])]),
     el("p", { class: "card-communication-note", tabindex: "0", "data-preview-label": `Communication with ${item.name} · ${item.role}`, "data-preview-value": item.note, "aria-label": `Communication with ${item.name}: ${item.note}` }, [item.note]),
   ]))));
-  const nextActionNote = task.block_reason?.trim();
-  if (nextActionNote) card.append(el("p", { class: "card-note", "data-preview-label": "next action note:", "data-preview-value": nextActionNote, "aria-label": `Next Action Note: ${nextActionNote}` }, [nextActionNote]));
+  const attentionNote = attentionStateValue.attention_note.trim();
+  if (attentionNote) card.append(el("button", { type: "button", class: "card-note", "data-action": "attention", "data-preview-label": "Attention note", "data-preview-value": attentionNote, "aria-label": `Attention note: ${attentionNote}. Open Attention` }, [attentionNote]));
   const bottom = el("div", { class: "card-bottom" });
   const questions = questionsFor(task.status, rules);
   if (questions.length) {
@@ -251,7 +252,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     else if (action?.dataset.action === "toggle-today") Promise.resolve(onToday(id, !todayTaskIds(view.project).has(id))).catch(onError);
     else if (action?.dataset.action === "children") { expanded.has(id) ? expanded.delete(id) : expanded.add(id); render(view); }
     else if (action?.dataset.action === "remove-today") Promise.resolve(onDrop({ id, removeToday: true, status: view.project.tasks.find((task) => task.id === id).status })).catch(onError);
-    else onOpen(id, { checks: action?.dataset.action === "checks", checkId: action?.dataset.checkId, ...(action?.dataset.action === "scope" ? { scope: true } : {}) });
+    else onOpen(id, { checks: action?.dataset.action === "checks", checkId: action?.dataset.checkId, ...(action?.dataset.action === "scope" ? { scope: true } : {}), ...(action?.dataset.action === "attention" ? { attention: true } : {}) });
   };
   for (const host of [board, todayList]) {
     host.addEventListener("click", click);
