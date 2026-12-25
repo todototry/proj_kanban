@@ -967,6 +967,11 @@ class ProjectMove(BaseModel):
     index: int = Field(ge=0, strict=True)
 
 
+class TaskTransfer(BaseModel):
+    project_id: str = Field(min_length=1)
+    expected_project_id: str = Field(min_length=1)
+
+
 class CollaborationItem(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=500)
@@ -1682,6 +1687,70 @@ def set_dependencies(task_id: str, body: DependenciesIn) -> dict:
         if previous != ids:
             task["predecessor_ids"] = ids.copy()
             task["updated_at"] = now_iso()
+    return update_state(mutate)
+
+
+@app.post("/api/tasks/{task_id}/transfer")
+def transfer_task(task_id: str, body: TaskTransfer) -> dict:
+    """Relocate existing records, keeping execution state and family-local links."""
+    def mutate(data: dict) -> None:
+        source, index = require_task(data, task_id)
+        target = require_project(data, body.project_id)
+        if source["id"] != body.expected_project_id:
+            raise HTTPException(status_code=409, detail="Task project changed; reload the board before transferring")
+        if source is target:
+            raise HTTPException(status_code=400, detail="Choose another project")
+        task = source["tasks"][index]
+        moving = [task, *direct_children(source["tasks"], task_id)]
+        ids = {item["id"] for item in moving}
+        # Catalog IDs are referenced by tasks. Copy only used definitions, never
+        # silently reinterpret an ID that means something else in the destination.
+        for kind, used in (
+            ("stakeholders", {link["stakeholder_id"] for item in moving for link in item.get("stakeholders", [])}),
+            ("scenes", {id for item in moving for id in item.get("scene_ids", [])}),
+        ):
+            available = {item["id"]: item for item in source.get(kind, [])}
+            existing = {item["id"]: item for item in target.get(kind, [])}
+            for id in used:
+                definition = available.get(id)
+                if definition is None or id in existing and any(existing[id].get(key, "") != definition.get(key, "") for key in ("name", "description")):
+                    raise HTTPException(status_code=409, detail="Stakeholder or meeting definitions conflict; resolve the project catalogs before transferring")
+                if id not in existing:
+                    target.setdefault(kind, []).append(dict(definition))
+        entries = [entry for entry in plate_of(source)["entries"] if entry.get("active") and entry.get("task_id") in ids]
+        if entries and plate_of(target)["closed"]:
+            raise HTTPException(status_code=400, detail="Start Today again in the destination project before transferring a Today task")
+        stamp, when = now_iso(), human_now()
+        if task.get("parent_id"):
+            log_change(task, "parent_id", task["parent_id"], "", when)
+            task["parent_id"] = None
+        source["tasks"] = [item for item in source["tasks"] if item["id"] not in ids]
+        for item in moving:
+            if "predecessor_ids" in item:
+                item["predecessor_ids"] = [id for id in item["predecessor_ids"] if id in ids]
+            log_change(item, "Project transfer", f'{source["name"]} ({source["id"]})', f'{target["name"]} ({target["id"]})', when)
+            item["updated_at"] = stamp
+        target["tasks"].extend(moving)
+        for item in source["tasks"]:
+            old = item.get("predecessor_ids", [])
+            remaining = [id for id in old if id not in ids]
+            if old != remaining:
+                item["predecessor_ids"] = remaining
+                item["updated_at"] = stamp
+        for milestone in source.get("milestones", []):
+            old = milestone.get("task_ids", [])
+            remaining = [id for id in old if id not in ids]
+            if old != remaining:
+                log_change(milestone, "task_ids", old, remaining, when)
+                milestone["task_ids"] = remaining
+                milestone["updated_at"] = stamp
+        for entry in entries:
+            plate_of(target)["entries"].append(dict(entry))
+            entry["active"] = False
+            entry["left_at"] = when
+        reconcile_plate(source)
+        reconcile_plate(target)
+
     return update_state(mutate)
 
 

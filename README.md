@@ -14,6 +14,23 @@ Open http://127.0.0.1:12345. Alternatively, use `just run`. Change the port with
 
 HTML, API responses, and static UI assets are served with `Cache-Control: no-store`. A content-versioned import map covers the entire module graph (including dependencies) and CSS, so previously cached assets cannot mix with an upgraded UI. Startup script failures appear as a visible notice rather than an empty board. Refresh older open tabs after restarting the server; no task-data reset is needed.
 
+## Optional daily planning and Orca dispatch
+
+The project-scoped [kanban-dispatch skill](.agents/skills/kanban-dispatch/SKILL.md) reads
+Today, High/Very high and Blocked tasks across projects, with a local repo registry and
+independent execution ledger. Analysis is read-only; creating a worktree/Agent requires
+approval of an exact prepared plan. See [configuration and commands](.agents/skills/kanban-dispatch/references/config-and-usage.md).
+
+```bash
+python3 .agents/skills/kanban-dispatch/scripts/kanban_dispatch.py init
+python3 .agents/skills/kanban-dispatch/scripts/kanban_dispatch.py analyze --source file
+```
+
+Personal bindings, prompts and ledger stay ignored in `.kanban-dispatch/`. New bindings
+are unconfirmed by default. Round one supports local Orca only, with no board UI/schema
+changes, automatic supervision, board writeback, merge or push. No environment file or
+additional Python dependency is needed.
+
 ## Using the workspace
 
 - **Communication planning:** switch **Board / Gantt / Stakeholders / Meetings**. Stakeholders and Meetings reuse Board's status columns, task cards, drag-and-drop and column controls, with top person or meeting-type filters. Selecting people in Stakeholders adds each selected person's name, role and two-line communication-note preview to their task cards; hover/focus shows the full note, and clicking opens details. Board, Meetings and Today cards stay unchanged. Use the project menu's **Manage stakeholders / Manage meetings** pages for catalog creation, editing and deletion. Task details also offer a small, muted **＋** at the right edge of each communication heading: management overlays the still-open details and synchronizes catalog changes without losing drafts. New projects start with four editable meeting types: **Project weekly / Technical review / Business alignment / 1:1**; existing catalogs and deliberate deletions are preserved. Task details have horizontal multi-select tags under **Communication**, before Notes, with per-person notes and optional roles. **Filter** opens shared filters on demand; selections remain as removable chips across views. No global role filter, dropdowns or inline catalog creation appear in task communication, and there is no saved-filter feature. Associations do not replace Who, inherit between parents/children or affect workflow gates. See [Stakeholders and meetings](docs/collaboration.md).

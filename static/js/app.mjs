@@ -25,7 +25,7 @@ let currentId = stored(KEYS.project), showBacklog = stored(KEYS.backlog) !== "cl
 let folded = stored(KEYS.today) !== "open", mobileStatus = canonicalStatus(stored(KEYS.status)) || "defining";
 if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "defining";
 if (stored(KEYS.status) && stored(KEYS.status) !== mobileStatus) remember(KEYS.status, mobileStatus);
-let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null;
+let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null, transferAction = null;
 const filters = { query: "", priority: "", stress: "", attention: "", scope: "", stakeholder: "", scene: "" };
 let filterExpanded = false;
 let filterOverflowExpanded = false;
@@ -345,6 +345,7 @@ function openTaskMenu(id, anchor) {
   items.push({ separator: true }, { caption: "Next steps" });
   for (const column of transitionTargets(task.status, store.workflow)) items.push(item(column.id === "blocked" ? "Mark blocked" : `Move to ${column.name}`, "arrow", () => openMove(id, column.id)));
   items.push({ separator: true });
+  items.push(item("Move to another project…", "folder", () => openTransfer(id)));
   const children = project().tasks.filter((child) => child.parent_id === id);
   if (canAddSubtask(task)) items.push(item("Add a subtask", "plus", () => openCreate("task", { parentId: id })));
   if (task.parent_id) items.push(item("Make top-level task", "folder", () => handleDrop({ id, status: task.status, parentId: null, index: rootsCount(task.status, id) })));
@@ -352,6 +353,41 @@ function openTaskMenu(id, anchor) {
   items.push(item("View change history", "history", () => showTaskHistory(id)), item("Delete task…", "trash", () => openDeleteTask(id), { danger: true }));
   menu.open(anchor, items);
 }
+
+function openTransfer(id) {
+  const source = store.state.projects.find((item) => item.tasks.some((task) => task.id === id));
+  const task = store.task(id);
+  if (!source || !task) return;
+  const targets = store.state.projects.filter((item) => item.id !== source.id);
+  transferAction = { id, sourceId: source.id, status: task.status };
+  $("transfer-form").reset(); showError("transfer-error");
+  const children = source.tasks.filter((item) => item.parent_id === id);
+  const ids = new Set([id, ...children.map((item) => item.id)]);
+  const milestones = (source.milestones || []).filter((item) => item.task_ids?.some((id) => ids.has(id)));
+  const crossing = source.tasks.some((item) => (item.predecessor_ids || []).some((predecessor) => ids.has(item.id) !== ids.has(predecessor)));
+  $("transfer-note").textContent = [
+    `“${task.title}” keeps its status, progress, notes, dates and history.`,
+    children.length ? `Its ${children.length} subtask(s) move with it, keeping their own states.` : "",
+    task.parent_id ? "This subtask becomes a top-level task; its parent and siblings stay here." : "",
+    milestones.length ? `References will be removed from: ${milestones.map((item) => item.title).join(" · ")}. Milestones stay in this project.` : "",
+    crossing ? "Dependency links to tasks left in this project will be removed. Internal links and task dates stay unchanged." : "",
+    "Active Today allocations move with the task, keeping their hours. Related stakeholder and meeting definitions are copied if needed.",
+    targets.length ? "" : "Create another project first, then transfer this task.",
+  ].filter(Boolean).join(" ");
+  $("transfer-form").elements.project_id.replaceChildren(el("option", { value: "" }, ["Choose a project…"]), ...targets.map((item) => el("option", { value: item.id }, [item.name])));
+  openDialog("transfer-dialog");
+  $("transfer-form").elements.project_id.focus();
+}
+
+$("transfer-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const action = transferAction, targetId = event.currentTarget.elements.project_id.value;
+  submitDialog(event.currentTarget, "transfer-error", async () => {
+    await store.mutate(`/api/tasks/${encodeURIComponent(action.id)}/transfer`, { method: "POST", body: { project_id: targetId, expected_project_id: action.sourceId } });
+    currentId = targetId; clearFilters(); reveal(action.status);
+    return action.id;
+  }, focusCard);
+});
 
 function openOrganize(id) {
   const task = store.task(id);

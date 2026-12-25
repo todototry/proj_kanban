@@ -7,6 +7,7 @@ backups/
 .DS_Store
 .env*
 /scripts/personal-git.sh
+/.kanban-dispatch/
 
 # BEGIN AI-NATIVE-DEV SDLC OUTPUTS
 # Track only SDLC stage documents and run summaries/metadata.
