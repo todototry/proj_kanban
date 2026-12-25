@@ -35,9 +35,11 @@ Reflection records goal, cost, consensus and next-step thinking, not subtask com
 - `scope_initial`: first known scope; null when unavailable.
 - `scope_reference`: latest confirmed or wording-only scope used for net comparison.
 - `scope_pending`: optional `{id, before, after, at, kind, change, resolution}` draft; `kind` is null or `actual`.
-- `action_log`: the only history store, including agreement field changes and recorded reflection notes in `new_state`. Agreement field rows may retain `agreement_cycle` for autosave deduplication; recorded reflection rows retain `agreement_id` for retry protection. The UI needs no links or joins.
+- Before explicit history separation, `action_log` is the legacy history store. After **Settings → Separate history**, agreement field changes and recorded reflection notes live in `history.json` events and the same filtered table queries `/api/history`. Current `history_summary`, the latest `agreement_receipt`, and at most five pending `logged_values` replace operational log scans; draft notes remain state. See [Portable history](portable-history.md).
 - Child tasks use the existing `parent_id`, status and fields; no new task type.
 
 `PATCH /api/tasks/{id}` saves `agreement_note` with other task fields, without logging every draft edit. `POST /api/tasks/{id}/agreement` accepts `operation: align`, `pending_id`, `expected_agreement` (all five fields), and optional `note`. Stale snapshots/revisions return 409; first definitions or reverted edits do not cause a missing-pending error. The older `draft | wording | confirm` operations and `/scope` endpoint remain supported for compatibility but are no longer used by the UI. `scope_auto` is a retained legacy setting; tracking stays active independently of it and of log-commit mode.
 
 On load, legacy `agreement_shifts` and `scope_shifts` are imported into `action_log` and removed. Existing records are reused by event ID or matching time/content, and copied `field_log` rows are deduplicated. Known snapshot differences absent from the log are retained; unknown dates stay explicitly unknown. Drafts are unchanged. The migration is persisted atomically after the existing daily backup and is safe to repeat. New operations never write separate history arrays.
+
+That paragraph describes legacy single-file compatibility. Explicit two-file cutover separately preserves every original row/shift with its raw source metadata and uses a recoverable pair transaction; it never stores a full `action_log` on migrated tasks.

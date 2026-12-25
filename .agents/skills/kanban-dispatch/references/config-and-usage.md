@@ -13,7 +13,25 @@ client can read its `SKILL.md` explicitly. Newly installed skills may require a 
 For use outside this checkout, supply the absolute script and `--config` paths. No global
 skill installation or client configuration is modified by this feature.
 
-## Config v1
+## Project settings (preferred)
+
+Configure repositories through **Project menu → Project settings**. Names/aliases are editable,
+internal identities are generated, and one default is optional. Per-repo run/verification
+instructions enter the Prompt. Saving associates the repositories but never launches an Agent
+or executes instructions. Manual import only adds old candidates to a draft for review/save.
+
+The Skill uses saved `project.execution` instead of that project's local bindings, including
+an explicitly empty list. Old Task overrides are not applied to configured projects. Explicit
+repo selection may use the internal identity, name or alias; otherwise exact task name/alias
+mentions take precedence over the default. Multiple matches require explicit selection.
+
+The local file still supplies board source settings and the location for plans/ledger. Its
+project bindings remain a legacy fallback only for projects not configured in the board.
+Legacy `bind`/`confirm-target` refuse configured projects; use the page instead.
+For standard board sources, analysis/preparation use defaults if this legacy file is absent.
+Page-configured projects do not require running `init`; a missing custom config still refuses.
+
+## Config v1 (legacy bindings)
 
 `init` refuses to overwrite an existing config. It reads the board file without importing
 `main.py`, then creates an entry for each stable project ID. Rename does not lose bindings.
@@ -142,9 +160,10 @@ are normalized in memory only. Auto falls back on connection refusal/timeout, ne
 an HTTP error, malformed JSON, or invalid board/workflow. Automated tests must use temporary
 fixtures, fake network responses and fake Orca, not the personal running board.
 
-## Round-two boundary
+## Current scope boundary
 
-No board backend, frontend, persisted task schema or workflow gate changes in round one.
-Remote execution, board API writeback, UI execution panels, supervision and automatic
-approval policies remain future work. Local dispatch is implemented and tested with fakes;
-a real launch is a user-approved operational check, not part of automated verification.
+Round two adds only Project settings, saved execution configuration, manual candidate preview,
+and Skill integration. Task schema/workflow gates are unchanged. Task overrides UI, remote
+execution, task-state writeback, dispatch/result panels, supervision and automatic approval
+remain future work. Local dispatch is tested with fakes; a real launch is a user-approved
+operational check, not part of automated verification.

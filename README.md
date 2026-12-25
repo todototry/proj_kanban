@@ -1,6 +1,6 @@
 # Project board
 
-A local, calm workspace for projects, stage questions, and today's focus. FastAPI serves native HTML/CSS/JavaScript modules; task data stays in `data.json`. No database, frontend build, or external service is required. The server listens only on localhost.
+A local, calm workspace for projects, stage questions, and today's focus. FastAPI serves native HTML/CSS/JavaScript modules; current task data stays in `data.json`, with an optional separate readable `history.json`. No database, frontend build, or external service is required. The server listens only on localhost.
 
 ## Start
 
@@ -10,7 +10,7 @@ A local, calm workspace for projects, stage questions, and today's focus. FastAP
 
 Open http://127.0.0.1:12345. Alternatively, use `just run`. Change the port with `PORT=8080 ./start.sh`. The first launch creates `.venv` and installs the Python requirements.
 
-**After upgrading an already-running board, stop and restart the server, then refresh the browser.** The new UI needs the `/static` mount and `/api/workflow` endpoint. Existing task data does not need to be imported or migrated manually.
+**After upgrading an already-running board, stop and restart the server, then refresh the browser.** Existing data stays supported. To explicitly separate history, choose **Settings → Separate history**; a byte-preserving migration backup is created first. Never let an older server write a migrated store. See [Portable history](docs/portable-history.md).
 
 HTML, API responses, and static UI assets are served with `Cache-Control: no-store`. A content-versioned import map covers the entire module graph (including dependencies) and CSS, so previously cached assets cannot mix with an upgraded UI. Startup script failures appear as a visible notice rather than an empty board. Refresh older open tabs after restarting the server; no task-data reset is needed.
 
@@ -26,9 +26,16 @@ python3 .agents/skills/kanban-dispatch/scripts/kanban_dispatch.py init
 python3 .agents/skills/kanban-dispatch/scripts/kanban_dispatch.py analyze --source file
 ```
 
-Personal bindings, prompts and ledger stay ignored in `.kanban-dispatch/`. New bindings
-are unconfirmed by default. Round one supports local Orca only, with no board UI/schema
-changes, automatic supervision, board writeback, merge or push. No environment file or
+Use **Project menu → Project settings** to save repository names/aliases, local paths, one
+optional default, Agent preferences and per-repo run/test instructions. Internal identities
+are generated; there is no key to fill in. **Import local candidates** adds draft rows from
+the old registry, without saving. Saved Project settings take precedence over old mappings,
+including explicitly empty repositories. See [Project execution settings](docs/project-execution.md).
+
+Prompts, legacy bindings and ledger stay ignored in `.kanban-dispatch/`. Saving project
+settings associates repositories but never starts an Agent, runs instructions, or changes
+tasks/Today. Local Orca execution still requires approval of a prepared Prompt. Automatic
+supervision, task-state writeback, merge and push are not provided. No environment file or
 additional Python dependency is needed.
 
 ## Using the workspace
@@ -54,7 +61,7 @@ additional Python dependency is needed.
 - **Membership vs. status:** moving any task between board status columns preserves ownership and Today membership and updates both views. Root drops onto different Today columns require status and entry confirmations together. A subtask dropped anywhere in Today retains its original status and is displayed in that status column. Dragging its Today reference back to a board column removes that reference; a different target stage changes only that subtask after confirmation. Archiving ends only that task's Today references, not its children's. Nesting preserves membership unless it would overlap with a related entry.
 - **Reviewing:** Finish today saves a short project-level review, clears the focus collection, and closes it without completing tasks. Start again reopens it. Review history shows stored reviews and entry history.
 - **Temporary Today size:** drag the top edge of Today focus upward to enlarge it (downward to shrink). The board retains some visible space and Today cards scroll within the tray. Double-click the edge to restore the default; keyboard users can focus it and use ↑ / ↓ or Home to reset. Height is not saved and resets on refresh.
-- **Settings:** stage questions may be required or optional; this does not enable arbitrary stage skipping. Settings also contains the capacity/force controls, backup creation, and data export.
+- **Settings:** stage questions may be required or optional; this does not enable arbitrary stage skipping. Settings also contains capacity/force controls, complete backups/export, explicit history separation, and confirmed complete-package import (replacement, not merge).
 
 ### Compact move confirmations
 
@@ -63,6 +70,8 @@ Move dialogs use English UI copy and show the task title, source/target statuses
 ### Daily backups
 
 The first visit each day automatically copies `data.json` to `backups/daily-YYYY-MM-DD.json`, using the server's local date. Opening the board or reading/updating state triggers the check, so a tab left open overnight is also covered on its next state request. The snapshot is taken before migrations or edits and written atomically. Refreshes and server restarts do not overwrite that day's snapshot. Backups are kept without automatic deletion; manual backups in Settings remain available separately.
+
+After history separation, daily/manual backups contain **both** JSON files plus a checksum manifest in an immutable directory. Export downloads one readable `board-export.json` package containing both layers; import validates the complete pair and backs up the current files before replacement. Missing or mismatched history blocks reads/writes rather than silently starting an empty history. All History entry points query the same event layer. See [storage, recovery and portability](docs/portable-history.md).
 
 If a daily backup fails (for example, disk full or directory permissions), the request fails with an error rather than silently continuing; fix the issue and retry. Days with no visits/state requests do not produce backups. These are local snapshots, not protection against losing the disk—copy `backups/` elsewhere for that.
 
@@ -113,6 +122,9 @@ Stress appears in details with a score, band label and band-colored slider: **0�
 | File | Responsibility |
 | --- | --- |
 | `main.py` | Validation, authoritative workflow graph, API, atomic JSON writes |
+| `history_store.py` | Portable event schema, legacy adapters, queries and bounded operational summaries |
+| `history_migration.py` | Exact-source migration audit and transaction event collection |
+| `json_store.py` | Readable state/history pair, checksummed journal recovery and paired backups |
 | `static/index.html` | Workspace and accessible dialog shells |
 | `static/board.css` | Neutral visual system and responsive layouts |
 | `static/js/api.mjs` | HTTP and serialized state mutations |
@@ -149,6 +161,8 @@ For native DOM regressions and safe manual browser checks:
 Open http://127.0.0.1:12346/__tests__ for the automated browser results. Open http://127.0.0.1:12346/ to test real mouse dragging and responsive layouts. This server creates isolated temporary task data and never reads or writes personal `data.json`.
 
 For focused milestone/Gantt browser checks, open http://127.0.0.1:12346/__tests__/gantt-checks.html on that same isolated server.
+
+For portable-history migration/import checks, start a fresh isolated server and open http://127.0.0.1:12346/__tests__/history-checks.html. This intentionally migrates only its temporary store; run legacy DOM regressions separately.
 
 ## API
 

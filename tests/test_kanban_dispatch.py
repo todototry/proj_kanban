@@ -469,6 +469,100 @@ class PlannerTests(unittest.TestCase):
                     kd.Runner().orca("repo", "list")
             self.assertEqual(call.call_args.args[0], ["/exact/orca", "repo", "list", "--environment", "local", "--json"])
 
+    def saved_state(self, tasks=None):
+        data = state(tasks)
+        data["projects"][0]["execution"] = {
+            "targets": [{"key": "repo_saved", "name": "CPS Service", "aliases": ["svc"], "path": str(self.repo),
+                         "environment": "local", "run_instructions": "RUN_GUIDE", "verification": ["TEST_GUIDE"]}],
+            "default_target": "repo_saved", "agent": None, "model": None, "effort": None,
+        }
+        return kd.normalize_state(data)
+
+    def test_saved_project_config_replaces_legacy_bindings_and_overrides(self):
+        self.config["projects"]["p1"]["task_overrides"] = {"t1": {"repo": "service", "mode": "investigate"}}
+        data = self.saved_state()
+        plan = self.plan(data)
+        self.assertEqual(plan["target"]["key"], "repo_saved")
+        self.assertEqual(plan["mode"], "implement")
+        self.assertIn("RUN_GUIDE", plan["prompt"])
+        self.assertIn("TEST_GUIDE", plan["prompt"])
+        self.assertEqual(kd.effective_config(data, self.config)["projects"]["p1"]["binding_source"], "project")
+        self.assertEqual(self.config["projects"]["p1"]["targets"][0]["key"], "service")
+
+    def test_explicit_empty_project_config_never_falls_back(self):
+        data = self.saved_state([task(priority=1)])
+        data["projects"][0]["execution"] = {"targets": [], "default_target": None}
+        report = kd.analyze(data, self.config)["tasks"][0]
+        self.assertEqual(report["repo_candidates"], [])
+        self.assertEqual(report["mapping_source"], "project")
+        self.assertFalse(report["can_prepare"])
+        with self.assertRaises(kd.Refusal):
+            self.plan(data)
+
+    def test_project_repo_name_alias_and_default_selection(self):
+        data = self.saved_state([task(title="Investigate SVC parser", priority=1)])
+        report = kd.analyze(data, self.config)["tasks"][0]
+        self.assertEqual(report["target"]["selection"], "task_alias")
+        self.assertEqual(self.plan(data, key="svc")["target"]["key"], "repo_saved")
+        self.assertEqual(self.plan(data, key="CPS Service")["target"]["key"], "repo_saved")
+        data["projects"][0]["tasks"][0]["title"] = "svcparser is not the alias"
+        self.assertEqual(kd.analyze(data, self.config)["tasks"][0]["target"]["selection"], "default")
+
+    def test_multiple_alias_mentions_refuse_even_when_default_exists(self):
+        data = self.saved_state([task(title="Compare svc and bench", priority=1)])
+        other = self.directory / "benchmark"
+        other.mkdir()
+        data["projects"][0]["execution"]["targets"].append({"key": "repo_bench", "name": "Benchmark", "aliases": ["bench"], "path": str(other)})
+        report = kd.analyze(data, self.config)["tasks"][0]
+        self.assertIn("multiple", report["mapping_error"])
+        self.assertIsNone(report["target"])
+        self.assertEqual(self.plan(data, key="svc")["target"]["key"], "repo_saved")
+
+    def test_saved_repo_rename_keeps_identity_and_default(self):
+        data = self.saved_state()
+        data["projects"][0]["execution"]["targets"][0].update(name="Renamed repo", aliases=["new-alias"])
+        plan = self.plan(data, key="new-alias")
+        self.assertEqual(plan["target"]["key"], "repo_saved")
+
+    def test_saved_config_change_stales_approval_but_old_binding_change_does_not(self):
+        data = self.saved_state()
+        plan = self.plan(data)
+        altered = copy.deepcopy(data)
+        altered["projects"][0]["execution"]["targets"][0]["run_instructions"] = "Changed requirements"
+        with self.assertRaisesRegex(kd.Refusal, "stale"):
+            kd.dispatch(plan, self.config, altered, self.directory, self.runner)
+        local = copy.deepcopy(self.config)
+        local["projects"]["p1"]["targets"] = []
+        self.assertEqual(kd.dispatch(plan, local, data, self.directory, self.runner)["state"], "launched")
+
+    def test_invalid_saved_config_refuses_without_legacy_fallback(self):
+        data = self.saved_state()
+        data["projects"][0]["execution"] = None
+        with self.assertRaisesRegex(kd.Refusal, "no legacy fallback"):
+            kd.analyze(data, self.config)
+
+    def test_legacy_confirm_refuses_configured_project_without_writing(self):
+        self.board_file.write_text(json.dumps(self.saved_state()))
+        config_path = self.directory / "config.json"
+        kd.atomic_json(config_path, self.config)
+        before = config_path.read_bytes()
+        output = io.StringIO()
+        with patch.object(kd, "Runner", return_value=self.runner), redirect_stderr(output):
+            self.assertEqual(kd.main(["--config", str(config_path), "confirm-target", "--project", "p1", "--key", "service"]), 2)
+        self.assertIn("Project settings", output.getvalue())
+        self.assertEqual(config_path.read_bytes(), before)
+
+    def test_page_configured_project_analyzes_without_legacy_file(self):
+        data = self.saved_state([task(priority=1)])
+        (self.directory / "data.json").write_text(json.dumps(data))
+        output = io.StringIO()
+        with patch.object(kd, "ROOT", self.directory), redirect_stdout(output):
+            self.assertEqual(kd.main(["analyze", "--source", "file"]), 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["tasks"][0]["mapping_source"], "project")
+        self.assertTrue(report["tasks"][0]["can_prepare"])
+        self.assertFalse((self.directory / ".kanban-dispatch").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -180,6 +180,7 @@ export function checkState(item, raw, status, rules) {
 export function detailStage(task, rules) {
   const normal = (rules?.normal_flow || ["backlog", "defining", "in_progress", "delivering"]).filter((stage) => !["blocked", "archived"].includes(stage));
   if (normal.includes(task.status)) return task.status;
+  if (Object.hasOwn(task, "resume_stage")) return normal.includes(task.resume_stage) ? task.resume_stage : null;
   let status = task.status;
   // Status history is stored newest first. Follow the latest transition chain,
   // not the furthest stage ever reached (a task may have moved backwards).
@@ -325,7 +326,7 @@ export function todayRelated(project, task) {
 }
 
 export function fieldName(key) {
-  const legacy = { keep: "Value (formerly Keep)", finish: "Criteria (formerly Done)", time: "Time (legacy)", check: "Check (legacy)", sent: "Sent (legacy)", estimate_hours: "Estimated effort" };
+  const legacy = { keep: "Value (formerly Keep)", finish: "Criteria (formerly Done)", time: "Time (legacy)", check: "Check (legacy)", sent: "Sent (legacy)", estimate_hours: "Estimated effort", bandwidth: "Bandwidth" };
   if (legacy[key]) return legacy[key];
   const question = Object.values(QUESTIONS).flat().find((item) => item.id === key);
   const names = { stakeholders: "Stakeholders", scene_ids: "Meeting scenes", title: "Title", description: "Notes", priority: "Priority", progress: "Progress", attention_action: "Attention", attention_note: "Attention note", delivery_risk: "Delivery risk (legacy)", stress_type: "Attention (legacy)", block_reason: "Attention note (legacy)", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };

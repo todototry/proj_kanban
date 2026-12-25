@@ -11,6 +11,7 @@
 
 ## Protect local data
 - `data.json` and `backups/` are personal, ignored state. Never reset them or use the normal server for automated mutations; use `tests/browser_server.py` instead.
+- After explicit Settings → Separate history, `history.json` is also personal/ignored state. Never initialize a missing history for a split board, copy only one file, or delete `.pending-transaction.json` as a repair. `json_store.py` recovers the pair before reads/writes/backups. Migration/import run under the existing LOCK and create complete pre-operation backups.
 - Backend tests replace **both** `main.DATA_PATH` and `main.BACKUP_DIR` with temporary paths and restore them in teardown. Follow that pattern: state reads can create a daily backup and persist migrations, not merely read a file.
 - Keep writes inside the existing `LOCK`-protected transactions and `save_unlocked()` atomic replacement path. The lock is process-local: do not run multiple Uvicorn workers against the same JSON store.
 - Daily backups preserve pre-migration bytes, are not overwritten on subsequent visits, and fail the request if backup creation fails. Do not bypass that failure or prune backups automatically.
@@ -18,6 +19,7 @@
 
 ## Wiring and compatibility
 - `main.py` owns validation, migrations, workflow gates and API transactions. `static/js/app.mjs` wires the workspace; `task-detail.mjs` owns draft/autosave sessions; `schedule.mjs` holds pure scheduling rules consumed by `gantt.mjs`. Consult `CONTEXT.md` for domain distinctions and the feature docs under `docs/` before changing behavior.
+- `history_store.py` owns portable events/adapters/queries; `history_migration.py` owns source-preserving migration and transaction collection; `json_store.py` owns two-file publication and recovery. Preserve legacy-mode tests, and use isolated split-store tests for new behavior. `/api/state` must not embed historical arrays after cutover; all UI history reads use `createStore().history()`. Migration/import return metadata, so use `createStore().command()` rather than publishing them as state snapshots.
 - `/api/workflow` is the authoritative transition graph. Keep frontend interpretation in `static/js/workflow.mjs` consistent with server rules rather than inventing a second gate system.
 - Current persisted/API status IDs are `backlog`, `defining`, `in_progress`, `blocked`, `delivering`, `archived`. `todo`/`doing`/`done` are legacy aliases migrated on load. Some README paragraphs still claim the old IDs are current; trust `Status`, `LEGACY_TASK_STATUSES` and `tests/test_statuses.py` instead.
 - UI vocabulary differs from storage: Today uses `plate`; Decide uses the `class` check. Attention uses one `attention_action` category (including `at_risk`) and `attention_note`; preserve synchronized `stress_type`/`block_reason` compatibility mirrors at the server seam and interpret old snapshots through `attention.mjs`. Unknown legacy categories and retired flagged `delivery_risk` become At Risk; do not recreate a separate risk field or duplicate alias logs.

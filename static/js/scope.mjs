@@ -23,7 +23,8 @@ export function scopeSummary(task, now = Date.now()) {
   const recent = rows.filter((row) => ["Agreement alignment", "Work agreement confirmation", "Scope confirmation"].includes(row.field_name) && Date.parse(row.timestamp) >= cutoff).length;
   const initial = task.scope_initial;
   return {
-    visible: Boolean(pending || rows.length), pending, recent,
+    visible: Boolean(pending || task.history_summary?.has_agreement_history || rows.length), pending,
+    recent: task.history_summary ? Number(Date.parse(task.history_summary.latest_alignment_at) >= cutoff) : recent,
     label: pending ? "Work agreement · Awaiting alignment" : "Work agreement history",
     comparison: initial == null ? "Initial scope unknown" : initial === (task.checks?.scope || "") ? "Matches initial scope" : "Different from initial scope",
   };
@@ -37,6 +38,6 @@ export function matchesScopeFilter(task, filter = "") {
   if (filter === "pending") return summary.pending;
   if (filter === "history") return summary.visible;
   if (filter === "none") return !summary.visible;
-  if (filter === "recorded") return !summary.pending && agreementHistoryRows(task.action_log).some((row) => ["Agreement alignment", "Work agreement confirmation", "Scope confirmation"].includes(row.field_name));
+  if (filter === "recorded") return !summary.pending && (task.history_summary ? task.history_summary.alignment_recorded : agreementHistoryRows(task.action_log).some((row) => ["Agreement alignment", "Work agreement confirmation", "Scope confirmation"].includes(row.field_name)));
   return false;
 }

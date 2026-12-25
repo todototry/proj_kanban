@@ -10,6 +10,7 @@ import { ATTENTION_ACTIONS, attentionNotePrompt } from "../static/js/attention.m
 import { historyTable } from "../static/js/history.mjs";
 import { createProjectTabSorting } from "../static/js/project-tabs.mjs";
 import { registerGanttTests } from "./gantt-browser.mjs?v=independent-subtasks-2";
+import { registerProjectSettingsTests } from "./project-settings-browser.mjs";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -49,6 +50,7 @@ function clickChoice(host, name, value) { host.querySelector(`input[name="${name
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+registerProjectSettingsTests(test, assert, equal);
 test("Every stage uses label-only card checks while preserving full previews and states", () => {
   for (const status of [...Object.keys(QUESTIONS), "archived"]) {
     const items = QUESTIONS[status] || [];

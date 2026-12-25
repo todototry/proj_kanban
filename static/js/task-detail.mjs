@@ -27,6 +27,7 @@ export function taskPayload(task) {
 export function createSaveSession({ initial, persist, onStatus = () => {}, idleMs = 3000, schedule = setTimeout, cancel = clearTimeout }) {
   let draft = clone(initial), origin = clone(initial), persistedKey = keyOf(initial);
   let chain = Promise.resolve(), timer = null, pending = 0, lastError = null, disposed = false;
+  let attemptKey = null, attemptId = null;
   const status = () => onStatus(lastError ? "error" : pending ? "saving" : keyOf(draft) !== persistedKey ? "dirty" : "saved", lastError);
   function save({ recordLog = false } = {}) {
     cancel(timer); timer = null;
@@ -37,7 +38,10 @@ export function createSaveSession({ initial, persist, onStatus = () => {}, idleM
       const key = keyOf(snapshot);
       if (key === persistedKey && (!recordLog || key === keyOf(origin))) return true;
       if (!snapshot.title.trim()) throw new Error("Add a title before saving.");
-      await persist({ ...snapshot, record_log: recordLog, ...(recordLog ? { log_origin: clone(origin) } : {}) });
+      const payload = { ...snapshot, record_log: recordLog, ...(recordLog ? { log_origin: clone(origin) } : {}) };
+      const requestKey = keyOf(payload);
+      if (requestKey !== attemptKey) { attemptKey = requestKey; attemptId = globalThis.crypto.randomUUID(); }
+      await persist(payload, { mutationId: attemptId });
       persistedKey = key;
       if (recordLog) origin = clone(snapshot);
       lastError = null;
@@ -297,7 +301,9 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     const agreementHeader = el("div", { class: "agreement-header" }, [el("h3", {}, ["Work agreement"]), el("span", { class: "agreement-notice", "data-tooltip": "Review changed fields below." })]);
     const agreementEditors = ["scope", "deliverable", "criteria", "who", "class"].map((id) => editableCheck(agreementQuestions.find((item) => item.id === id), { definition: true }));
     agreement.append(agreementHeader, el("div", { class: "agreement-fields check-rows" }, agreementEditors));
-    scopePanel = createScopePanel({ task, readAgreement: () => readForm().checks, onHistoryOpen: commit, onOperation: async (note) => {
+    let alignmentAttemptKey = null, alignmentAttemptId = null;
+    scopePanel = createScopePanel({ task, readAgreement: () => readForm().checks, onHistoryOpen: commit,
+      onLoadHistory: store.history ? () => store.history({ entity_type: "task", entity_id: id }) : null, onOperation: async (note) => {
       decidingScope = true;
       form.inert = true;
       form.setAttribute("aria-busy", "true");
@@ -310,7 +316,10 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
           saved = store.task(id);
         }
         const pending = saved.agreement_pending;
-        await store.mutate(`/api/tasks/${encodeURIComponent(id)}/agreement`, { method: "POST", body: { operation: "align", pending_id: pending?.id || "", expected_agreement: agreementValues(saved.checks), note } });
+        const body = { operation: "align", pending_id: pending?.id || "", expected_agreement: agreementValues(saved.checks), note };
+        const attempt = JSON.stringify(body);
+        if (attempt !== alignmentAttemptKey) { alignmentAttemptKey = attempt; alignmentAttemptId = globalThis.crypto.randomUUID(); }
+        await store.mutate(`/api/tasks/${encodeURIComponent(id)}/agreement`, { method: "POST", body, mutationId: alignmentAttemptId });
         refreshChecks();
       } finally { decidingScope = false; form.inert = false; form.setAttribute("aria-busy", "false"); }
     } });
@@ -421,9 +430,19 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       selected?.button.focus();
       refreshChecks();
     };
-    refreshHistory = () => {
+    let historyRequest = 0;
+    refreshHistory = async () => {
       const host = editor.querySelector(".check-history");
-      if (host) host.replaceChildren(historyTable(historyRows(store.task(id)?.action_log, selectedField), `${previews.get(selectedField).item.label} history`));
+      if (!host) return;
+      const field = selectedField, request = ++historyRequest;
+      try {
+        const rows = store.history ? await store.history({ entity_type: "task", entity_id: id }) : store.task(id)?.action_log;
+        if (taskId === id && request === historyRequest && selectedField === field && host.isConnected)
+          host.replaceChildren(historyTable(historyRows(rows, field), `${previews.get(field).item.label} history`));
+      } catch (error) {
+        if (taskId === id && request === historyRequest && host.isConnected)
+          host.replaceChildren(el("p", { role: "alert", class: "field-error" }, [error.message]));
+      }
     };
     selectCheck = (field) => {
       const selected = previews.get(field);
@@ -442,16 +461,17 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       const host = selected.button.closest(selected.isCurrent ? ".current-check" : ".check-stage");
       host.append(editor);
       editor.hidden = false;
-      refreshHistory();
+      if (!store.history) refreshHistory();
+      else historyList.append(el("p", { role: "status" }, ["Loading saved history…"]));
       refreshChecks();
       if (!selected.isCurrent) editor.querySelector("[data-check]")?.focus({ preventScroll: true });
       editor.scrollIntoView({ block: "nearest" });
       // Viewing history confirms the session's net changes, never individual keystrokes.
-      commit();
+      commit().then(saved => { if (saved && taskId === id) refreshHistory(); });
     };
     refreshChecks();
-    session = createSaveSession({ initial, persist: async (payload) => {
-      await store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: payload });
+    session = createSaveSession({ initial, persist: async (payload, request) => {
+      await store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: payload, mutationId: request.mutationId });
       if (taskId === id) refreshHistory();
       if (taskId === id) refreshChecks();
     }, onStatus: showStatus });

@@ -11,8 +11,9 @@ const ALIGNMENT_PROMPTS = [
 const ALIGNMENT_TEMPLATE = "Goal-changed: \nCost-changed: \nConsensus-aligned: \nNext Actions: ";
 
 /** Optional reflection; drafts use the same serialized task save as every other field. */
-export function createScopePanel({ task, onOperation, onHistoryOpen = async () => true }) {
+export function createScopePanel({ task, onOperation, onHistoryOpen = async () => true, onLoadHistory = null }) {
   let currentTask = task, expanded = false, operating = false;
+  let loadedRows = null;
   const input = el("textarea", { name: "agreement_note", rows: 7, maxlength: 4000,
     placeholder: ALIGNMENT_PROMPTS, "aria-label": "Alignment note (optional)" }, [alignmentNote(task)]);
   const getNote = () => input.value.trim() === ALIGNMENT_TEMPLATE.trim() ? "" : input.value;
@@ -50,7 +51,15 @@ export function createScopePanel({ task, onOperation, onHistoryOpen = async () =
   realignButton.addEventListener("click", () => { showPanel(!expanded); if (expanded) input.focus({ preventScroll: true }); });
   later.addEventListener("click", () => { showPanel(false); realignButton.focus(); });
   historyButton.addEventListener("click", async () => {
-    if (history.hidden && !await onHistoryOpen()) return;
+    if (history.hidden) {
+      if (!await onHistoryOpen()) return;
+      if (onLoadHistory) {
+        historyButton.disabled = true;
+        try { loadedRows = await onLoadHistory(); refresh(currentTask); }
+        catch (failure) { history.hidden = false; node.hidden = false; historyButton.setAttribute("aria-expanded", "true"); history.replaceChildren(el("p", { role: "alert", class: "field-error" }, [failure.message])); return; }
+        finally { historyButton.disabled = false; }
+      }
+    }
     history.hidden = !history.hidden;
     node.hidden = panel.hidden && history.hidden;
     historyButton.setAttribute("aria-expanded", String(!history.hidden));
@@ -72,8 +81,8 @@ export function createScopePanel({ task, onOperation, onHistoryOpen = async () =
     const saved = agreementState(next);
     realignButton.hidden = !saved.pending && !getNote().trim();
     // Never auto-expand or collapse during typing, autosave, or deferral.
-    const rows = agreementHistoryRows(next.action_log);
-    historyButton.hidden = !rows.length && !saved.pending;
+    const rows = agreementHistoryRows(loadedRows || next.action_log);
+    historyButton.hidden = !rows.length && !saved.pending && !next.history_summary?.has_agreement_history;
     history.replaceChildren(historyTable(rows, "Work agreement history"));
     node.hidden = panel.hidden && history.hidden;
   }

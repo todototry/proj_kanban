@@ -3,7 +3,7 @@ name: kanban-dispatch
 description: Analyze the user's multi-project kanban Today Focus/Today Plate, High/Very high and Blocked tasks; recommend the next actions with verified repository addresses, and dispatch explicitly approved tasks to new Orca worktrees and agents. Use for daily planning from this board or requests to execute selected board tasks through Orca.
 ---
 
-# Kanban dispatch — round one
+# Kanban dispatch — Project settings integration
 
 For broader task clarification, attention/risk review, stakeholder coordination, communication
 drafts and evidence-based state-change proposals, use `kanban-state-progress` (看板状态推进).
@@ -28,8 +28,9 @@ board checkout. Default local configuration and ledger live in the board's ignor
 
 ## Analyze
 
-1. If config is absent, run `python3 <script> init`. This creates a project-ID registry with
-   empty target lists; it does not infer repository ownership or launch anything.
+1. Standard board sources work without a legacy config file: saved Project settings are read
+   from state. Run `python3 <script> init` only when a local source/legacy registry is needed;
+   it creates empty project bindings without inferring ownership or launching anything.
 2. Run `python3 <script> analyze --source auto` (or `--source file` for strictly filesystem
    reads). API mode uses only loopback GET `/api/state` and `/api/workflow`. The board itself
    can create backups/migrate state on GET; disclose this distinction. Auto falls back only
@@ -124,6 +125,26 @@ without reopening the board. This presentation change does not authorize task re
 board writes, binding confirmation or an Agent launch.
 
 ## Map a repository
+
+The board's **Project menu → Project settings** is the preferred source for repository
+names/aliases, local paths, one optional default, Agent preferences and per-repo run/test
+instructions. Internal keys are generated; the user does not edit them. Saving associates
+the repositories, but never approves a task launch. Configured projects replace all old local
+project bindings, even when saved with no repositories. Do not restore deleted associations
+from the local file or apply its old Task overrides to a configured project.
+
+`Import local candidates` only adds draft rows; the user reviews and saves them. Do not
+automatically confirm or save the user's personal Project configuration. Editing the page
+does not authorize Task/Today changes, execution, communications, merge or push.
+
+For a task, explicit repo selection wins; otherwise use exact configured name/alias mentions
+in its title/notes, then the optional default (or sole repository). Multiple matching repos
+require clarification rather than silently choosing the default. Names/aliases can change
+without changing the internal identity. Run/test instructions enter the Prompt, but saving
+does not execute them; investigation mode remains read-only despite run instructions.
+
+For projects not yet configured in the board, the following legacy commands still apply.
+They refuse to edit a configured project's old mappings because those would have no effect.
 
 Load the `orca-cli` skill before using Orca. Run `python3 <script> discover --query <repo-name>` for a redacted
 list of local registered Git repositories (ID, name, path only). Match exact paths, not

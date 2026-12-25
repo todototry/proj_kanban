@@ -105,6 +105,23 @@
     </div>
   </dialog>
 
+  <dialog id="project-settings-dialog" class="project-settings-dialog" aria-labelledby="project-settings-title">
+    <form id="project-settings-form" class="dialog-shell">
+      <header class="dialog-header"><div><h2 id="project-settings-title">Project settings</h2><p id="project-settings-project" class="field-hint"></p></div><button class="icon-button" type="button" data-project-settings-close aria-label="Close project settings">×</button></header>
+      <div class="dialog-body">
+        <p class="dialog-note">Save repository associations for this project. This does not start an Agent, run commands or change tasks. Task execution still needs approval of its prepared Prompt.</p>
+        <div class="project-settings-tools"><h3>Repositories</h3><button id="project-repo-import" class="button quiet" type="button">Import local candidates</button><button id="project-repo-add" class="button secondary" type="button">＋ Add repository</button></div>
+        <label class="checkbox-field"><input id="project-no-default" type="radio" name="repo_default" value="" checked>No default repository</label>
+        <div id="project-repositories"></div>
+        <section class="project-agent-settings"><h3>Agent preferences</h3><p class="field-hint">Optional. Leave Agent blank to use Orca's default. Remote execution is not enabled here.</p><div class="project-settings-grid project-agent-grid"><label>Agent<input name="agent" maxlength="100" placeholder="Orca default"></label><label>Model<input name="model" maxlength="200" placeholder="Agent default"></label><label>Effort<input name="effort" maxlength="40" placeholder="Model default"></label></div></section>
+        <p id="project-settings-status" class="field-hint" role="status"></p>
+        <div id="project-settings-discard" class="project-settings-discard" hidden><p>Discard unsaved project settings? Your tasks and repositories stay unchanged.</p><button id="project-settings-keep" class="button secondary" type="button">Keep editing</button><button id="project-settings-discard-confirm" class="button quiet danger-link" type="button">Discard changes</button></div>
+        <p id="project-settings-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-project-settings-close>Cancel</button><button class="button primary" type="submit">Save project settings</button></footer>
+    </form>
+  </dialog>
+
   <dialog id="task-detail" class="task-dialog" aria-labelledby="detail-title">
     <div class="dialog-shell">
       <header class="dialog-header"><h2 id="detail-title" class="sr-only">Task details</h2><button id="detail-history" class="icon-button" type="button" aria-label="Task history" title="Task history"></button><button id="detail-close" class="icon-button" type="button" aria-label="Save and close task" title="Save and close"></button></header>
@@ -148,7 +165,7 @@
   <dialog id="settings-dialog" aria-labelledby="settings-title" class="form-dialog">
     <form id="settings-form" class="dialog-shell">
       <header class="dialog-header"><h2 id="settings-title">A little guidance</h2><button class="icon-button" type="button" data-dismiss="settings-dialog" aria-label="Cancel settings">×</button></header>
-      <div class="dialog-body"><label>Stage questions<select name="gate_mode"><option value="required">Answer before moving forward</option><option value="hover">Optional guidance</option></select><span class="field-hint">Every status change still asks for your confirmation.</span></label><label>Daily bandwidth (hours)<input name="daily_bandwidth" type="number" min="0.01" max="24" step="any" required value="6"><span class="field-hint">Shared by Today tasks in all projects. Each entry still requires its own allocation.</span></label><label class="checkbox-field"><input name="plate_check" type="checkbox"> Check daily capacity</label><label class="checkbox-field"><input name="plate_force" type="checkbox"> Allow an explicit over-capacity choice</label><p class="dialog-note">Task data stays in this local folder. Nothing is sent to an external service.</p><div class="settings-links"><button id="backup-button" class="button secondary" type="button">Create backup</button><a class="button quiet" href="/api/export" download="data.json">Export data</a></div><p id="settings-error" class="form-error" role="alert" hidden></p><p id="backup-result" role="status"></p></div>
+      <div class="dialog-body"><label>Stage questions<select name="gate_mode"><option value="required">Answer before moving forward</option><option value="hover">Optional guidance</option></select><span class="field-hint">Every status change still asks for your confirmation.</span></label><label>Daily bandwidth (hours)<input name="daily_bandwidth" type="number" min="0.01" max="24" step="any" required value="6"><span class="field-hint">Shared by Today tasks in all projects. Each entry still requires its own allocation.</span></label><label class="checkbox-field"><input name="plate_check" type="checkbox"> Check daily capacity</label><label class="checkbox-field"><input name="plate_force" type="checkbox"> Allow an explicit over-capacity choice</label><p class="dialog-note">Task data stays in this local folder. Nothing is sent to an external service.</p><p id="history-storage-status" class="dialog-note"></p><div class="settings-links"><button id="backup-button" class="button secondary" type="button">Create backup</button><a class="button quiet" href="/api/export" download>Export complete data</a><button id="migrate-history-button" class="button secondary" type="button">Separate history</button></div><label>Import complete data<input id="import-history-file" type="file" accept="application/json,.json"><span class="field-hint">Choose board-export.json. Import replaces the complete board and history after confirmation and backup; it does not merge.</span></label><p id="settings-error" class="form-error" role="alert" hidden></p><p id="backup-result" role="status"></p></div>
       <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="settings-dialog">Cancel</button><button class="button primary" type="submit">Save settings</button></footer>
     </form>
   </dialog>

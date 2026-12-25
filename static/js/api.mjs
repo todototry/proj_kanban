@@ -51,7 +51,21 @@ export function createStore(request = api) {
     mutate(path, options = {}) {
       // Snapshot now, not when the preceding request finally finishes.
       const frozen = structuredClone(options);
+      const identity = frozen.mutationId || globalThis.crypto.randomUUID();
+      delete frozen.mutationId;
+      frozen.headers = { ...frozen.headers, "X-Mutation-ID": identity };
       const job = chain.then(async () => publish(await request(path, frozen)));
+      chain = job.catch(() => undefined);
+      return job;
+    },
+    command(path, options = {}) {
+      // Migration/import return operation metadata, not complete state snapshots.
+      const frozen = structuredClone(options);
+      const job = chain.then(async () => {
+        const result = await request(path, frozen);
+        publish(await request("/api/state"));
+        return result;
+      });
       chain = job.catch(() => undefined);
       return job;
     },
@@ -63,5 +77,21 @@ export function createStore(request = api) {
       return null;
     },
     project(id) { return state.projects.find((project) => project.id === id) || null; },
+    async history(filters = {}) {
+      // History reads never publish a state snapshot or bypass the mutation queue.
+      await chain;
+      const events = [];
+      let before = null, storeId = null;
+      do {
+        const params = new URLSearchParams({ ...filters, limit: "500", ...(before == null ? {} : { before: String(before) }) });
+        const page = await request(`/api/history?${params}`);
+        if (storeId && page.store_id !== storeId) throw new Error("The history store changed while reading. Reopen history.");
+        storeId = page.store_id;
+        events.push(...page.events);
+        if (page.next_before != null && before != null && page.next_before >= before) throw new Error("History pagination did not advance.");
+        before = page.next_before;
+      } while (before != null);
+      return events;
+    },
   };
 }

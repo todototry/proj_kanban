@@ -131,6 +131,18 @@ svg { flex: none; vertical-align: middle; }
 .communication-role summary { font-size: 11px; color: var(--muted); }
 .communication-role .collaboration-tags { margin-top: 6px; }
 dialog.catalog-dialog { width: min(820px, calc(100vw - 32px)); max-width: 820px; max-height: 85dvh; overflow: auto; }
+dialog.project-settings-dialog { width: min(900px, calc(100vw - 32px)); max-width: 900px; max-height: 90dvh; }
+.project-settings-dialog .dialog-shell { max-height: min(90dvh, calc(100dvh - 40px)); }
+.project-settings-tools, .project-repo-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.project-settings-tools h3, .project-repo-heading .checkbox-field { margin-right: auto; }
+.project-repo-card { min-width: 0; margin: 18px 0; padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
+.project-repo-card legend { padding: 0 6px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.project-repo-card > label, .project-repo-card .project-settings-grid { margin-top: 12px; }
+.project-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.project-agent-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.project-agent-settings { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 14px; }
+.project-settings-discard { border: 1px solid var(--line); border-radius: 9px; padding: 12px; background: var(--surface); }
+@media (max-width: 640px) { .project-settings-grid { grid-template-columns: 1fr; } .project-repo-card { padding: 12px; } }
 .catalog-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; padding: 4px 24px 20px; }
 .catalog-layout form { min-width: 0; }
 .catalog-layout .dialog-actions { padding: 14px 0 0; }

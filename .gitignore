@@ -2,6 +2,8 @@
 __pycache__/
 *.pyc
 data.json
+history.json
+.pending-transaction.json
 backups/
 *.tmp
 .DS_Store

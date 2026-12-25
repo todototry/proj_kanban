@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import copy
 import hashlib
 import os
+import subprocess
 import tempfile
 import threading
 from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -18,7 +21,11 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+import history_store
+import history_migration
+import json_store
 
 ROOT = Path(__file__).resolve().parent
 DATA_PATH = ROOT / "data.json"
@@ -26,6 +33,7 @@ EXAMPLE = ROOT / "data.example.json"
 BACKUP_DIR = ROOT / "backups"
 INDEX = ROOT / "static" / "index.html"
 LOCK = threading.Lock()
+MUTATION_REQUEST = ContextVar("mutation_request", default=None)
 
 DEFAULT_MEETING_TYPES = (
     ("weekly", "Project weekly"),
@@ -128,19 +136,14 @@ def remove_dependency_history(task: dict) -> int:
 def log_change(task: dict, field: str, origin, new, when: str | None = None) -> None:
     if field in DEPENDENCY_LOG_FIELDS:
         return  # Link state is sufficient; do not recreate retired operation noise.
-    old_text = "" if origin is None else str(origin)
-    new_text = "" if new is None else str(new)
-    if old_text == new_text:
+    row = history_store.change_row(field, origin, new, when or human_now())
+    if row is None:
         return
-    task.setdefault("action_log", []).insert(
-        0,
-        {
-            "field_name": field,
-            "origin_state": old_text,
-            "new_state": new_text,
-            "timestamp": when or human_now(),
-        },
-    )
+    task.setdefault("action_log", []).insert(0, row)
+    history_store.remember_change(task, row)
+    if "history_summary" in task or task.get("_history_staging"):
+        row["_typed_values"] = copy.deepcopy([origin, new])
+        row["_occurred_at"] = now_iso()
     if field in {"class", "who", "scope", "deliverable", "criteria"} and task.get("agreement_pending"):
         pending = task["agreement_pending"]
         task["action_log"][0]["agreement_cycle"] = pending.get("cycle_id", pending["id"])
@@ -202,8 +205,14 @@ def collect_ids(data: dict) -> set[str]:
 
 
 def ensure_data_unlocked() -> None:
+    try:
+        json_store.JsonStore(DATA_PATH).recover()
+    except json_store.StoreError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     if DATA_PATH.exists():
         return
+    if json_store.JsonStore(DATA_PATH).history_path.exists():
+        raise HTTPException(status_code=500, detail="data.json is missing while history.json exists. Restore the matching state; no example data was created.")
     if EXAMPLE.exists():
         DATA_PATH.write_bytes(EXAMPLE.read_bytes())
     else:
@@ -211,17 +220,13 @@ def ensure_data_unlocked() -> None:
 
 
 def load_unlocked() -> dict:
+    store = json_store.JsonStore(DATA_PATH)
     ensure_data_unlocked()
-    ensure_daily_backup_unlocked()
     try:
-        data = json.loads(DATA_PATH.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise HTTPException(
-            status_code=500,
-            detail="data.json could not be parsed. Nothing was written.",
-        ) from exc
-    if not isinstance(data, dict) or not isinstance(data.get("projects"), list):
-        raise HTTPException(status_code=500, detail="data.json has the wrong shape. Nothing was written.")
+        data, _history = store.load()
+    except json_store.StoreError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    ensure_daily_backup_unlocked()
     for project in data["projects"]:
         project.setdefault("tasks", [])
     changed = migrate_state(data)
@@ -243,7 +248,21 @@ def load_unlocked() -> dict:
 
 
 def save_unlocked(data: dict) -> None:
-    """Write to a temp file in the same directory, then replace. Avoids a torn data.json."""
+    """Legacy atomic replacement, or a journaled publication of the complete split pair."""
+    if "history_ref" in data:
+        try:
+            store = json_store.JsonStore(DATA_PATH)
+            before, history = store.load()
+            if history is None:
+                raise json_store.StoreError("Use explicit migration before writing split data")
+            request = MUTATION_REQUEST.get()
+            data, history = history_migration.collect(data, history, before, now_iso(),
+                                                      request_id=request[0] if request else None,
+                                                      request_fingerprint=request[1] if request else None)
+            store.commit(data, history)
+            return
+        except (json_store.StoreError, OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail=f"The state/history transaction could not finish. Retry to recover it: {exc}") from exc
     DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=DATA_PATH.parent, prefix=".data-", suffix=".tmp")
     try:
@@ -279,6 +298,21 @@ def write_backup_unlocked(target: Path) -> None:
 
 def ensure_daily_backup_unlocked() -> None:
     """The dated file is the durable marker, including after server restarts."""
+    store = json_store.JsonStore(DATA_PATH)
+    try:
+        _data, history = store.load()
+        if history is not None:
+            target = BACKUP_DIR / f"daily-{today_iso()}"
+            for candidate in [target, *sorted(BACKUP_DIR.glob(f"daily-{today_iso()}-retry-*"))]:
+                if (candidate / "manifest.json").is_file():
+                    json_store.validate_backup(candidate)
+                    return
+            if target.exists():
+                target = BACKUP_DIR / f"daily-{today_iso()}-retry-{uuid4().hex[:8]}"
+            store.backup(target)
+            return
+    except (json_store.StoreError, OSError, ValueError, TypeError) as exc:
+        raise HTTPException(status_code=500, detail=f"Daily state/history backup failed. Nothing was written: {exc}") from exc
     target = BACKUP_DIR / f"daily-{today_iso()}.json"
     if target.is_file():
         return
@@ -299,9 +333,29 @@ def read_state() -> dict:
 def update_state(mutator) -> dict:
     with LOCK:
         data = load_unlocked()
+        request = MUTATION_REQUEST.get()
+        if "history_ref" in data and request:
+            receipt = data.get("mutation_receipt") or {}
+            if receipt.get("id") == request[0]:
+                if receipt.get("fingerprint") != request[1]:
+                    raise HTTPException(status_code=409, detail="A mutation identity cannot be reused for different changes")
+                return data
+            # Old retries use technical receipts in events, not growing state ledgers.
+            _stored, history = json_store.JsonStore(DATA_PATH).load()
+            previous = next((row for row in reversed(history["events"]) if row["metadata"].get("request_id") == request[0]), None)
+            if previous:
+                if previous["metadata"].get("request_fingerprint") != request[1]:
+                    raise HTTPException(status_code=409, detail="A mutation identity cannot be reused for different changes")
+                return data
+        if "history_ref" in data:
+            for project in data["projects"]:
+                for item in project.get("milestones", []):
+                    item["_history_staging"] = True
         before = {task["id"]: (task.get("parent_id"), task.get("started_at"), task.get("deadline"))
                   for project in data["projects"] for task in project.get("tasks", [])}
         mutator(data)
+        if "history_ref" in data and request:
+            data["mutation_receipt"] = {"id": request[0], "fingerprint": request[1]}
         rollup_changed_schedules(data, before)
         enforce_dependencies(data)
         save_unlocked(data)
@@ -709,9 +763,9 @@ def track_scope(task: dict, value: str) -> None:
     old = (task.get("checks") or {}).get("scope", "")
     if "scope_reference" not in task:
         task["scope_reference"] = old
-        task.setdefault("scope_initial", None if old or any(row.get("field_name") in {"scope", "Scope confirmation", "Agreement alignment"} for row in task.get("action_log", [])) else value or None)
+        task.setdefault("scope_initial", None if old or has_agreement_history(task) else value or None)
     reference = task["scope_reference"]
-    if not reference and not old and value and not any(row.get("field_name") in {"Scope confirmation", "Agreement alignment"} for row in task.get("action_log", [])):
+    if not reference and not old and value and not alignment_recorded(task):
         task["scope_reference"] = value
         task["scope_initial"] = value
         return
@@ -732,6 +786,30 @@ def track_scope(task: dict, value: str) -> None:
 
 
 AGREEMENT_FIELDS = ("class", "who", "scope", "deliverable", "criteria")
+
+
+def has_agreement_history(task):
+    if "history_summary" in task:
+        return task["history_summary"]["has_agreement_history"]
+    return any(row.get("field_name") in {"scope", "Scope confirmation", "Agreement alignment"} for row in task.get("action_log", []))
+
+
+def alignment_recorded(task):
+    if "history_summary" in task:
+        return task["history_summary"]["alignment_recorded"]
+    return any(row.get("field_name") in {"Scope confirmation", "Agreement alignment"} for row in task.get("action_log", []))
+
+
+def agreement_recorded(task, revision):
+    if "history_summary" in task:
+        return task.get("agreement_receipt") == revision
+    return any(row.get("agreement_id") == revision for row in task.get("action_log", []))
+
+
+def remember_agreement(task, revision):
+    task["action_log"][0]["agreement_id"] = revision
+    if "history_summary" in task:
+        task["agreement_receipt"] = revision
 
 
 def agreement_values(checks: dict) -> dict[str, str]:
@@ -755,10 +833,13 @@ def log_missing_agreement_changes(task: dict, before: dict, current: dict, when:
     pending = task.get("agreement_pending") or {}
     cycle = pending.get("cycle_id", pending.get("id"))
     for key in AGREEMENT_FIELDS:
-        if key in before and before[key] != current[key] and not any(
+        if key not in before or before[key] == current[key]:
+            continue
+        already_logged = pending.get("logged_values", {}).get(key) == current[key] if "history_summary" in task else any(
             row.get("agreement_cycle") == cycle and row["field_name"] == key and row["new_state"] == current[key]
             for row in task.get("action_log", [])
-        ):
+        )
+        if not already_logged:
             log_change(task, key, before[key], current[key], when)
 
 
@@ -867,6 +948,8 @@ def track_agreement(task: dict, answers: dict[str, str]) -> None:
             "change": (pending or legacy).get("change", ""),
             "resolution": (pending or legacy).get("resolution", ""), "kind": None,
         }
+        if "history_summary" in task:
+            task["agreement_pending"]["logged_values"] = dict((pending or {}).get("logged_values", {}))
 
 
 def apply_stage_answers(task: dict, answers: dict[str, str] | None) -> None:
@@ -965,6 +1048,94 @@ class ProjectIn(BaseModel):
 
 class ProjectMove(BaseModel):
     index: int = Field(ge=0, strict=True)
+
+
+class ProjectRepo(BaseModel):
+    """A user-saved association, not permission to launch work or run instructions."""
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(default_factory=lambda: f"repo_{uuid4().hex}", min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
+    name: str = Field(min_length=1, max_length=80)
+    aliases: list[str] = Field(default_factory=list, max_length=20)
+    path: str = Field(min_length=1, max_length=2048)
+    environment: Literal["local"] = "local"
+    run_instructions: str = Field(default="", max_length=8000)
+    verification: list[str] = Field(default_factory=list, max_length=20)
+    productive_branches: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("name", "path", "run_instructions", mode="before")
+    @classmethod
+    def strip_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("path")
+    @classmethod
+    def absolute_path(cls, value):
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ValueError("Repository path must be absolute")
+        return str(path.resolve())
+
+    @field_validator("aliases", "verification", "productive_branches")
+    @classmethod
+    def clean_lines(cls, values, info):
+        maximum = 8000 if info.field_name == "verification" else 100
+        result = [value.strip() for value in values if value.strip()]
+        if any(len(value) > maximum for value in result):
+            raise ValueError(f"{info.field_name} entry is too long")
+        if info.field_name == "aliases" and len({value.casefold() for value in result}) != len(result):
+            raise ValueError("Repository aliases must be unique")
+        return result
+
+
+class ProjectExecution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    targets: list[ProjectRepo] = Field(default_factory=list, max_length=30)
+    default_target: str | None = Field(default=None, max_length=100)
+    agent: str | None = Field(default=None, max_length=100)
+    model: str | None = Field(default=None, max_length=200)
+    effort: str | None = Field(default=None, max_length=40)
+
+    @field_validator("default_target", "agent", "model", "effort", mode="before")
+    @classmethod
+    def optional_text(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def unique_targets(self):
+        keys = [target.key for target in self.targets]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Duplicate repository identity")
+        paths = [target.path for target in self.targets]
+        if len(set(paths)) != len(paths):
+            raise ValueError("A repository path can only be associated once per project")
+        if self.default_target is not None and self.default_target not in keys:
+            raise ValueError("Default repository must belong to this project")
+        aliases = [alias.casefold() for target in self.targets for alias in target.aliases]
+        if len(set(aliases)) != len(aliases):
+            raise ValueError("An alias cannot belong to multiple repositories in the same project")
+        if self.effort and not self.model:
+            raise ValueError("Agent effort requires a model")
+        return self
+
+
+class ProjectExecutionPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    execution: ProjectExecution
+    expected_execution: dict | None
+
+
+def validate_project_repo(path: str) -> None:
+    """Inspect local Git identity only; never fetch, launch, install or read credentials."""
+    if not Path(path).is_dir():
+        raise HTTPException(status_code=400, detail="Repository directory does not exist")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    try:
+        result = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"],
+                                capture_output=True, text=True, timeout=5, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise HTTPException(status_code=400, detail="Could not verify the local Git repository") from exc
+    if result.returncode or Path(result.stdout.strip()).resolve() != Path(path).resolve():
+        raise HTTPException(status_code=400, detail="Use the exact Git repository root, not a subdirectory")
 
 
 class TaskTransfer(BaseModel):
@@ -1240,7 +1411,18 @@ app.add_middleware(
 
 @app.middleware("http")
 async def no_store(request, call_next):
-    response = await call_next(request)
+    identity = request.headers.get("X-Mutation-ID")
+    context = None
+    if identity and request.method in {"POST", "PATCH", "DELETE"}:
+        if len(identity) > 100:
+            return Response(status_code=400, content="Invalid mutation identity")
+        payload = await request.body()
+        context = (identity, hashlib.sha256(request.method.encode() + request.url.path.encode() + payload).hexdigest())
+    token = MUTATION_REQUEST.set(context)
+    try:
+        response = await call_next(request)
+    finally:
+        MUTATION_REQUEST.reset(token)
     # The HTML and native modules must stay in sync across local upgrades.
     # A cached pre-bandwidth app still looks for removed Today form elements.
     if request.url.path.startswith(("/api", "/static/")):
@@ -1289,6 +1471,88 @@ def health() -> dict:
 @app.get("/api/state")
 def get_state() -> dict:
     return read_state()
+
+
+@app.post("/api/history/migrate")
+def migrate_history() -> dict:
+    """Explicit cutover, serialized with all operations in this server process."""
+    with LOCK:
+        store = json_store.JsonStore(DATA_PATH)
+        try:
+            store.recover()
+            ensure_data_unlocked()
+            data, history = store.load()
+            if history is not None:
+                return {"migrated": False, "events": len(history["events"]), "store_id": history["store_id"]}
+            prepared, history, report = history_migration.migrate(data, migrate_state)
+            report["source_records_verified"] = history_migration.audit(data, history)
+            # Retain the original daily bytes; add an independent immutable cutover backup.
+            ensure_daily_backup_unlocked()
+            target = BACKUP_DIR / f"before-history-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:8]}"
+            store.backup(target)
+            store.commit(prepared, history)
+            return {"migrated": True, "backup": str(target.relative_to(DATA_PATH.parent)), **report}
+        except (json_store.StoreError, OSError, ValueError, TypeError) as exc:
+            raise HTTPException(status_code=500, detail=f"History migration could not finish. Original backups are retained: {exc}") from exc
+
+
+@app.get("/api/history")
+def get_history(entity_type: str | None = None, entity_id: str | None = None,
+                project_id: str | None = None, before: int | None = Query(default=None, ge=1),
+                limit: int = Query(default=100, ge=1, le=500)) -> dict:
+    with LOCK:
+        data = load_unlocked()
+        try:
+            _stored, history = json_store.JsonStore(DATA_PATH).load()
+            if history is None:
+                _prepared, history, _report = history_migration.migrate(data, migrate_state)
+            result = history_store.query(history, entity_type=entity_type, entity_id=entity_id,
+                                         project_id=project_id, before=before, limit=limit)
+            return {"schema_version": 1, "store_id": history["store_id"], "revision": history["revision"], **result}
+        except (ValueError, OSError, TypeError) as exc:
+            raise HTTPException(status_code=500, detail=f"Could not read history: {exc}") from exc
+
+
+@app.get("/api/history/status")
+def history_status() -> dict:
+    with LOCK:
+        data = load_unlocked()
+        return {"split": "history_ref" in data, "history_ref": data.get("history_ref"),
+                "state_sha256": json_store.digest(DATA_PATH.read_bytes())}
+
+
+class HistoryImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1]
+    data: dict
+    history: dict
+    expected_state_sha256: str = Field(min_length=64, max_length=64)
+
+
+@app.post("/api/import")
+def import_data(body: HistoryImport) -> dict:
+    with LOCK:
+        try:
+            # Validate the entire bundle before any backup or mutation.
+            json_store.validate_pair(body.data, body.history)
+            for project in body.data["projects"]:
+                for task in project.get("tasks", []):
+                    if task.get("status") not in TRANSITIONS or "history_summary" not in task or "resume_stage" not in task:
+                        raise ValueError("Imported tasks need canonical status and operational history summaries")
+            store = json_store.JsonStore(DATA_PATH)
+            store.recover()
+            ensure_data_unlocked()
+            store.load()
+            if json_store.digest(DATA_PATH.read_bytes()) != body.expected_state_sha256:
+                raise HTTPException(status_code=409, detail="The board changed since import confirmation. Export or review the latest data before retrying.")
+            target = BACKUP_DIR / f"before-import-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:8]}"
+            store.backup(target)
+            store.commit(copy.deepcopy(body.data), copy.deepcopy(body.history))
+            return {"imported": True, "backup": str(target.relative_to(DATA_PATH.parent)), "events": len(body.history["events"])}
+        except HTTPException:
+            raise
+        except (ValueError, OSError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail=f"The complete board/history bundle could not be imported: {exc}") from exc
 
 
 @app.get("/api/workflow")
@@ -1340,6 +1604,45 @@ def rename_project(project_id: str, body: ProjectIn) -> dict:
         project["name"] = body.name
 
     return update_state(mutate)
+
+
+@app.patch("/api/projects/{project_id}/execution")
+def save_project_execution(project_id: str, body: ProjectExecutionPatch) -> dict:
+    def mutate(data: dict) -> None:
+        project = require_project(data, project_id)
+        if project.get("execution") != body.expected_execution:
+            raise HTTPException(status_code=409, detail="Project execution settings changed. Reopen settings before saving; your draft has been kept.")
+        for target in body.execution.targets:
+            validate_project_repo(target.path)
+        # Explicit empty targets are meaningful: never repopulate them from the legacy file.
+        project["execution"] = body.execution.model_dump()
+    return update_state(mutate)
+
+
+@app.get("/api/projects/{project_id}/execution/candidates")
+def project_execution_candidates(project_id: str) -> dict:
+    """Preview only the selected project's legacy mappings; no implicit import or confirmation."""
+    require_project(read_state(), project_id)
+    config_path = DATA_PATH.parent / ".kanban-dispatch" / "config.json"
+    if not config_path.exists():
+        return {"targets": [], "source": "legacy-local", "draft_only": True}
+    try:
+        raw = json.loads(config_path.read_text(encoding="utf-8"))
+        binding = raw.get("projects", {}).get(project_id, {})
+        targets = []
+        for item in binding.get("targets", []):
+            path = item.get("path", "")
+            key = item.get("key") or f"repo_{uuid4().hex}"
+            candidate = ProjectRepo(key=key, name=item.get("name") or Path(path).name or key,
+                                    aliases=item.get("aliases", []) or [key], path=path,
+                                    environment=item.get("environment", "local"),
+                                    run_instructions=item.get("run_instructions", ""),
+                                    verification=item.get("verification", []),
+                                    productive_branches=item.get("productive_branches", []))
+            targets.append(candidate.model_dump())
+        return {"targets": targets, "source": "legacy-local", "draft_only": True}
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(status_code=400, detail="Local candidate mappings are invalid. Review the local config; nothing was imported.") from exc
 
 
 @app.post("/api/projects/{project_id}/collaboration/{kind}")
@@ -1469,6 +1772,8 @@ def create_milestone(project_id: str, body: MilestoneIn) -> dict:
                 "target_date": None, "criteria": "", "owner": "", "status": "open", "hidden": False,
                 "achieved_at": None, "achievement_note": "", "task_ids": [],
                 "created_at": stamp, "updated_at": stamp, "action_log": []}
+        if "history_ref" in data:
+            item["_history_staging"] = True
         item.update(body.model_dump(exclude_unset=True))
         if item["status"] == "achieved" and "hidden" not in body.model_fields_set:
             item["hidden"] = True
@@ -1572,6 +1877,8 @@ def create_task(body: TaskIn) -> dict:
             "scope_reference": body.checks.get("scope", ""),
             "agreement_reference": agreement_values(body.checks),
         }
+        if "history_ref" in data:
+            history_store.prepare_operational_state(task)
         log_change(task, "title", "", task["title"], human_now())
         log_change(task, "status", "", status, human_now())
         sync_attention_aliases(task)
@@ -2067,8 +2374,10 @@ def decide_agreement(task_id: str, body: AgreementIn) -> dict:
             if current != expected:
                 raise HTTPException(status_code=409, detail="Work agreement changed again. Review the latest changes before recording alignment.")
             # Retry of an accepted revision must not append another record or erase a new draft.
-            if not pending and body.pending_id and any(row.get("agreement_id") == body.pending_id for row in task.get("action_log", [])):
+            if not pending and body.pending_id and agreement_recorded(task, body.pending_id):
                 return
+            if not pending and body.pending_id and "history_summary" in task:
+                raise HTTPException(status_code=409, detail="This agreement revision is no longer current. Review the latest agreement before recording alignment.")
             if pending and pending["id"] != body.pending_id:
                 raise HTTPException(status_code=409, detail="Work agreement changed again. Review the latest changes before recording alignment.")
             note = body.note.strip()
@@ -2080,7 +2389,7 @@ def decide_agreement(task_id: str, body: AgreementIn) -> dict:
             # Backfill only net changes missing from the action log (e.g. API/legacy autosaves).
             log_missing_agreement_changes(task, before, current, when)
             log_change(task, "Agreement alignment", "", note or "Reviewed without a note.", when)
-            task["action_log"][0]["agreement_id"] = event_id
+            remember_agreement(task, event_id)
             task["agreement_reference"] = dict(current)
             task["scope_reference"] = current["scope"]
             task.pop("agreement_pending", None)
@@ -2102,7 +2411,7 @@ def decide_agreement(task_id: str, body: AgreementIn) -> dict:
             when = human_now()
             log_missing_agreement_changes(task, pending["before"], current, when)
             log_change(task, "Work agreement confirmation", "", f"{change}\n{resolution}".strip() or "Wording reviewed.", when)
-            task["action_log"][0]["agreement_id"] = pending["id"]
+            remember_agreement(task, pending["id"])
             task["agreement_reference"] = dict(current)
             task["scope_reference"] = current["scope"]
             task.pop("agreement_pending", None)
@@ -2133,7 +2442,7 @@ def add_scope_shift(task_id: str, body: ScopeIn) -> dict:
                 if body.operation == "confirm":
                     log_missing_agreement_changes(task, {"scope": pending["before"]}, agreement_values(task.get("checks") or {}), human_now())
                     log_change(task, "Scope confirmation", "", f"{change}\n{resolution}", human_now())
-                    task["action_log"][0]["agreement_id"] = pending["id"]
+                    remember_agreement(task, pending["id"])
                     task["scope_reference"] = current
                     task.pop("scope_pending", None)
             if body.operation in {"wording", "confirm"} and "agreement_reference" in task:
@@ -2162,6 +2471,14 @@ def patch_settings(body: SettingsIn) -> dict:
 def backup() -> dict:
     with LOCK:
         ensure_data_unlocked()
+        try:
+            _data, history = json_store.JsonStore(DATA_PATH).load()
+            if history is not None:
+                name = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+                json_store.JsonStore(DATA_PATH).backup(BACKUP_DIR / name)
+                return {"file": f"backups/{name}", "paired": True}
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=f"Complete backup failed: {exc}") from exc
         name = datetime.now().strftime("%Y%m%d-%H%M%S") + ".json"
         target = BACKUP_DIR / name
         if target.exists():
@@ -2175,11 +2492,16 @@ def backup() -> dict:
 def export_data() -> Response:
     with LOCK:
         ensure_data_unlocked()
-        payload = DATA_PATH.read_bytes()
+        try:
+            data, history = json_store.JsonStore(DATA_PATH).load()
+            payload = DATA_PATH.read_bytes() if history is None else json_store.encode({"schema_version": 1, "data": data, "history": history})
+            filename = "data.json" if history is None else "board-export.json"
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=f"Complete export failed: {exc}") from exc
     return Response(
         content=payload,
         media_type="application/json",
-        headers={"Content-Disposition": 'attachment; filename="data.json"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

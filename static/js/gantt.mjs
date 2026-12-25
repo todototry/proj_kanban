@@ -271,12 +271,16 @@ export function createGantt({ host, store, onOpen, onError }) {
     renderList(); picker.open();
   }
 
-  function milestoneHistory(id, mount = null) {
+  async function milestoneHistory(id, mount = null) {
     const item = milestoneNow(id);
     if (!item) return;
     const viewer = makeDialog("Milestone history", "Close", async () => {}, mount);
-    viewer.body.append(milestoneSummary(item), historyTable(historyRows(item.action_log)));
+    viewer.body.append(milestoneSummary(item));
     viewer.open();
+    try {
+      const rows = store.history ? await store.history({ entity_type: "milestone", entity_id: id }) : item.action_log;
+      if (viewer.dialog.open) viewer.body.append(historyTable(historyRows(rows)));
+    } catch (error) { viewer.error.textContent = error.message; viewer.error.hidden = false; }
   }
 
   function milestoneSummary(item) {

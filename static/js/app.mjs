@@ -13,6 +13,7 @@ import { createTodayResize } from "./today-resize.mjs";
 import { filterValues, canonicalStatus, taskMoveNotes } from "./workflow.mjs";
 import { createCatalogManager } from "./catalog-manager.mjs";
 import { createSubtaskMove } from "./subtask-move.mjs";
+import { createProjectSettings } from "./project-settings.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -68,6 +69,7 @@ const detail = createTaskDetail({ store, onMove: (id, status) => safe(() => open
 }), onManageStakeholders: (projectId) => catalogs.open(projectId, "stakeholders"), onManageMeetings: (projectId) => catalogs.open(projectId, "scenes") });
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
 const catalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
+const projectSettings = createProjectSettings({ store });
 function toggleFilter(key, value) {
   const selected = filterValues(filters[key]);
   filters[key] = !value ? [] : selected.includes(value) ? selected.filter((id) => id !== value) : [...selected, value];
@@ -425,38 +427,40 @@ function openDeleteProject() {
 }
 $("confirm-form").addEventListener("submit", (event) => { event.preventDefault(); const action = deleteAction; submitDialog(event.currentTarget, "confirm-error", () => store.mutate(action.path, { method: "DELETE" })); });
 
-function showTaskHistory(id, field = null) {
+async function showTaskHistory(id, field = null) {
   const task = store.task(id);
   if (!task) return;
-  const rows = historyRows(task.action_log, field);
+  let events;
+  try { events = await store.history({ entity_type: "task", entity_id: id }); }
+  catch (error) { notify(error); return; }
+  const rows = historyRows(events, field);
   $("history-eyebrow").textContent = task.title;
   $("history-title").textContent = field ? `${field === "attention" ? "Attention" : fieldName(field)} · history` : "Change history";
   const content = $("history-content");
   content.replaceChildren(el("p", { class: "dialog-note" }, ["Saved changes, newest first. Autosave keeps the data safe; finishing an editing session records its net changes here."]));
   content.append(historyTable(rows));
-  if (!field && task.scope_shifts?.length) {
-    content.append(el("h3", {}, ["Scope notes"]));
-    for (const shift of task.scope_shifts) content.append(el("article", { class: "review" }, [el("h3", {}, [shift.at || "Scope change"]), reviewFields([["Change", shift.change], ["Trade-off", shift.trade], ["Approved by", shift.confirm]])]));
-  }
   openDialog("history-dialog");
 }
 
 function reviewFields(fields) { return el("dl", {}, fields.flatMap(([label, value]) => [el("dt", {}, [label]), el("dd", {}, [value || "No note"]) ])); }
-function showReviews() {
+async function showReviews() {
   const current = project();
   if (!current) return;
+  let events;
+  try { events = await store.history({ project_id: current.id }); }
+  catch (error) { notify(error); return; }
   $("history-eyebrow").textContent = current.name;
   $("history-title").textContent = "Today · review history";
   const content = $("history-content"); content.replaceChildren();
-  const reviews = [...(current.plate?.reviews || [])].sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  const reviews = events.filter(event => event.event_type === "today_reviewed").map(event => ({ ...event.payload, at: event.time_text || event.occurred_at || "Unknown date" }));
   if (!reviews.length) content.append(el("p", { class: "focus-empty" }, ["No reviews yet. Finish today to save your first small reflection."]));
   for (const review of reviews) content.append(el("article", { class: "review" }, [el("h3", {}, [review.at || "Review"]), reviewFields([["Agreed", review.agree], ["Still open", review.open], ["Watch next", review.watch]])]));
-  const entries = current.plate?.entries || [];
+  const entries = events.filter(event => event.entity_type === "today_entry");
   if (entries.length) {
     const history = el("details", { class: "review" }, [el("summary", {}, ["Task entry history"])]);
-    for (const entry of entries) {
-      const title = current.tasks.find((task) => task.id === entry.task_id)?.title || `Deleted task · ${entry.task_id}`;
-      history.append(el("article", { class: "review" }, [el("h3", {}, [title]), reviewFields([["Added", entry.at], ["Left", entry.active ? "Still in today focus" : entry.left_at || "Closed"], ["Bandwidth", entry.bandwidth == null ? "Not allocated" : `${entry.bandwidth}h`], ["Legacy capacity", entry.fit], ["Legacy conflict", entry.conflict], ["Legacy risk", entry.start], ["Over-capacity consent", entry.forced ? "Yes" : "No"], ...(entry.bandwidth_log || []).map((row) => [row.at, `${row.origin ?? "Unallocated"} → ${row.new}h`])])]));
+    for (const event of entries) {
+      const title = current.tasks.find(task => task.id === event.payload.task_id)?.title || event.entity_title || `Deleted task · ${event.payload.task_id}`;
+      history.append(el("article", { class: "review" }, [el("h3", {}, [title]), historyTable(historyRows([event]), "Today entry history")]));
     }
     content.append(history);
   }
@@ -487,6 +491,8 @@ function openSettings() {
   fields.plate_check.checked = settings.plate_check !== false;
   fields.plate_force.checked = Boolean(settings.plate_force);
   $("backup-result").textContent = ""; showError("settings-error");
+  $("migrate-history-button").hidden = Boolean(store.state.history_ref);
+  $("history-storage-status").textContent = store.state.history_ref ? "Current state: data.json · History: history.json" : "History is still embedded. Separate it after creating a complete migration backup.";
   openDialog("settings-dialog");
 }
 $("settings-form").addEventListener("submit", (event) => {
@@ -500,6 +506,31 @@ $("backup-button").addEventListener("click", async () => {
   catch (error) { showError("settings-error", error.message); }
   finally { $("backup-button").disabled = false; }
 });
+$("migrate-history-button").addEventListener("click", async () => {
+  const button = $("migrate-history-button"); button.disabled = true; showError("settings-error");
+  try {
+    const result = await store.command("/api/history/migrate", { method: "POST" });
+    $("backup-result").textContent = `History separated: ${result.events} events. Backup: ${result.backup || "Already migrated"}`;
+    button.hidden = true;
+    $("history-storage-status").textContent = "Current state: data.json · History: history.json";
+  } catch (error) { showError("settings-error", error.message); }
+  finally { button.disabled = false; }
+});
+$("import-history-file").addEventListener("change", async (event) => {
+  const input = event.currentTarget, file = input.files[0]; if (!file) return;
+  showError("settings-error");
+  try {
+    const bundle = JSON.parse(await file.text());
+    if (!bundle.data || !bundle.history || bundle.schema_version !== 1) throw new Error("Choose a complete board-export.json, including both state and history.");
+    const status = await api("/api/history/status");
+    if (!window.confirm("Replace this complete board and history with the selected export? The current files will be backed up first. This is not a merge.")) return;
+    const result = await store.command("/api/import", { method: "POST", body: { ...bundle, expected_state_sha256: status.state_sha256 } });
+    $("backup-result").textContent = `Imported ${result.events} history events. Previous data: ${result.backup}`;
+    $("migrate-history-button").hidden = true;
+    $("history-storage-status").textContent = "Current state: data.json · History: history.json";
+  } catch (error) { showError("settings-error", error.message); }
+  finally { input.value = ""; }
+});
 
 $("backlog-icon").append(icon("folder", 14));
 $("archive-icon").append(icon("archive", 14));
@@ -508,6 +539,7 @@ $("open-settings").replaceChildren(icon("settings"));
 $("open-settings").addEventListener("click", openSettings);
 $("project-menu-button").replaceChildren(icon("more"));
 $("project-menu-button").addEventListener("click", (event) => menu.open(event.currentTarget, [
+  { label: "Project settings", icon: "settings", run: () => projectSettings.open(currentId), onError: notify },
   { label: "Rename project", icon: "edit", run: () => openCreate("rename"), onError: notify },
   { label: "Manage stakeholders", icon: "tasks", run: () => catalogs.open(currentId, "stakeholders") },
   { label: "Manage meetings", icon: "tasks", run: () => catalogs.open(currentId, "scenes") },

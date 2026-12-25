@@ -9,13 +9,28 @@ export function historyValue(field, value) {
   if (value == null || value === "") return "";
   if (field === "priority") return PRIORITIES.find((item) => String(item.id) === String(value))?.label || value;
   if (field === "progress") return `${value}%`;
+  if (typeof value === "boolean") return String(value);
+  if (typeof value === "object") return JSON.stringify(value, null, 2);
   return value;
 }
 
 export function historyRows(log = [], field = null) {
   const aliases = { value: ["keep"], criteria: ["finish"], verify: ["check", "sent"], attention: ATTENTION_FIELDS, attention_action: ["stress_type"], attention_note: ["block_reason"] };
-  return [...log].filter((row) => !field || row.field_name === field || aliases[field]?.includes(row.field_name))
-    .sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
+  return [...log].map(eventRow).filter((row) => !field || row.field_name === field || aliases[field]?.includes(row.field_name))
+    .sort((a, b) => a.sequence != null && b.sequence != null ? b.sequence - a.sequence : String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
+}
+
+export function eventRow(item) {
+  if (!item.event_type) return item;
+  const payload = item.payload || {}, metadata = item.metadata || {};
+  const names = { today_entered: "Today entry", today_left: "Today exit", today_transferred: "Today transfer",
+    bandwidth_changed: "Bandwidth", today_reviewed: "Today review", entity_deleted: "Deleted" };
+  const legacy = metadata.legacy_row;
+  return { ...(legacy?.field_name ? legacy : {}), field_name: payload.field || names[item.event_type] || item.event_type,
+    origin_state: Object.hasOwn(payload, "before") ? payload.before : "",
+    new_state: Object.hasOwn(payload, "after") ? payload.after : payload,
+    timestamp: item.time_text || item.occurred_at || "Unknown date", sequence: item.sequence,
+    followed_parent_id: metadata.followed_parent_id, followed_parent_title: metadata.followed_parent_title };
 }
 
 export function agreementHistoryRows(log = []) {
