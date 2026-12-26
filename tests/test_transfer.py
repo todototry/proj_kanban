@@ -60,7 +60,12 @@ class TransferTests(unittest.TestCase):
         self.assertIsNone(moved["parent_id"])
         for field in ("status", "progress", "started_at", "deadline", "checks"):
             self.assertEqual(moved[field], before[1][field])
-        self.assertEqual(source["tasks"], [before[0], before[2]])
+        parent = next(item for item in source["tasks"] if item["id"] == "parent")
+        self.assertEqual({key: value for key, value in parent.items() if key != "action_log"},
+                         {key: value for key, value in before[0].items() if key != "action_log"})
+        self.assertEqual(parent["action_log"][1:], before[0]["action_log"])
+        self.assertEqual(parent["action_log"][0]["field_name"], "Subtask moved out")
+        self.assertEqual(next(item for item in source["tasks"] if item["id"] == "other"), before[2])
         self.assertEqual(source["milestones"][0]["task_ids"], ["parent", "other"])
 
     def test_dependencies_keep_internal_links_and_remove_cross_project_links(self):

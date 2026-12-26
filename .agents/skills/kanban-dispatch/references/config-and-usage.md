@@ -93,7 +93,7 @@ ten rows; narrow with `--query`, or page with the returned `next_offset` and `--
 ## Prepare, then dispatch
 
 ```bash
-python3 .agents/skills/kanban-dispatch/scripts/kanban_dispatch.py prepare --project project-id --task task-id --repo service --source file
+python3 .agents/skills/kanban-dispatch/scripts/kanban_dispatch.py prepare --project project-id --task task-id --repo service --source file --name cps-case-routing-analysis
 python3 .agents/skills/kanban-dispatch/scripts/kanban_dispatch.py dispatch --approve plan-printed-by-prepare
 python3 .agents/skills/kanban-dispatch/scripts/kanban_dispatch.py ledger
 ```
@@ -103,6 +103,73 @@ source mode and configuration hash. Changed context/config requires a new plan. 
 does not retry accepted requests. An unknown result keeps the reservation, with receipts
 and errors retained in the ledger, and must be reconciled manually. No automatic cleanup
 or deletion of worktrees is performed. Each run gets a unique `feature/kanban-...` branch.
+
+### Readable plan and workspace names
+
+Prefer `--name` with a concise task-specific English kebab-case label (1..48 characters;
+lowercase ASCII letters/digits and single separating hyphens). For example:
+
+| Task purpose | Suggested name |
+|---|---|
+| Investigate CPS complaint routing | `cps-case-routing-analysis` |
+| Verify case exclusion identifiers | `cps-skip-case-semantics` |
+| Review V5 refit/evaluation automation | `cps-v5-refit-eval` |
+| Review ai-native-dev document structure | `ai-native-dev-format-review` |
+
+A preparation yields, for example:
+
+```text
+name:          cps-case-routing-analysis
+id:            plan-cps-case-routing-analysis-0123456789abcdef
+branch:        feature/kanban-cps-case-routing-analysis-0123456789abcdef
+worktree_name: kanban-cps-case-routing-analysis-0123456789abcdef
+worktree_path: /path/to/repo/.worktrees/kanban-cps-case-routing-analysis-0123456789abcdef
+language:      zh-CN
+```
+
+The random suffix prevents collisions when preparing the same task again. Approval still
+uses the **complete** printed plan ID, not the name alone. The original task title remains
+unchanged in `title` and task context. Branch and worktree names are separate stored fields.
+The ledger includes `plan_name` and `task_title` for new launches.
+
+Without `--name`, a bounded kebab-case name is derived from the original title. The CLI does
+not translate non-ASCII titles: if no ASCII name can be derived, supply an English name.
+Explicit invalid names are refused rather than silently rewritten. Names are labels, not
+commands, repository selectors, permission to change the Git base, or extra scope.
+
+Legacy `plan-<16-hex>` IDs and their original envelopes, branches and ledger entries remain
+supported. Existing approved plans and running worktrees are not migrated or renamed.
+
+### Chinese prompts and reports
+
+New Prompt instructions are in Chinese and explicitly require Chinese Agent conversations,
+progress updates, final replies and user-facing statistical reports (headings, tables,
+metric explanations and conclusions). Original task titles, technical identifiers, commands,
+raw logs, quotations, numerical measurements and task/config JSON are preserved verbatim.
+An English formal-document policy in a target repository does not change the user's Chinese
+reading report; disclose actual conflicts rather than silently switching to English.
+Already-approved prompts are immutable and are not translated retroactively.
+
+### Repository-local worktree creation
+
+New plans include `worktree_backend: git`, the exact `worktree_path` under the approved repo's
+`.worktrees/`, and a frozen `base_ref` / `base_commit`. The default base is resolved from
+existing local origin/HEAD, main or master; no fetch and no implicit current-feature base.
+Preparation checks that `.worktrees/` is ignored, the destination is absent, and symlinks do
+not redirect the path. Missing ignore rules are reported, not automatically added to target repos.
+
+Because Orca's current `worktree create` has no destination flag, dispatch uses:
+
+```text
+git -C <repo-root> -c core.hooksPath=/dev/null worktree add --no-track -b <approved-branch> <approved-path> <approved-commit>
+```
+
+It immediately validates the feature branch and absence of upstream, asks Orca `worktree show`
+to resolve the exact `<repo-id>::<approved-path>`, verifies repository identity and path, and
+launches the Agent through Orca. Setup hooks are not invoked. It does not change Orca's global
+workspace directory or silently fall back to it. If recognition or launch is unproven, the
+ledger retains the checkout and unknown reservation; inspect rather than retrying or moving it.
+Older envelopes without this backend retain their original Orca-create behavior and location.
 
 `analyze` prints JSON for the conversational skill to interpret. Reasons and action kinds
 are deterministic inputs, not a claim that the script semantically understands task prose.

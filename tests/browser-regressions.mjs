@@ -7,7 +7,7 @@ import { createCatalogManager } from "../static/js/catalog-manager.mjs";
 import { createCheckTooltips } from "../static/js/check-tooltip.mjs?v=compact-progress";
 import { PRIORITIES, QUESTIONS, questionField, readChecks } from "../static/js/workflow.mjs";
 import { ATTENTION_ACTIONS, attentionNotePrompt } from "../static/js/attention.mjs";
-import { historyTable } from "../static/js/history.mjs";
+import { historyRows, historyTable } from "../static/js/history.mjs";
 import { createProjectTabSorting } from "../static/js/project-tabs.mjs";
 import { registerGanttTests } from "./gantt-browser.mjs?v=independent-subtasks-2";
 import { registerProjectSettingsTests } from "./project-settings-browser.mjs";
@@ -51,6 +51,23 @@ function clickChoice(host, name, value) { host.querySelector(`input[name="${name
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
 registerProjectSettingsTests(test, assert, equal);
+test("Relationship history renders frozen names, moved children and explicit top-level safely", () => {
+  const change = { child: { id: "c", title: "Child <script>never execute</script>" },
+    old_parent: { id: "a", title: "Original parent" }, new_parent: null };
+  const rows = historyRows([
+    { field_name: "parent_id", origin_state: "a", new_state: "", parent_change: change },
+    { event_type: "field_changed", payload: { field: "Subtask moved out", before: "a", after: "" }, metadata: { parent_change: change } },
+    { field_name: "parent_id", origin_state: "older-parent-id", new_state: "" },
+  ]);
+  const table = historyTable(rows);
+  equal(table.querySelectorAll("thead th").length, 4);
+  equal(table.querySelectorAll("tbody tr").length, 3);
+  const cells = [...table.querySelectorAll("tbody tr")].map(tr => [...tr.children].map(td => td.textContent));
+  equal(cells.find(row => row[1] === "Parent" && row[2] !== "older-parent-id").slice(2), ["Original parent (a)", "Top-level task"]);
+  assert(cells.find(row => row[1].startsWith("Subtask moved out"))[1].includes("Child <script>never execute</script> (c)"), "Parent history names the child at the time");
+  equal(cells.find(row => row[2] === "older-parent-id").slice(2), ["older-parent-id", "Top-level task"]);
+  assert(!table.querySelector("script"), "Titles are rendered as literal text, not markup");
+});
 test("Every stage uses label-only card checks while preserving full previews and states", () => {
   for (const status of [...Object.keys(QUESTIONS), "archived"]) {
     const items = QUESTIONS[status] || [];

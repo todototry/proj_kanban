@@ -5,6 +5,22 @@ import { executionDraft, executionPayload, createProjectSettingsSession } from "
 const repo = { key: "repo_1", name: "Service", aliases: ["CPS"], path: "/repos/service", environment: "local", run_instructions: "Run with existing runtime", verification: ["unit tests", "API checks"], productive_branches: ["production"] };
 const execution = { targets: [repo], default_target: repo.key, agent: null, model: null, effort: null };
 
+test("base branch survives drafts, edits and candidate import; old bindings stay optional", () => {
+  const session = createProjectSettingsSession({ id: "p1", execution });
+  assert.equal(session.draft.targets[0].base_branch, "");
+  assert.equal(session.payload().execution.targets[0].base_branch, null);
+  const draft = session.draft;
+  draft.targets[0].base_branch = " origin/main "; session.update(draft);
+  assert.equal(session.dirty, true);
+  assert.equal(session.payload().execution.targets[0].base_branch, "origin/main");
+  assert.deepEqual(session.payload().expected_execution, execution);
+  const imported = createProjectSettingsSession({ id: "p2" });
+  imported.importCandidates([{ ...repo, base_branch: "release/dev" }]);
+  assert.equal(imported.payload().execution.targets[0].base_branch, "release/dev");
+  imported.add("new");
+  assert.equal(imported.payload().execution.targets[1].base_branch, null);
+});
+
 test("draft retains generated identity, aliases and multiline run/test instructions", () => {
   const before = JSON.stringify(execution);
   const draft = executionDraft(execution);

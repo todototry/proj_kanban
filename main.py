@@ -133,12 +133,14 @@ def remove_dependency_history(task: dict) -> int:
     return removed
 
 
-def log_change(task: dict, field: str, origin, new, when: str | None = None) -> None:
+def log_change(task: dict, field: str, origin, new, when: str | None = None,
+               *, metadata: dict | None = None) -> dict | None:
     if field in DEPENDENCY_LOG_FIELDS:
         return  # Link state is sufficient; do not recreate retired operation noise.
     row = history_store.change_row(field, origin, new, when or human_now())
     if row is None:
         return
+    row.update(copy.deepcopy(metadata or {}))
     task.setdefault("action_log", []).insert(0, row)
     history_store.remember_change(task, row)
     if "history_summary" in task or task.get("_history_staging"):
@@ -147,6 +149,7 @@ def log_change(task: dict, field: str, origin, new, when: str | None = None) -> 
     if field in {"class", "who", "scope", "deliverable", "criteria"} and task.get("agreement_pending"):
         pending = task["agreement_pending"]
         task["action_log"][0]["agreement_cycle"] = pending.get("cycle_id", pending["id"])
+    return row
 
 
 DEFAULT_SETTINGS = {
@@ -966,8 +969,42 @@ def apply_stage_answers(task: dict, answers: dict[str, str] | None) -> None:
     task["checks"] = checks
 
 
+def change_parent(project: dict, task: dict, parent_id: str | None, stamp: str,
+                  *, reason: str | None = None, target_project: dict | None = None) -> None:
+    """Record one relationship operation on every affected task, in this transaction."""
+    previous = parent_of(task)
+    parent_id = parent_id or None
+    if previous == parent_id:
+        return
+    tasks = {item["id"]: item for item in project["tasks"]}
+    old_parent, new_parent = tasks.get(previous), tasks.get(parent_id)
+
+    def snapshot(id, item):
+        return {"id": id, "title": item.get("title") if item else None} if id else None
+
+    destination = target_project or project
+    change = {
+        "operation_id": f"parent_{uuid4().hex}",
+        "child": snapshot(task["id"], task),
+        "old_parent": snapshot(previous, old_parent),
+        "new_parent": snapshot(parent_id, new_parent),
+        "source_project": {"id": project["id"], "name": project.get("name")},
+        "target_project": {"id": destination["id"], "name": destination.get("name")},
+        "reason": reason or ("reparent" if previous and parent_id else "attach" if parent_id else "detach"),
+    }
+    when = human_now()
+    affected = [(task, "parent_id"), (old_parent, "Subtask moved out"), (new_parent, "Subtask moved in")]
+    for item, field in affected:
+        if item is not None:
+            row = log_change(item, field, previous or "", parent_id or "", when,
+                             metadata={"parent_change": change})
+            if "_typed_values" in row:
+                row["_occurred_at"] = stamp
+    task["parent_id"] = parent_id
+
+
 def assign_place(
-    tasks: list[dict],
+    project: dict,
     task: dict,
     new_status: str,
     parent_id: str | None,
@@ -975,6 +1012,7 @@ def assign_place(
     stamp: str,
     enforce: bool = True,
 ) -> None:
+    tasks = project["tasks"]
     if parent_id == task.get("id"):
         raise HTTPException(status_code=400, detail="A task cannot contain itself")
     finishing = new_status == "delivering" and task.get("status") != "delivering"
@@ -986,9 +1024,8 @@ def assign_place(
             raise HTTPException(status_code=400, detail="Move its subtasks off before nesting this task")
         require_level_one(tasks, parent_id)
         ensure_archive(task.get("status"), new_status)
-        log_change(task, "parent_id", task.get("parent_id") or "", parent_id, when)
+        change_parent(project, task, parent_id, stamp)
         log_change(task, "status", task.get("status"), new_status, when)
-        task["parent_id"] = parent_id
         task["status"] = new_status
         if finishing:
             log_change(task, "progress", task.get("progress", 0), 100, when)
@@ -998,9 +1035,8 @@ def assign_place(
             insert_sibling(tasks, task, new_status, parent_id, index if index is not None else 10**9)
         return
     ensure_archive(task.get("status"), new_status)
-    log_change(task, "parent_id", task.get("parent_id") or "", "", when)
+    change_parent(project, task, None, stamp)
     log_change(task, "status", task.get("status"), new_status, when)
-    task["parent_id"] = None
     task["status"] = new_status
     if finishing:
         log_change(task, "progress", task.get("progress", 0), 100, when)
@@ -1058,6 +1094,7 @@ class ProjectRepo(BaseModel):
     aliases: list[str] = Field(default_factory=list, max_length=20)
     path: str = Field(min_length=1, max_length=2048)
     environment: Literal["local"] = "local"
+    base_branch: str | None = Field(default=None, max_length=200)
     run_instructions: str = Field(default="", max_length=8000)
     verification: list[str] = Field(default_factory=list, max_length=20)
     productive_branches: list[str] = Field(default_factory=list, max_length=20)
@@ -1066,6 +1103,27 @@ class ProjectRepo(BaseModel):
     @classmethod
     def strip_text(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("base_branch", mode="before")
+    @classmethod
+    def clean_base_branch(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @field_validator("base_branch")
+    @classmethod
+    def valid_base_branch(cls, value):
+        if value is None:
+            return value
+        ref = value if value.startswith("refs/") else "refs/heads/" + value
+        if value == "HEAD" or value.startswith("-") or not ref.startswith(("refs/heads/", "refs/remotes/")):
+            raise ValueError("Base branch must be a local or remote-tracking branch name")
+        try:
+            result = subprocess.run(["git", "check-ref-format", ref], capture_output=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ValueError("Could not validate base branch name") from exc
+        if result.returncode:
+            raise ValueError("Invalid base branch name")
+        return value
 
     @field_validator("path")
     @classmethod
@@ -1636,6 +1694,7 @@ def project_execution_candidates(project_id: str) -> dict:
             candidate = ProjectRepo(key=key, name=item.get("name") or Path(path).name or key,
                                     aliases=item.get("aliases", []) or [key], path=path,
                                     environment=item.get("environment", "local"),
+                                    base_branch=item.get("base_branch"),
                                     run_instructions=item.get("run_instructions", ""),
                                     verification=item.get("verification", []),
                                     productive_branches=item.get("productive_branches", []))
@@ -1864,7 +1923,7 @@ def create_task(body: TaskIn) -> dict:
             "attention_note": body.attention_note,
             "priority": body.priority,
             "progress": 100 if status in ("delivering", "archived") else body.progress,
-            "parent_id": parent_id,
+            "parent_id": None,
             "estimate_hours": body.estimate_hours,
             "started_at": started,
             "deadline": body.deadline,
@@ -1890,6 +1949,7 @@ def create_task(body: TaskIn) -> dict:
         for key, default in (("attention_action", "none"), ("attention_note", "")):
             log_change(task, key, default, task[key], human_now())
         project["tasks"].append(task)
+        change_parent(project, task, parent_id, stamp, reason="create")
         insert_sibling(project["tasks"], task, status, parent_id, 10**9)
 
     return update_state(mutate)
@@ -2029,8 +2089,7 @@ def transfer_task(task_id: str, body: TaskTransfer) -> dict:
             raise HTTPException(status_code=400, detail="Start Today again in the destination project before transferring a Today task")
         stamp, when = now_iso(), human_now()
         if task.get("parent_id"):
-            log_change(task, "parent_id", task["parent_id"], "", when)
-            task["parent_id"] = None
+            change_parent(source, task, None, stamp, reason="project_transfer", target_project=target)
         source["tasks"] = [item for item in source["tasks"] if item["id"] not in ids]
         for item in moving:
             if "predecessor_ids" in item:
@@ -2148,7 +2207,7 @@ def move_task(
             raise HTTPException(status_code=400, detail="Keep the parent top-level when updating its subtasks")
         apply_subtask_moves(project, task, new_status, body, stamp)
         assign_place(
-            project["tasks"],
+            project,
             task,
             new_status,
             parent_of(task) if parent_id is None else parent_id or None,
@@ -2267,7 +2326,7 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
         stamp = now_iso()
         apply_subtask_moves(project, task, target, body, stamp)
         if target != task.get("status"):
-            assign_place(project["tasks"], task, target, parent_of(task), None, stamp, words_enforced(data))
+            assign_place(project, task, target, parent_of(task), None, stamp, words_enforced(data))
         for item in overlaps:
             entry = active_entry(project, item["id"])
             entry["active"] = False
@@ -2324,7 +2383,7 @@ def leave_plate(task_id: str, body: PlateLeave) -> dict:
         stamp = now_iso()
         apply_subtask_moves(project, task, target, body, stamp)
         if target != task.get("status"):
-            assign_place(project["tasks"], task, target, parent_of(task), None, stamp, words_enforced(data))
+            assign_place(project, task, target, parent_of(task), None, stamp, words_enforced(data))
         entry["active"] = False
         entry["left_at"] = human_now()
         reconcile_plate(project)

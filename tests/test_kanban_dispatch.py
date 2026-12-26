@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -35,6 +36,11 @@ def state(tasks=None, entries=None, closed=False):
             "settings": {"daily_bandwidth": 6}}
 
 
+def is_worktree_creation(command):
+    return any(command[index:index + 2] in [("worktree", "create"), ("worktree", "add")]
+               for index in range(len(command) - 1))
+
+
 class FakeRunner:
     def __init__(self, root):
         self.root = str(Path(root).resolve())
@@ -48,12 +54,26 @@ class FakeRunner:
         self.create_reply = None
         self.launch_reply = None
         self.launch_error = None
+        self.ignored = True
+        self.git_create_code = 0
         self.defaults = [{"id": "test-agent", "default": True}]
 
     def git(self, path, *args):
         self.commands.append(("git", str(path), *args))
+        if args[:2] == ("-c", "core.hooksPath=/dev/null"):
+            args = args[2:]
         if args == ("rev-parse", "--show-toplevel"):
             return 0, str(path), ""
+        if args[:3] == ("check-ignore", "--quiet", "--"):
+            return (0 if self.ignored else 1), "", ""
+        if args[0] == "check-ref-format":
+            return 0, "", ""
+        if args[:2] == ("rev-parse", "--verify"):
+            return 0, "a" * 40, ""
+        if args[:2] == ("worktree", "add"):
+            self.branch = self.branch or args[args.index("-b") + 1]
+            self.checkout = args[-2]
+            return self.git_create_code, "", ""
         if args == ("symbolic-ref", "--short", "HEAD"):
             return 0, self.branch or "feature/kanban-test", ""
         if args == ("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"):
@@ -76,6 +96,8 @@ class FakeRunner:
             if not self.branch:
                 self.branch = args[args.index("--branch") + 1]
             return self.create_reply or {"ok": True, "result": {"id": self.repo_id + "::" + self.checkout, "path": self.checkout}}
+        if args[:2] == ("worktree", "show"):
+            return self.create_reply or {"ok": True, "result": {"worktree": {"id": self.repo_id + "::" + self.checkout, "path": self.checkout}}}
         if args[:2] == ("agent", "launch"):
             if self.launch_error:
                 raise self.launch_error
@@ -86,6 +108,43 @@ class FakeRunner:
 
 
 class PlannerTests(unittest.TestCase):
+    def test_real_git_resolves_only_configured_branches_not_tags(self):
+        root = self.directory / "base-repo"
+        subprocess.run(["git", "init", "--quiet", str(root)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--allow-empty", "-m", "Base"],
+                       check=True, capture_output=True)
+        commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+        for ref in ("refs/heads/develop", "refs/remotes/origin/develop", "refs/tags/tag-only"):
+            subprocess.run(["git", "-C", str(root), "update-ref", ref, commit], check=True, capture_output=True)
+        runner = kd.Runner()
+        for name, ref in (("develop", "refs/heads/develop"), ("origin/develop", "refs/remotes/origin/develop"),
+                          ("refs/remotes/origin/develop", "refs/remotes/origin/develop")):
+            with self.subTest(name=name):
+                self.assertEqual(kd.default_base({"path": str(root), "base_branch": name}, runner), (ref, commit))
+        for name in ("missing", "tag-only", "HEAD", "develop~1", "@{-1}", "bad name", "refs/tags/tag-only"):
+            with self.subTest(name=name), self.assertRaises(kd.Refusal):
+                kd.default_base({"path": str(root), "base_branch": name}, runner)
+
+    def test_configured_base_branch_pins_commit_without_default_fallback(self):
+        runner = unittest.mock.Mock()
+        runner.git.side_effect = [(0, "", ""), (128, "", "missing"), (0, "b" * 40, "")]
+        target = {"path": "/repo", "base_branch": "origin/develop"}
+        self.assertEqual(kd.default_base(target, runner), ("refs/remotes/origin/develop", "b" * 40))
+        self.assertEqual(runner.git.call_args_list[-1].args[1:],
+                         ("rev-parse", "--verify", "refs/remotes/origin/develop^{commit}"))
+        runner.reset_mock(side_effect=True)
+        runner.git.side_effect = [(0, "", ""), (128, "", "missing"), (128, "", "missing")]
+        with self.assertRaisesRegex(kd.Refusal, "unavailable locally"):
+            kd.default_base(target, runner)
+        self.assertEqual(runner.git.call_count, 3)
+
+    def test_configured_base_branch_is_used_in_prepared_plan(self):
+        self.config["projects"]["p1"]["targets"][0]["base_branch"] = "develop"
+        plan = self.plan()
+        self.assertEqual(plan["base_ref"], "refs/heads/develop")
+        self.assertEqual(plan["base_commit"], "a" * 40)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -259,7 +318,7 @@ class PlannerTests(unittest.TestCase):
                      state([task(checks=dict(task()["checks"], **{"class": "idea"}))])):
             with self.assertRaises(kd.Refusal):
                 self.plan(data)
-        self.assertIn("Read-only investigation", self.plan(state([task(status="blocked", checks={})]), mode="investigate")["prompt"])
+        self.assertIn("仅进行只读调查", self.plan(state([task(status="blocked", checks={})]), mode="investigate")["prompt"])
         for status in ("delivering", "archived"):
             with self.assertRaises(kd.Refusal):
                 self.plan(state([task(status=status)]), mode="investigate")
@@ -269,8 +328,185 @@ class PlannerTests(unittest.TestCase):
         self.assertIn("$(do-not-execute)", plan["prompt"])
         self.assertNotIn("DO_NOT_SEND", plan["prompt"])
         self.assertIn("Run tests", plan["prompt"])
-        self.assertIn("Do not modify the personal kanban", plan["prompt"])
-        self.assertFalse(any(c[1:3] in [("agent", "launch"), ("worktree", "create")] for c in self.runner.commands))
+        self.assertIn("不得修改个人看板数据", plan["prompt"])
+        self.assertFalse(any(c[1:3] == ("agent", "launch") or is_worktree_creation(c) for c in self.runner.commands))
+
+    def test_plan_branch_and_worktree_have_readable_unique_names(self):
+        first, second = self.plan(), self.plan()
+        self.assertEqual(first["name"], "a-scoped-change")
+        self.assertEqual(first["title"], "A scoped change")
+        self.assertRegex(first["id"], r"^plan-a-scoped-change-[0-9a-f]{16}$")
+        self.assertRegex(first["branch"], r"^feature/kanban-a-scoped-change-[0-9a-f]{16}$")
+        self.assertRegex(first["worktree_name"], r"^kanban-a-scoped-change-[0-9a-f]{16}$")
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertTrue(kd.valid_plan_id(first["id"]))
+        run = kd.dispatch(first, self.config, kd.normalize_state(state()), self.directory, self.runner)
+        create = next(c for c in self.runner.commands if is_worktree_creation(c))
+        self.assertEqual(create[-2], str(self.repo.resolve() / ".worktrees" / first["worktree_name"]))
+        self.assertEqual(first["worktree_path"], create[-2])
+        self.assertEqual(run["plan_name"], first["name"])
+        self.assertEqual(run["task_title"], first["title"])
+
+    def test_explicit_name_preserves_original_title_and_context(self):
+        data = state([task(title="推荐系统召回体系梳理")])
+        with self.assertRaisesRegex(kd.Refusal, "English --name"):
+            self.plan(data)
+        plan = self.plan(data, name="retrieval-system-map")
+        self.assertEqual(plan["name"], "retrieval-system-map")
+        self.assertEqual(plan["title"], "推荐系统召回体系梳理")
+        self.assertEqual(plan["context"]["task"]["title"], "推荐系统召回体系梳理")
+        self.assertIn("推荐系统召回体系梳理", plan["prompt"])
+        self.assertEqual(data["projects"][0]["tasks"][0]["title"], "推荐系统召回体系梳理")
+
+    def test_names_are_bounded_and_never_interpolated(self):
+        self.assertEqual(kd.plan_name("CPS: skip_case_id == skip_case_number ?"), "cps-skip-case-id-skip-case-number")
+        slug = kd.plan_name("Meaningful words " * 30)
+        self.assertLessEqual(len(slug), kd.NAME_LIMIT)
+        self.assertFalse(slug.endswith("-"))
+        self.assertEqual(kd.plan_name("a" * 100), "a" * kd.NAME_LIMIT)
+        for name in ("", "../main", "feature/foo", "$(touch-file)", "two words", "Upper", "a--b", "-a", "a-", "中文", "a" * 49):
+            with self.subTest(name=name), self.assertRaises(kd.Refusal):
+                self.plan(name=name)
+        for plan_id in ("../plan-" + "a" * 16, "plan-../main-" + "a" * 16,
+                        "plan-" + "a" * 49 + "-" + "b" * 16, "plan-name-123", "plan-name--" + "a" * 16):
+            self.assertFalse(kd.valid_plan_id(plan_id))
+
+    def test_cli_prepare_accepts_name_and_dispatch_accepts_new_and_legacy_ids(self):
+        config_path = self.directory / "config.json"
+        kd.atomic_json(config_path, self.config)
+        output = io.StringIO()
+        with patch.object(kd, "Runner", return_value=self.runner), redirect_stdout(output):
+            self.assertEqual(kd.main(["--config", str(config_path), "prepare", "--project", "p1", "--task", "t1",
+                                      "--source", "file", "--name", "parser-review"]), 0)
+        plan = json.loads(output.getvalue())["plan"]
+        self.assertEqual(plan["name"], "parser-review")
+        with patch.object(kd, "Runner", return_value=self.runner), redirect_stdout(io.StringIO()):
+            self.assertEqual(kd.main(["--config", str(config_path), "dispatch", "--approve", plan["id"]]), 0)
+        legacy = self.plan()
+        legacy["id"] = "plan-" + "a" * 16
+        legacy["branch"] = "feature/kanban-" + "a" * 16
+        for key in ("name", "title", "worktree_name", "worktree_backend", "worktree_path", "base_ref", "base_commit", "language"):
+            del legacy[key]
+        legacy_dir = self.directory / "legacy"
+        legacy_config = legacy_dir / "config.json"
+        kd.atomic_json(legacy_config, self.config)
+        kd.atomic_json(legacy_dir / "plans" / (legacy["id"] + ".json"), {"plan": legacy, "hash": kd.digest(legacy)})
+        runner = FakeRunner(self.repo)
+        with patch.object(kd, "Runner", return_value=runner), redirect_stdout(io.StringIO()):
+            self.assertEqual(kd.main(["--config", str(legacy_config), "dispatch", "--approve", legacy["id"]]), 0)
+        create = next(c for c in runner.commands if c[1:3] == ("worktree", "create"))
+        self.assertEqual(create[create.index("--name") + 1], legacy["branch"].replace("/", "-"))
+
+    def test_invalid_approval_name_refuses_before_file_or_orca_access(self):
+        with patch.object(kd, "read_json") as read, patch.object(kd, "Runner") as runner, redirect_stderr(io.StringIO()):
+            self.assertEqual(kd.main(["dispatch", "--approve", "plan-../../main-" + "a" * 16]), 2)
+        read.assert_not_called()
+        runner.assert_not_called()
+
+    def test_prompt_and_user_reports_are_chinese_with_literal_source_context(self):
+        plan = self.plan(mode="investigate")
+        self.assertEqual(plan["language"], "zh-CN")
+        for text in ("语言要求", "全部对话", "最终汇报", "供用户阅读的统计报告均使用中文",
+                     "表头", "指标解释", "结论", "原任务标题", "语言要求冲突", "未执行", "操作 Pod"):
+            self.assertIn(text, plan["prompt"])
+        self.assertNotIn("You are receiving", plan["prompt"])
+        self.assertNotIn("Read-only investigation", plan["prompt"])
+        self.assertIn("A scoped change", plan["prompt"])
+        self.assertIn("$(do-not-execute)", plan["prompt"])
+        self.assertIn("只实施已约定", self.plan()["prompt"])
+
+    def test_worktree_path_and_default_base_are_frozen_without_mutation(self):
+        plan = self.plan()
+        self.assertEqual(Path(plan["worktree_path"]).parent, self.repo.resolve() / ".worktrees")
+        self.assertEqual(plan["worktree_backend"], "git")
+        self.assertEqual(plan["base_ref"], "refs/remotes/origin/HEAD")
+        self.assertEqual(plan["base_commit"], "a" * 40)
+        self.assertFalse((self.repo / ".worktrees").exists())
+        self.assertFalse(any(is_worktree_creation(c) for c in self.runner.commands))
+
+    def test_unignored_existing_and_redirected_destinations_refuse_before_creation(self):
+        plan = self.plan()
+        self.runner.ignored = False
+        with self.assertRaisesRegex(kd.Refusal, "ignore"):
+            self.plan()
+        with self.assertRaisesRegex(kd.Refusal, "ignore"):
+            kd.dispatch(plan, self.config, kd.normalize_state(state()), self.directory, self.runner)
+        self.runner.ignored = True
+        Path(plan["worktree_path"]).mkdir(parents=True)
+        with self.assertRaisesRegex(kd.Refusal, "already exists"):
+            kd.dispatch(plan, self.config, kd.normalize_state(state()), self.directory, self.runner)
+        self.assertFalse(any(is_worktree_creation(c) for c in self.runner.commands))
+        other = self.directory / "redirect-repo"
+        other.mkdir()
+        (other / ".worktrees").symlink_to(self.directory)
+        with self.assertRaisesRegex(kd.Refusal, "symlinks"):
+            kd.worktree_destination({"path": str(other)}, "safe-name", self.runner)
+
+    def test_wrong_approved_path_and_orca_path_never_launch(self):
+        plan = self.plan()
+        wrong = dict(plan, worktree_path=str(self.directory / "outside"))
+        with self.assertRaisesRegex(kd.Refusal, "does not match"):
+            kd.dispatch(wrong, self.config, kd.normalize_state(state()), self.directory, self.runner)
+        self.assertFalse(any(is_worktree_creation(c) for c in self.runner.commands))
+        outside = str(self.directory / "outside")
+        self.runner.create_reply = {"ok": True, "result": {"id": self.runner.repo_id + "::" + outside, "path": outside}}
+        with self.assertRaisesRegex(kd.Refusal, "reconciliation"):
+            kd.dispatch(plan, self.config, kd.normalize_state(state()), self.directory, self.runner)
+        self.assertFalse(any(c[1:3] == ("agent", "launch") for c in self.runner.commands))
+
+    def test_git_create_failure_keeps_unknown_reservation_without_launch_or_retry(self):
+        plan = self.plan()
+        self.runner.git_create_code = 1
+        with self.assertRaisesRegex(kd.Refusal, "reconciliation"):
+            kd.dispatch(plan, self.config, kd.normalize_state(state()), self.directory, self.runner)
+        run = kd.load_ledger(self.directory)["runs"][0]
+        self.assertEqual(run["state"], "unknown")
+        self.assertEqual(run["receipts"][0]["exit_code"], 1)
+        self.assertFalse(any(c[1:3] in [("agent", "launch"), ("worktree", "show")] for c in self.runner.commands))
+
+    def test_missing_default_base_refuses_instead_of_using_current_feature(self):
+        original_git = self.runner.git
+        def no_base(path, *args):
+            return (128, "", "missing") if args[:2] == ("rev-parse", "--verify") else original_git(path, *args)
+        with patch.object(self.runner, "git", side_effect=no_base), self.assertRaisesRegex(kd.Refusal, "default base"):
+            self.plan()
+        self.assertFalse(any(is_worktree_creation(c) for c in self.runner.commands))
+
+    def test_real_git_creates_ignored_local_worktree_without_hooks_or_upstream(self):
+        # Real Git only inside a temporary fixture; Orca/Agent calls remain fake.
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, check=True)
+        git("init", "--initial-branch=main")
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "fixture@example.invalid")
+        (self.repo / ".gitignore").write_text(".worktrees/\n")
+        (self.repo / "README.md").write_text("Committed source\n")
+        git("add", ".gitignore", "README.md")
+        git("commit", "-m", "Fixture base")
+        marker = self.repo / "hook-ran"
+        hook = self.repo / ".git" / "hooks" / "post-checkout"
+        hook.write_text('#!/bin/sh\ntouch "' + str(marker) + '"\n')
+        hook.chmod(0o700)
+        (self.repo / "README.md").write_text("User draft\n")
+        runner = FakeRunner(self.repo)
+        def real_git(path, *args):
+            runner.commands.append(("git", str(path), *args))
+            result = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+            if "worktree" in args and "add" in args:
+                runner.checkout = args[-2]
+            return result.returncode, result.stdout.strip(), result.stderr.strip()
+        with patch.object(runner, "git", side_effect=real_git):
+            plan = self.plan(runner=runner)
+            run = kd.dispatch(plan, self.config, kd.normalize_state(state()), self.directory, runner)
+        self.assertEqual(run["state"], "launched")
+        self.assertEqual(Path(run["worktree_path"]).parent, self.repo.resolve() / ".worktrees")
+        self.assertEqual((Path(run["worktree_path"]) / "README.md").read_text(), "Committed source\n")
+        self.assertEqual((self.repo / "README.md").read_text(), "User draft\n")
+        self.assertFalse(marker.exists())
+        upstream = subprocess.run(["git", "-C", run["worktree_path"], "rev-parse", "--abbrev-ref",
+                                   "--symbolic-full-name", "@{u}"], capture_output=True, text=True)
+        self.assertNotEqual(upstream.returncode, 0)
+        self.assertIn("no upstream configured", upstream.stderr)
 
     def test_discovery_redacts_metadata(self):
         result = kd.repositories(self.runner)
@@ -296,10 +532,13 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(run["state"], "launched")
         self.assertEqual(run["agent_handle"], "orca_session_id:agent-1")
         launch = next(c for c in self.runner.commands if c[1:3] == ("agent", "launch"))
-        create = next(c for c in self.runner.commands if c[1:3] == ("worktree", "create"))
-        self.assertIn("id:repo-test", create)
-        self.assertIn("--no-parent", create)
-        self.assertIn("skip", create)
+        create = next(c for c in self.runner.commands if is_worktree_creation(c))
+        self.assertEqual(create[0], "git")
+        self.assertIn("--no-track", create)
+        self.assertIn("core.hooksPath=/dev/null", create)
+        self.assertEqual(create[-1], plan["base_commit"])
+        self.assertEqual(create[-2], plan["worktree_path"])
+        self.assertFalse(any(c[1:3] == ("worktree", "create") for c in self.runner.commands))
         self.assertNotIn("--agent", create)
         self.assertNotIn("--activate", create)
         self.assertNotIn("--focus", launch)
@@ -317,7 +556,7 @@ class PlannerTests(unittest.TestCase):
         other["projects"]["p1"]["agent"] = "another"
         with self.assertRaisesRegex(kd.Refusal, "stale"):
             kd.dispatch(plan, other, kd.normalize_state(state()), self.directory, self.runner)
-        self.assertFalse(any(c[1:3] == ("worktree", "create") for c in self.runner.commands))
+        self.assertFalse(any(is_worktree_creation(c) for c in self.runner.commands))
 
     def test_changed_child_invalidates_approval(self):
         data = state([task(), task("child", parent_id="t1")])
@@ -333,7 +572,7 @@ class PlannerTests(unittest.TestCase):
         for second in (plan, self.plan(data), self.plan(data, task_id="child")):
             with self.assertRaises(kd.Refusal):
                 kd.dispatch(second, self.config, data, self.directory, self.runner)
-        self.assertEqual(sum(c[1:3] == ("worktree", "create") for c in self.runner.commands), 1)
+        self.assertEqual(sum(is_worktree_creation(c) for c in self.runner.commands), 1)
 
     def test_concurrent_dispatches_reserve_task_only_once(self):
         plans = [self.plan(), self.plan()]
@@ -347,7 +586,7 @@ class PlannerTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as executor:
             self.assertEqual(sorted(executor.map(attempt, plans)), ["launched", "refused"])
         self.assertEqual(len(kd.load_ledger(self.directory)["runs"]), 1)
-        self.assertEqual(sum(c[1:3] == ("worktree", "create") for c in self.runner.commands), 1)
+        self.assertEqual(sum(is_worktree_creation(c) for c in self.runner.commands), 1)
 
     def test_unsafe_git_never_launches(self):
         plan = self.plan()

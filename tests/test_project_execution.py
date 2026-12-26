@@ -60,6 +60,21 @@ class ProjectExecutionTests(unittest.TestCase):
         self.assertNotIn("execution", main.read_state()["projects"][0])
         self.assertNotIn("execution", main.create_project(main.ProjectIn(name="New"))["projects"][-1])
 
+    def test_base_branch_round_trip_and_legacy_default(self):
+        self.assertIsNone(main.ProjectRepo(**self.repo()).base_branch)
+        self.assertIsNone(main.ProjectRepo(**self.repo(base_branch=" ")).base_branch)
+        result, _ = self.save(self.body({"targets": [self.repo(base_branch=" origin/main ")]}))
+        self.assertEqual(result["projects"][0]["execution"]["targets"][0]["base_branch"], "origin/main")
+        self.assertEqual(main.read_state()["projects"][0]["execution"]["targets"][0]["base_branch"], "origin/main")
+
+    def test_base_branch_accepts_branch_names_not_revision_expressions(self):
+        for name in ("main", "origin/main", "feature/my-change", "refs/heads/main", "refs/remotes/origin/main"):
+            with self.subTest(name=name):
+                self.assertEqual(main.ProjectRepo(**self.repo(base_branch=name)).base_branch, name)
+        for name in ("HEAD", "main~1", "@{-1}", "main..next", "bad name", "-main", "refs/tags/v1", "a" * 201):
+            with self.subTest(name=name), self.assertRaises(ValidationError):
+                main.ProjectRepo(**self.repo(base_branch=name))
+
     def test_keys_generated_without_user_key_and_stable_across_rename(self):
         repo = self.repo()
         del repo["key"]
@@ -136,7 +151,7 @@ class ProjectExecutionTests(unittest.TestCase):
         directory = self.directory / ".kanban-dispatch"
         directory.mkdir()
         excluded_value = "DO_NOT_EXPOSE"  # Synthetic sentinel, not a credential.
-        raw = self.repo(confirmed=True, password=excluded_value)
+        raw = self.repo(confirmed=True, password=excluded_value, base_branch="origin/main")
         raw.pop("name")
         (directory / "config.json").write_text(json.dumps({"api_url": "DO_NOT_EXPOSE", "projects": {
             "p1": {"agent": "DO_NOT_IMPORT", "default_target": "repo_one", "targets": [raw]},
@@ -147,6 +162,7 @@ class ProjectExecutionTests(unittest.TestCase):
         self.assertTrue(result["draft_only"])
         self.assertEqual(len(result["targets"]), 1)
         self.assertEqual(result["targets"][0]["aliases"], ["CPS", "CPS-service"])
+        self.assertEqual(result["targets"][0]["base_branch"], "origin/main")
         text = json.dumps(result)
         for forbidden in ("confirmed", excluded_value, "DO_NOT_IMPORT", "OTHER_PROJECT", "default_target"):
             self.assertNotIn(forbidden, text)

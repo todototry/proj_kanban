@@ -6,7 +6,7 @@ description: Analyze the user's multi-project kanban Today Focus/Today Plate, Hi
 # Kanban dispatch — Project settings integration
 
 For broader task clarification, attention/risk review, stakeholder coordination, communication
-drafts and evidence-based state-change proposals, use `kanban-state-progress` (看板状态推进).
+drafts and evidence-based recommendations to advance tasks, use `kanban-advance-tasks` (看板任务推进).
 Return here for explicitly requested Agent preparation/dispatch; coordination proposals do
 not authorize a launch or substitute for exact-plan approval.
 
@@ -41,7 +41,7 @@ board checkout. Default local configuration and ledger live in the board's ignor
    Read selected tasks' current attention notes and relevant `action_log` history before
    recommending an action; the CLI summary alone is insufficient. Account for previous
    attempts, contacts, replies and changed assumptions rather than repeating completed or
-   failed steps. Use `kanban-state-progress` for the full attention-context playbook; disclose
+   failed steps. Use `kanban-advance-tasks` for the full attention-context playbook; disclose
    missing history and distinguish recorded reports from verified communications.
 4. Today Focus and Today Plate are one reference collection. Active entries persist until
    removed, not until their creation date changes. Ignore closed plates, missing tasks and
@@ -165,11 +165,51 @@ candidate mappings into confirmed ones merely because a project is called CPS or
 ## Prepare and approve
 
 Run `python3 <script> prepare --project <id> --task <id> --source auto`, optionally with
-`--repo <key>` and `--mode investigate`. This writes an independent draft plan, not board state.
+`--repo <key>`, `--mode investigate` and `--name <meaningful-short-name>`. This writes an independent draft plan, not board state.
 Show the user its plan ID, complete prompt, target, Agent choice, proposed branch, scope and
 verification notes. Implementation requires decided work plus Who/Scope/Deliverable/Criteria.
 Investigation is bounded read-only research and does not authorize code changes or external
 communications. Missing scope must be made explicit, never silently invented.
+
+Generate the Prompt's instructions in Chinese. Require Chinese for the receiving Agent's
+user conversation, progress updates, final reply and all user-facing statistical reports,
+including headings, table headers, metric explanations and conclusions. Keep original task
+titles, identifiers, commands, raw logs, source quotations and measured values verbatim.
+Repository guidance requiring English formal development documents does not replace the
+Chinese report to the user; disclose a real conflict rather than silently replying only in
+English. Original task/config JSON remains source data, even when its text is in English.
+
+For new plans, the destination is always a direct child of the target repository's
+`.worktrees/`: `<repo-root>/.worktrees/kanban-<name>-<suffix>`. Show the exact `worktree_path`
+and frozen `base_ref` / `base_commit` before approval. Require the target to ignore this path;
+if it does not, report the missing ignore rule rather than editing another repo automatically.
+Reject existing destinations and symlinks redirecting `.worktrees/` or the destination.
+
+The current Orca CLI has no creation-path flag. The bundled dispatcher therefore creates new
+checkouts through Git with hooks disabled and `--no-track`, then resolves the exact worktree
+with Orca and launches the approved Agent there. Do not invent Orca flags or fall back to its
+global workspace directory. Preparation freezes an existing local default-base commit
+(origin/HEAD, otherwise main/master), never the caller's current feature branch; it does
+not fetch. No setup hooks, dependency installs, focus change or Agent launch occur in preparation.
+Orca recognition failure after creation is an unknown reserved run: preserve it for inspection,
+do not move, delete or create another worktree. Existing approved envelopes retain their old
+language and creation behavior; do not rewrite them or relocate running worktrees.
+
+Use a concise, recognizable English kebab-case `--name` describing the task, not a random ID
+or table position. Examples: `cps-case-routing-analysis`, `cps-skip-case-semantics`,
+`cps-v5-refit-eval`, `ai-native-dev-format-review`. Names contain lowercase ASCII letters,
+digits and single separating hyphens, up to 48 characters. Without `--name`, the CLI derives
+a bounded name from the task title; titles with no ASCII name require an explicit English name.
+This is a plan/workspace label only: preserve the original board task title exactly.
+
+New IDs are `plan-<name>-<16-hex-suffix>`, branches are
+`feature/kanban-<name>-<same-suffix>`, and Orca worktree names are
+`kanban-<name>-<same-suffix>`. The suffix distinguishes repeated plans; the meaningful name
+comes first in all three surfaces. Present the readable name with the full approval ID.
+Branch and worktree names are stored in the exact plan, not reconstructed by parsing its ID.
+Legacy `plan-<16-hex>` plans remain valid with their original branch/worktree behavior.
+Do not rename existing plans, branches, worktrees or running Agent tabs automatically;
+changing a prepared plan requires fresh preparation and exact-plan approval.
 
 Do not respond to an incomplete important card with only "fill in the agreement first".
 Use available context to propose a bounded investigation, its expected evidence/output and
@@ -193,7 +233,8 @@ Only after explicit approval of this exact plan run:
 `python3 <script> dispatch --approve <plan-id>`
 
 The CLI re-reads the task/context and config, rejects stale approval, reserves the task in a
-locked ledger, creates an independent feature worktree with setup hooks skipped, validates
+locked ledger, creates an independent feature worktree at the approved repository-local path
+with Git hooks disabled and without setup hooks, validates
 its Git identity/branch/upstream, then launches the Agent with the approved prompt. It never
 activates the new tab. Productive upstreams on the new branch are immediately unset and
 verified before launching. No push/merge is performed. Respect intentional Orca default tabs;

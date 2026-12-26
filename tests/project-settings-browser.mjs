@@ -40,6 +40,7 @@ export function registerProjectSettingsTests(test, assert, equal) {
     equal(form.querySelectorAll('input[name="repo_default"]:checked').length, 1);
     input(field("service", "name"), "Renamed Service");
     input(field("service", "aliases"), "CPS, CPS-service");
+    input(field("service", "base_branch"), " origin/main ");
     input(field("service", "run_instructions"), "RUN_GUIDANCE");
     input(field("service", "test_instructions"), "TEST_GUIDANCE");
     form.requestSubmit(); await tick();
@@ -49,6 +50,7 @@ export function registerProjectSettingsTests(test, assert, equal) {
     equal(saved.execution.default_target, "benchmark");
     equal(saved.execution.targets[0].key, "service");
     equal(saved.execution.targets[0].aliases, ["CPS", "CPS-service"]);
+    equal(saved.execution.targets[0].base_branch, "origin/main");
     equal(saved.execution.targets[0].run_instructions, "RUN_GUIDANCE");
     equal(saved.execution.targets[0].verification, ["TEST_GUIDANCE"]);
     equal(project.tasks, initial().tasks);
@@ -60,11 +62,13 @@ export function registerProjectSettingsTests(test, assert, equal) {
     await reset(next);
     const expected = structuredClone(next.execution);
     input(field("service", "name"), "Changed name");
+    input(field("service", "base_branch"), "develop");
     input(form.elements.agent, "chosen-agent");
     failure = new Error("Simulated save failure");
     form.requestSubmit(); await tick();
     assert(dialog.open, "Failed save must stay open");
     equal(field("service", "name").value, "Changed name");
+    equal(field("service", "base_branch").value, "develop");
     equal(form.elements.agent.value, "chosen-agent");
     equal(mutations[0].options.body.expected_execution, expected);
     assert($("project-settings-error").textContent.includes("Simulated save failure"), "Failure is visible");

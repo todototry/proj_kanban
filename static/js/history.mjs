@@ -2,7 +2,22 @@ import { el } from "./ui.mjs";
 import { fieldName, PRIORITIES } from "./workflow.mjs";
 import { ATTENTION_ACTIONS, ATTENTION_FIELDS, attentionActionOf } from "./attention.mjs";
 
-export function historyValue(field, value) {
+const PARENT_FIELDS = new Set(["parent_id", "Subtask moved in", "Subtask moved out"]);
+
+export function historyFieldName(row) {
+  const child = row.parent_change?.child;
+  const childLabel = PARENT_FIELDS.has(row.field_name) && row.field_name !== "parent_id" && child ? ` · ${child.title || child.id} (${child.id})` : "";
+  const followed = row.followed_parent_id ? ` · Followed parent “${row.followed_parent_title || row.followed_parent_id}”` : "";
+  return `${fieldName(row.field_name)}${childLabel}${followed}`;
+}
+
+export function historyValue(field, value, row = null) {
+  if (PARENT_FIELDS.has(field)) {
+    if (value == null || value === "") return "Top-level task";
+    const change = row?.parent_change;
+    const parent = [change?.old_parent, change?.new_parent].find(item => item?.id === value);
+    return parent?.title ? `${parent.title} (${parent.id})` : value;
+  }
   if (field === "attention_action") return value == null || value === "" ? "Not specified (legacy)" : ATTENTION_ACTIONS.find(item => item.id === value)?.label || value;
   if (field === "stress_type") return value == null || value === "" ? "" : ATTENTION_ACTIONS.find(item => item.id === attentionActionOf(value))?.label || value;
   if (field === "delivery_risk") return value == null || value === "" ? "" : value === true || value === "True" || value === "true" ? "Flagged" : value === false || value === "False" || value === "false" ? "Not flagged" : value;
@@ -30,7 +45,8 @@ export function eventRow(item) {
     origin_state: Object.hasOwn(payload, "before") ? payload.before : "",
     new_state: Object.hasOwn(payload, "after") ? payload.after : payload,
     timestamp: item.time_text || item.occurred_at || "Unknown date", sequence: item.sequence,
-    followed_parent_id: metadata.followed_parent_id, followed_parent_title: metadata.followed_parent_title };
+    followed_parent_id: metadata.followed_parent_id, followed_parent_title: metadata.followed_parent_title,
+    parent_change: metadata.parent_change || legacy?.parent_change };
 }
 
 export function agreementHistoryRows(log = []) {
@@ -43,7 +59,7 @@ export function agreementHistoryRows(log = []) {
 export function historyTable(rows, label = "Change history") {
   return el("div", { class: "history-table-wrap" }, [el("table", { class: "history-table", "aria-label": label }, [
     el("thead", {}, [el("tr", {}, ["Timestamp", "Field name", "Original state", "New state"].map((text) => el("th", { scope: "col" }, [text])))]),
-    el("tbody", {}, rows.length ? rows.map((row) => el("tr", {}, [row.timestamp ?? "—", `${fieldName(row.field_name)}${row.followed_parent_id ? ` · Followed parent “${row.followed_parent_title || row.followed_parent_id}”` : ""}`, historyValue(row.field_name, row.origin_state), historyValue(row.field_name, row.new_state)].map((value) => el("td", {}, [value === "" ? "—" : value]))))
+    el("tbody", {}, rows.length ? rows.map((row) => el("tr", {}, [row.timestamp ?? "—", historyFieldName(row), historyValue(row.field_name, row.origin_state, row), historyValue(row.field_name, row.new_state, row)].map((value) => el("td", {}, [value === "" ? "—" : value]))))
       : [el("tr", {}, [el("td", { colspan: 4, class: "history-empty" }, ["No saved changes yet."])])]),
   ])]);
 }

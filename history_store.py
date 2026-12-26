@@ -120,6 +120,8 @@ def legacy_event(history, row, *, entity_type, entity_id, project_id, source, en
     identity = f'{history["store_id"]}/{source}/{hashlib.sha256(raw.encode()).hexdigest()}'
     field = row.get("field_name")
     metadata = {"legacy_source": source, "legacy_row": copy.deepcopy(row)}
+    if "parent_change" in row:
+        metadata["parent_change"] = copy.deepcopy(row["parent_change"])
     return event(history, entity_type=entity_type, entity_id=entity_id, project_id=project_id,
                  entity_title=entity_title, event_type="alignment_recorded" if field in ALIGNMENT_FIELDS else "field_changed",
                  payload={"field": field, "before": row.get("origin_state", ""), "after": row.get("new_state", "")},

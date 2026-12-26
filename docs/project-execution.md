@@ -13,6 +13,13 @@ change asks you to reopen settings before saving.
 - **Local repository path** is an absolute Git root. Saving verifies the local directory
   with a read-only Git command; it never fetches, installs, runs hooks or launches an Agent.
 - **Default repository** is one optional radio selection; removing it clears the default.
+- **Base branch** is the starting branch for new feature branches and worktrees, e.g. `main`
+  or `origin/main` (full `refs/heads/...` and `refs/remotes/...` names also work). It is not
+  the new branch's upstream. Blank/older configurations retain the default lookup:
+  `origin/HEAD`, then local `main`, then `master`. Preparation resolves the configured branch
+  locally and pins its commit; a missing branch fails without fallback or automatic fetch.
+  Saving validates the name only, not its existence. Creation retains `--no-track` and
+  immediate upstream safety checks. For ambiguous local/remote names, use a full ref.
 - **Run instructions** and **Tests / verification** belong to each repository. Include
   applicable startup/test commands, expected outputs and service/benchmark/pipeline constraints.
   Instructions enter the prepared Prompt, not the execution of a settings save. Never put
@@ -63,6 +70,7 @@ personal data through automated tests, repository files, or the independent exec
       "aliases": ["CPS"],
       "path": "/absolute/repository/root",
       "environment": "local",
+      "base_branch": "origin/main",
       "run_instructions": "Use the existing documented runtime files",
       "verification": ["Run the repository's tests and report actual results"],
       "productive_branches": []

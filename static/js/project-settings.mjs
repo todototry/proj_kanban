@@ -10,7 +10,7 @@ export function executionDraft(execution = null) {
   return {
     targets: (execution?.targets || []).map((repo) => ({
       key: repo.key, name: repo.name || repo.path?.split("/").filter(Boolean).at(-1) || "",
-      aliases: [...(repo.aliases || [])], path: repo.path || "", environment: "local",
+      aliases: [...(repo.aliases || [])], path: repo.path || "", environment: "local", base_branch: repo.base_branch || "",
       run_instructions: repo.run_instructions || "", test_instructions: (repo.verification || []).join("\n\n"),
       productive_branches: [...(repo.productive_branches || [])],
     })),
@@ -22,7 +22,7 @@ export function executionDraft(execution = null) {
 export function executionPayload(draft) {
   const targets = draft.targets.map((repo) => ({
     key: repo.key, name: repo.name.trim(), aliases: repo.aliases.map((value) => value.trim()).filter(Boolean),
-    path: repo.path.trim(), environment: "local", run_instructions: repo.run_instructions.trim(),
+    path: repo.path.trim(), environment: "local", base_branch: optional(repo.base_branch), run_instructions: repo.run_instructions.trim(),
     verification: repo.test_instructions.trim() ? [repo.test_instructions.trim()] : [],
     productive_branches: [...repo.productive_branches],
   }));
@@ -41,7 +41,7 @@ export function createProjectSettingsSession(project) {
     update(next) { draft = clone(next); },
     add(key = makeKey()) {
       if (draft.targets.length >= 30) throw new Error("A project supports up to 30 repositories.");
-      draft.targets.push({ key, name: "", aliases: [], path: "", environment: "local", run_instructions: "", test_instructions: "", productive_branches: [] });
+      draft.targets.push({ key, name: "", aliases: [], path: "", environment: "local", base_branch: "", run_instructions: "", test_instructions: "", productive_branches: [] });
     },
     remove(key) {
       draft.targets = draft.targets.filter((repo) => repo.key !== key);
@@ -74,7 +74,7 @@ export function createProjectSettings({ store, request = api }) {
     current.targets = [...list.querySelectorAll("[data-repo-key]")].map((row) => {
       const previous = current.targets.find((repo) => repo.key === row.dataset.repoKey);
       const value = (name) => row.querySelector(`[data-repo-field="${name}"]`).value;
-      return { ...previous, name: value("name"), path: value("path"),
+      return { ...previous, name: value("name"), path: value("path"), base_branch: value("base_branch"),
         aliases: value("aliases").split(/[,，\n]/).map((item) => item.trim()).filter(Boolean),
         run_instructions: value("run_instructions"), test_instructions: value("test_instructions") };
     });
@@ -105,6 +105,7 @@ export function createProjectSettings({ store, request = api }) {
           field("Short names / aliases", "aliases", repo.aliases.join(", "), { maxlength: 2000, placeholder: "For example, CPS, CPS-service" }, "Used to recognize repository mentions in tasks. Ambiguous mentions still need clarification."),
         ]),
         field("Local repository path *", "path", repo.path, { required: true, maxlength: 2048, placeholder: "/absolute/path/to/repository" }),
+        field("Base branch", "base_branch", repo.base_branch, { maxlength: 200, placeholder: "For example, main or origin/main" }, "Starting branch for new branches and worktrees, not their upstream. Leave blank to use the default branch. Must be available locally when preparing work; saving does not fetch."),
         field("Run instructions", "run_instructions", repo.run_instructions, { rows: 3, maxlength: 8000 }, "How to run this repository and which existing runtime files it needs. Do not include credentials."),
         field("Tests / verification", "test_instructions", repo.test_instructions, { rows: 3, maxlength: 8000 }, "Commands, expected outputs and safety constraints for service, benchmark or pipeline work. Added to the Prompt; not run when saving."),
       ]);

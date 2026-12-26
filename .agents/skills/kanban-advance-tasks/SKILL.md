@@ -1,9 +1,13 @@
 ---
-name: kanban-state-progress
-description: 看板状态推进：梳理重要但不清晰、Blocked、Clarify、Align、Solve、Follow up、At Risk 的任务，提出方案、明确 pain/value、关键联系人和 stakeholder、deliverable/criteria，生成可直接使用的沟通草稿与状态推进建议。用于“推进看板状态”“梳理 attention”“找谁跟进”“把不清晰的 task 推起来”等请求；默认只读分析，不自动联系人员或修改看板。
+name: kanban-advance-tasks
+description: 看板任务推进（Advance Kanban Tasks）：为重要、担忧或受阻的任务提供具体推进建议，而不只是查看状态与进度。结合当前笔记、历史、父子任务和 stakeholder，建议下一步做什么、谁来做、联系谁、需要什么决定或证据，以及产出和验收条件；起草澄清方案与可直接使用的沟通文本。用于“看板任务推进”“给任务推进建议”“下一步怎么做”“找谁跟进”“把不清晰的 task 推起来”等请求；默认只读分析和未发送草稿，不自动联系人员、修改看板或启动 Agent。
 ---
 
-# 看板状态推进
+# 看板任务推进
+
+Recommend how to advance tasks, not merely report their state or progress: concrete
+next actions, decision and coordination options, evidence to obtain, and unsent communication
+drafts. Recommendations do not authorize execution or board changes.
 
 Turn important or worrying tasks into concrete progress: what to learn or decide, which
 option to pursue, whom to contact, what to ask for, what evidence to obtain, and when to
