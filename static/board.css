@@ -583,8 +583,8 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 .move-reference { margin-top: 8px; font-size: 12px; color: var(--muted); }
 .move-reference summary { cursor: pointer; }
 .move-subtask-fields { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
-.task-dialog { width: min(1020px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
-.task-dialog > .dialog-shell { position: relative; height: min(550px, calc(100dvh - 26px)); max-height: calc(100dvh - 26px); }
+.task-dialog { width: min(1280px, calc(100vw - 24px)); height: min(820px, calc(100dvh - 24px)); min-width: min(640px, calc(100vw - 24px)); min-height: min(420px, calc(100dvh - 24px)); max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: hidden; resize: both; }
+.task-dialog > .dialog-shell { position: relative; height: 100%; max-height: none; }
 .task-dialog .dialog-header { position: absolute; top: 8px; right: 8px; gap: 2px; padding: 0; z-index: 1; }
 .task-dialog .dialog-header .icon-button { width: 28px; height: 28px; }
 .detail-form { display: flex; flex: 1; flex-direction: column; gap: 10px; padding: 12px 16px; overflow: hidden; min-height: 0; }
@@ -715,7 +715,7 @@ dialog .choice-option { position: relative; display: inline-flex; cursor: pointe
 .question-head .field-hint { font-size: 11px; }
 .field-history-button { padding: 0; background: none; color: var(--faint); font-size: 10px; font-weight: 400; }
 .field-history-button:hover { color: var(--accent-dark); }
-.detail-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 16px; border-top: 1px solid var(--line); background: #fbfcf9; }
+.detail-footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 28px 5px 16px; border-top: 1px solid var(--line); background: #fbfcf9; }
 .detail-footer .dialog-actions { padding: 0; }
 .detail-footer .button { min-height: 30px; padding: 5px 10px; font-size: 12px; }
 .save-feedback { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 11px; color: var(--muted); }
@@ -792,7 +792,7 @@ dialog .choice-option { position: relative; display: inline-flex; cursor: pointe
   .detail-properties, .detail-checks { flex: none; overflow: visible; }
   .detail-checks { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; padding-top: 8px; }
   .detail-grid { gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .detail-footer { padding: 5px 14px; }
+  .detail-footer { padding: 5px 28px 5px 14px; }
   .save-feedback { flex-direction: column; align-items: flex-start; gap: 2px; }
   .review dl { grid-template-columns: 1fr; gap: 4px; }
   .review dd { margin-bottom: 8px; }

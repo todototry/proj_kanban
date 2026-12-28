@@ -78,6 +78,16 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   const retry = document.getElementById("retry-save");
   const closeButton = document.getElementById("detail-close");
   const doneButton = document.getElementById("detail-done");
+  const resetSize = document.getElementById("detail-reset-size");
+  const refreshResetSize = () => { resetSize.hidden = !dialog.style.width && !dialog.style.height; };
+  // Native resizing writes inline dimensions; no task data or save event changes.
+  new MutationObserver(refreshResetSize).observe(dialog, { attributes: true, attributeFilter: ["style"] });
+  refreshResetSize();
+  resetSize.addEventListener("click", () => {
+    dialog.style.removeProperty("width");
+    dialog.style.removeProperty("height");
+    refreshResetSize();
+  });
   closeButton.append(icon("x"));
   document.getElementById("detail-history").append(icon("history"));
   let session = null, taskId = null, closing = false, baseChecks = {};
@@ -476,6 +486,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       if (taskId === id) refreshChecks();
     }, onStatus: showStatus });
     dialog.showModal();
+    refreshResetSize();
     if (attention) focusAttention();
     else if (scope) { scopePanel.focus(); }
     else if (checkId || checks && (current.length || task.status === "backlog")) selectCheck(checkId || current[0]?.id || "pain");
@@ -490,7 +501,25 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   form.addEventListener("focusout", () => { if (session && !closing) { session.update(readForm(), { autosave: false }); session.save().catch(() => {}); } });
   form.addEventListener("keydown", (event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); close(); } });
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); close(); });
-  dialog.addEventListener("click", (event) => { if (event.target === dialog) close(); });
+  // Native resize grips also target the dialog. Only a click that starts and
+  // finishes on the backdrop may close it, never a resize release or drag-out.
+  let backdropStart = null;
+  const outsideDialog = (event) => {
+    const rect = dialog.getBoundingClientRect();
+    return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+  };
+  dialog.addEventListener("pointerdown", (event) => {
+    backdropStart = event.target === dialog && event.button === 0 && outsideDialog(event)
+      ? { x: event.clientX, y: event.clientY } : null;
+  });
+  dialog.addEventListener("pointercancel", () => { backdropStart = null; });
+  dialog.addEventListener("close", () => { backdropStart = null; });
+  dialog.addEventListener("click", (event) => {
+    const start = backdropStart;
+    backdropStart = null;
+    if (event.target === dialog && start && outsideDialog(event)
+      && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 5) close();
+  });
   closeButton.addEventListener("click", () => { close(); });
   doneButton.addEventListener("click", () => { close(); });
   retry.addEventListener("click", async () => { if (session) { session.update(readForm(), { autosave: false }); try { await session.save(); } catch { /* Status includes retry and keeps the draft visible. */ } } });

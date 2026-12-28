@@ -1366,6 +1366,77 @@ test("Real UI: At Risk card shortcuts, single attention filter and grouped histo
   }
 });
 
+test("Task detail resizes its content, keeps actions visible and resets without saving", async () => {
+  const dialog = document.getElementById("task-detail");
+  try {
+    await detail.open("b");
+    writes = [];
+    const resetSize = document.getElementById("detail-reset-size");
+    assert(resetSize.hidden, "Reset size is hidden at the default size");
+    const original = dialog.getBoundingClientRect();
+    equal(getComputedStyle(dialog).resize, "both");
+    assert(original.width <= innerWidth - 24 + 1 && original.height <= innerHeight - 24 + 1, "Default fits viewport");
+    if (innerWidth >= 1304) assert(original.width >= 1279, "Wider desktop default");
+    if (innerHeight >= 844) assert(original.height >= 819, "Taller desktop default");
+    const form = document.getElementById("detail-form"), draft = form.elements.description.value;
+    dialog.style.width = "700px";
+    dialog.style.height = "450px";
+    await pause(0);
+    assert(!resetSize.hidden, "Reset size appears after resizing");
+    const resized = dialog.getBoundingClientRect();
+    const shell = dialog.querySelector(".dialog-shell").getBoundingClientRect();
+    assert(Math.abs(shell.height - (resized.height - 2)) < 2, "Shell follows dialog height");
+    const footer = dialog.querySelector(".detail-footer").getBoundingClientRect();
+    assert(footer.bottom <= resized.bottom && footer.top > resized.top, "Save actions stay visible");
+    assert(await detail.close(), "Unchanged task closes");
+    await detail.open("b");
+    equal(dialog.style.height, "450px");
+    equal(dialog.style.width, "700px");
+    assert(!resetSize.hidden, "Reset size remains available when reopening a resized dialog");
+    document.getElementById("detail-reset-size").click();
+    equal(dialog.style.height, ""); equal(dialog.style.width, "");
+    assert(resetSize.hidden, "Reset size hides immediately after restoring the default");
+    assert(Math.abs(dialog.getBoundingClientRect().height - original.height) < 1, "Reset restores default height");
+    equal(form.elements.description.value, draft);
+    equal(writes, []);
+  } finally {
+    dialog.style.removeProperty("width"); dialog.style.removeProperty("height");
+    await detail.close();
+  }
+});
+
+test("Task detail resize releases never close it, but a genuine backdrop click does", async () => {
+  const dialog = document.getElementById("task-detail");
+  const pointer = (type, x, y, target = dialog) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }));
+  const click = (x, y) => dialog.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
+  try {
+    await detail.open("b");
+    writes = [];
+    const rect = dialog.getBoundingClientRect(), x = rect.right - 3, y = rect.bottom - 3;
+    pointer("pointerdown", x, y);
+    pointer("pointerup", x, y); click(x, y);
+    await pause(0);
+    assert(detail.isOpen, "Click on native resize grip stays open");
+    pointer("pointerdown", x, y);
+    pointer("pointerup", 2, 2); click(2, 2);
+    await pause(0);
+    assert(detail.isOpen, "Resize release outside dialog stays open");
+    pointer("pointerdown", rect.left + 30, rect.top + 30, dialog.querySelector(".detail-heading"));
+    pointer("pointerup", 2, 2); click(2, 2);
+    await pause(0);
+    assert(detail.isOpen, "Content drag-out stays open");
+    pointer("pointerdown", 2, 2);
+    pointer("pointercancel", 2, 2); click(2, 2);
+    await pause(0);
+    assert(detail.isOpen, "Canceled backdrop gesture stays open");
+    equal(writes, []);
+    pointer("pointerdown", 2, 2);
+    pointer("pointerup", 2, 2); click(2, 2);
+    await pause(20);
+    assert(!detail.isOpen, "Actual backdrop click still closes");
+  } finally { await detail.close(); }
+});
+
 test("At Risk remains selected and unchanged in every task-detail status", async () => {
   const original = structuredClone(store.state);
   try {
