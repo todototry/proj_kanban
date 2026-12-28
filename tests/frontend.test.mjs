@@ -11,7 +11,7 @@ import { ATTENTION_ACTIONS, attentionActionOf, attentionState } from "../static/
 
 test("attention choices include At Risk and preserve legacy concerns", () => {
   assert.deepEqual(ATTENTION_ACTIONS.map((item) => item.id), ["none", "clarify", "align", "solve", "follow_up", "at_risk"]);
-  assert.ok(ATTENTION_ACTIONS.every((item) => item.hint.split("\n").length === 2));
+  assert.ok(ATTENTION_ACTIONS.every((item) => !item.hint.includes("\n") && !/\p{Script=Han}/u.test(item.hint)));
   assert.equal(attentionActionOf("at-risk"), "at_risk");
   assert.equal(attentionActionOf("unclear"), "clarify");
   assert.equal(attentionActionOf("hindrance"), "follow_up");
@@ -63,23 +63,22 @@ test("check previews contain explanations and complete values, not history", () 
   assert.equal(checkPreview(QUESTIONS.defining[1], "").value, "Not answered");
 });
 
-test("definition check hints provide concise English and Chinese templates", () => {
+test("definition check hints are concise English-only templates", () => {
   const prompts = [
-    ["backlog", "pain", "Pain", "When [who]", "当[谁]处于[情境]时，需要[完成什么事]，但受阻于[障碍]，导致[负面影响]。"],
-    ["backlog", "value", "Value", "Help [who]", "帮助[谁]实现[期望变化]，带来[具体收益]。"],
-    ["defining", "scope", "Scope", "Address [main pain]", "本轮解决[主要痛点]，实现[关键价值]；不包括[范围外事项]。"],
-    ["defining", "deliverable", "Deliverable", "Provide [usable output]", "交付[可用成果]，供[谁]用于[具体用途]。"],
-    ["defining", "criteria", "Criteria", "Accept when", "当[可观察的证据]达到[约定标准]时，通过验收。"],
+    ["backlog", "pain", "Pain", "When [who]"],
+    ["backlog", "value", "Value", "Help [who]"],
+    ["defining", "scope", "Scope", "Address [main pain]"],
+    ["defining", "deliverable", "Deliverable", "Provide [usable output]"],
+    ["defining", "criteria", "Criteria", "Accept when"],
   ];
-  for (const [stage, id, label, englishPrefix, chinese] of prompts) {
+  for (const [stage, id, label, englishPrefix] of prompts) {
     const item = QUESTIONS[stage].find((item) => item.id === id);
-    const lines = item.hint.split("\n");
     assert.equal(item.label, label);
-    assert.equal(lines.length, 2);
-    assert.ok(lines[0].startsWith(englishPrefix));
-    assert.equal(lines[1], chinese);
+    assert.equal(item.hint, item.prompt);
+    assert.ok(item.hint.startsWith(englishPrefix));
+    assert.doesNotMatch(item.hint, /\p{Script=Han}/u);
     const preview = checkPreview(item, "Existing answer");
-    assert.ok(lines.every((line) => preview.tooltip.includes(line)));
+    assert.ok(preview.tooltip.includes(item.hint));
     assert.equal(preview.value, "Existing answer");
   }
 });
@@ -91,23 +90,20 @@ test("definition prompts use concise English templates matching their hints", ()
     assert.equal(item.prompt, prompt);
     assert.ok(prompt.length <= 120 && !prompt.includes("\n"));
     assert.doesNotMatch(prompt, /\p{Script=Han}/u);
-    assert.ok(item.hint.length > prompt.length);
+    assert.equal(item.hint, prompt);
+    assert.doesNotMatch(item.hint, /\p{Script=Han}/u);
     assert.ok(checkPreview(item, "Original answer").tooltip.includes(item.hint));
     assert.equal(checkPreview(item, "Original answer").value, "Original answer");
   }
 });
 
-test("every check tag has a short bilingual hint without changing field types or choices", () => {
+test("every check tag has a short English-only hint without changing field types or choices", () => {
   const items = Object.values(QUESTIONS).flat();
   assert.equal(items.length, 17);
   for (const item of items) {
-    const lines = item.hint.split("\n");
-    assert.equal(lines.length, 2, item.id);
-    assert.equal(lines[0], item.prompt, item.id);
-    assert.ok(lines[0].length <= 120, item.id);
-    assert.doesNotMatch(lines[0], /\p{Script=Han}/u);
-    assert.match(lines[1], /\p{Script=Han}/u);
-    assert.ok(lines[1].length <= 70, item.id);
+    assert.equal(item.hint, item.prompt, item.id);
+    assert.ok(item.hint.length <= 120, item.id);
+    assert.doesNotMatch(item.hint, /\p{Script=Han}/u);
     assert.ok(checkPreview(item, "Saved answer").tooltip.includes(item.hint));
   }
   assert.equal(QUESTIONS.blocked.find(item => item.id === "when").type, "date");

@@ -130,6 +130,45 @@
     </div>
   </dialog>
 
+  <dialog id="task-enrich-dialog" class="ai-enrich-dialog" aria-labelledby="task-enrich-title">
+    <div class="dialog-shell">
+      <header class="dialog-header"><div><h2 id="task-enrich-title">AI improve</h2></div><button id="task-enrich-close" class="icon-button" type="button" aria-label="Close AI improve">×</button></header>
+      <div class="dialog-body">
+        <p id="task-enrich-status" class="field-hint" role="status" aria-live="polite"></p>
+        <p id="task-enrich-error" class="form-error" role="alert" hidden></p>
+        <div id="task-enrich-setup" class="ai-setup" hidden><p id="task-enrich-setup-text" class="field-hint"></p></div>
+        <div id="task-enrich-questions" class="ai-questions" hidden></div>
+        <fieldset id="task-enrich-targets" class="ai-target-fieldset" hidden><legend>Fields to improve</legend><div id="task-enrich-target-grid" class="ai-target-grid"></div></fieldset>
+        <div id="task-enrich-preview" class="ai-preview" hidden>
+          <div id="task-enrich-summary" class="ai-summary" hidden></div>
+          <div id="task-enrich-single" class="ai-diff">
+            <div class="ai-side"><span class="field-hint">Current</span><div id="task-enrich-before" class="ai-before"></div></div>
+            <label class="ai-side"><span class="field-hint">Suggested</span><textarea id="task-enrich-after" rows="4"></textarea></label>
+          </div>
+          <div id="task-enrich-rows" class="ai-change-list" hidden></div>
+          <p id="task-enrich-warning" class="field-hint ai-previous" hidden></p>
+        </div>
+      </div>
+      <footer class="dialog-actions">
+        <button id="task-enrich-open-settings" class="button quiet" type="button" hidden>AI settings…</button>
+        <button id="task-enrich-regenerate" class="button secondary" type="button" hidden>Regenerate</button>
+        <button id="task-enrich-apply" class="button primary" type="button" hidden>Apply</button>
+        <button id="task-enrich-done" class="button secondary" type="button">Close</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="task-enrich-refine-dialog" class="ai-refine-dialog" aria-labelledby="task-enrich-refine-title">
+    <form id="task-enrich-refine-form" class="dialog-shell">
+      <header class="dialog-header"><div><h2 id="task-enrich-refine-title">Refine suggestion</h2><p id="task-enrich-refine-subtitle" class="field-hint"></p></div><button id="task-enrich-refine-close" class="icon-button" type="button" aria-label="Cancel refine">×</button></header>
+      <div class="dialog-body">
+        <label>Optimization instruction<textarea id="task-enrich-refine-text" rows="3" maxlength="1000" placeholder="e.g. shorter, focus on acceptance evidence, keep the owner"></textarea><span class="field-hint">Optional. The request starts from the current suggestion and changes only the targeted field.</span></label>
+        <p id="task-enrich-refine-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-actions"><button id="task-enrich-refine-cancel" class="button secondary" type="button">Cancel</button><button id="task-enrich-refine-submit" class="button primary" type="submit">Regenerate</button></footer>
+    </form>
+  </dialog>
+
   <dialog id="move-dialog" aria-labelledby="move-title" class="form-dialog">
     <form id="move-form" class="dialog-shell">
       <header class="dialog-header"><h2 id="move-title">Move task</h2><button class="icon-button" type="button" data-dismiss="move-dialog" aria-label="Cancel move">×</button></header>
@@ -165,8 +204,27 @@
   <dialog id="settings-dialog" aria-labelledby="settings-title" class="form-dialog">
     <form id="settings-form" class="dialog-shell">
       <header class="dialog-header"><h2 id="settings-title">A little guidance</h2><button class="icon-button" type="button" data-dismiss="settings-dialog" aria-label="Cancel settings">×</button></header>
-      <div class="dialog-body"><label>Stage questions<select name="gate_mode"><option value="required">Answer before moving forward</option><option value="hover">Optional guidance</option></select><span class="field-hint">Every status change still asks for your confirmation.</span></label><label>Daily bandwidth (hours)<input name="daily_bandwidth" type="number" min="0.01" max="24" step="any" required value="6"><span class="field-hint">Shared by Today tasks in all projects. Each entry still requires its own allocation.</span></label><label class="checkbox-field"><input name="plate_check" type="checkbox"> Check daily capacity</label><label class="checkbox-field"><input name="plate_force" type="checkbox"> Allow an explicit over-capacity choice</label><p class="dialog-note">Task data stays in this local folder. Nothing is sent to an external service.</p><p id="history-storage-status" class="dialog-note"></p><div class="settings-links"><button id="backup-button" class="button secondary" type="button">Create backup</button><a class="button quiet" href="/api/export" download>Export complete data</a><button id="migrate-history-button" class="button secondary" type="button">Separate history</button></div><label>Import complete data<input id="import-history-file" type="file" accept="application/json,.json"><span class="field-hint">Choose board-export.json. Import replaces the complete board and history after confirmation and backup; it does not merge.</span></label><p id="settings-error" class="form-error" role="alert" hidden></p><p id="backup-result" role="status"></p></div>
+      <div class="dialog-body"><label>Stage questions<select name="gate_mode"><option value="required">Answer before moving forward</option><option value="hover">Optional guidance</option></select><span class="field-hint">Every status change still asks for your confirmation.</span></label><label>Daily bandwidth (hours)<input name="daily_bandwidth" type="number" min="0.01" max="24" step="any" required value="6"><span class="field-hint">Shared by Today tasks in all projects. Each entry still requires its own allocation.</span></label><label class="checkbox-field"><input name="plate_check" type="checkbox"> Check daily capacity</label><label class="checkbox-field"><input name="plate_force" type="checkbox"> Allow an explicit over-capacity choice</label><p class="dialog-note">Task data stays in this local folder unless you explicitly use AI features. AI sends only the selected task draft and bounded related summaries to your configured local proxy, which may forward them to a remote provider. No prompt/output history is logged, and AI configuration is not included in board backups or exports.</p><p id="history-storage-status" class="dialog-note"></p><div class="settings-links"><button id="backup-button" class="button secondary" type="button">Create backup</button><a class="button quiet" href="/api/export" download>Export complete data</a><button id="migrate-history-button" class="button secondary" type="button">Separate history</button><button id="ai-settings-button" class="button secondary" type="button">AI settings…</button></div><label>Import complete data<input id="import-history-file" type="file" accept="application/json,.json"><span class="field-hint">Choose board-export.json. Import replaces the complete board and history after confirmation and backup; it does not merge.</span></label><p id="settings-error" class="form-error" role="alert" hidden></p><p id="backup-result" role="status"></p></div>
       <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="settings-dialog">Cancel</button><button class="button primary" type="submit">Save settings</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="ai-settings-dialog" class="ai-settings-dialog" aria-labelledby="ai-settings-title">
+    <form id="ai-settings-form" class="dialog-shell">
+      <header class="dialog-header"><div><h2 id="ai-settings-title">AI settings</h2><p class="field-hint">Optional local CC Switch proxy connection for task enrichment.</p></div><button class="icon-button" type="button" data-ai-settings-close aria-label="Close AI settings">×</button></header>
+      <div class="dialog-body">
+        <p class="dialog-note">Configure an explicitly running loopback proxy. Ports are never scanned, and no credential or provider table is imported from CC Switch.</p>
+        <div class="ai-settings-grid">
+          <label>Protocol<select name="protocol" required><option value="anthropic">Anthropic Messages</option><option value="openai_responses">OpenAI Responses</option><option value="openai_chat">OpenAI Chat Completions</option></select></label>
+          <label>Model<input name="model" maxlength="200" required placeholder="Model ID shown in CC Switch" autocomplete="off"></label>
+        </div>
+        <label>Loopback proxy base URL<input name="base_url" maxlength="2048" required placeholder="http://127.0.0.1:15721" autocomplete="off" spellcheck="false"><span class="field-hint">Only http(s) loopback IP addresses such as 127.0.0.1 or ::1 with an explicit port are accepted, optionally ending in /v1. Remote URLs, credentials in URLs, query strings and redirects are rejected.</span></label>
+        <p id="ai-auth-status" class="field-hint"></p>
+        <p id="ai-test-status" class="field-hint" role="status" aria-live="polite"></p>
+        <section class="ai-settings-privacy"><h3>Privacy and limits</h3><p class="field-hint">Generating sends the current unsaved task draft, selected target fields, bounded parent/direct-child summaries and optional guidance. It never sends history, unrelated tasks, repository content, stakeholder directories or AI credentials. A loopback proxy may forward requests to a remote supplier, which may incur cost. Closing the task detail cancels the client request; upstream cancellation is best effort. Prompt and output bodies are not logged by this board.</p></section>
+        <p id="ai-settings-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-ai-settings-close>Close</button><button id="ai-test-button" class="button secondary" type="button">Test connection</button><button class="button primary" type="submit">Save AI settings</button></footer>
     </form>
   </dialog>
 

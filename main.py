@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import json
 import copy
+import ipaddress
 import hashlib
 import os
 import subprocess
@@ -17,16 +20,17 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+import ai_settings
 import history_store
 import history_migration
 import json_store
 import orca_dispatch
+import task_enrichment
 
 ROOT = Path(__file__).resolve().parent
 DATA_PATH = ROOT / "data.json"
@@ -34,6 +38,7 @@ EXAMPLE = ROOT / "data.example.json"
 BACKUP_DIR = ROOT / "backups"
 INDEX = ROOT / "static" / "index.html"
 LOCK = threading.Lock()
+LOGGER = logging.getLogger("kanban.ai")
 MUTATION_REQUEST = ContextVar("mutation_request", default=None)
 
 DEFAULT_MEETING_TYPES = (
@@ -1460,12 +1465,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Project board", version="1.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+AI_SERVICE = task_enrichment.EnrichmentService()
 
 
 @app.middleware("http")
@@ -1520,6 +1520,125 @@ def ui_html() -> str:
 @app.get("/favicon.ico")
 def favicon() -> Response:
     return Response(status_code=204)
+
+
+def require_ai_request(request: Request) -> None:
+    """Reject cross-origin and non-loopback AI traffic before any work happens."""
+    host = request.headers.get("host", "")
+    try:
+        parsed_host = urlsplit("//" + host)
+        hostname = parsed_host.hostname
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail={"code": "forbidden_origin", "message": "AI requests are only accepted from this local board."}) from exc
+    local_host = hostname == "localhost"
+    if hostname and not local_host:
+        try:
+            local_host = ipaddress.ip_address(hostname).is_loopback
+        except ValueError:
+            local_host = False
+    if not local_host:
+        raise HTTPException(status_code=403, detail={"code": "forbidden_origin", "message": "AI requests are only accepted from this local board."})
+    origin = request.headers.get("origin")
+    if origin:
+        try:
+            parsed_origin = urlsplit(origin)
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail={"code": "forbidden_origin", "message": "Cross-origin AI requests are not allowed."}) from exc
+        if parsed_origin.scheme not in {"http", "https"} or parsed_origin.netloc.lower() != host.lower():
+            raise HTTPException(status_code=403, detail={"code": "forbidden_origin", "message": "Cross-origin AI requests are not allowed."})
+    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        raise HTTPException(status_code=403, detail={"code": "forbidden_origin", "message": "Cross-origin AI requests are not allowed."})
+
+
+def ai_failure(error: task_enrichment.AiError) -> HTTPException:
+    LOGGER.warning("AI request failed: code=%s status=%s", error.code, error.status_code)
+    return HTTPException(status_code=error.status_code, detail=error.detail())
+
+
+def ai_projection() -> dict:
+    return {
+        **ai_settings.public_settings(),
+        "schema_version": task_enrichment.SCHEMA_VERSION,
+        "prompt_version": task_enrichment.PROMPT_VERSION,
+        "field_contract": task_enrichment.field_contract(),
+        "stage_defaults": {stage: task_enrichment.default_targets(stage) for stage in task_enrichment.STAGES},
+    }
+
+
+@app.get("/api/ai/settings")
+def ai_get_settings(request: Request) -> dict:
+    require_ai_request(request)
+    return ai_projection()
+
+
+@app.put("/api/ai/settings")
+def ai_put_settings(request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    if not isinstance(body, dict) or set(body) != {"protocol", "base_url", "model"}:
+        raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Provide protocol, base_url and model only. Credentials stay in the server environment."})
+    try:
+        ai_settings.save_settings(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": str(exc)}) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail={"code": "invalid_configuration", "message": "AI settings could not be saved to the private config file."}) from exc
+    return ai_projection()
+
+
+async def await_ai_request(request: Request, coroutine):
+    """Cancel the upstream call when the browser closes the popup, releasing busy promptly."""
+    task = asyncio.create_task(coroutine)
+    try:
+        while True:
+            done, _pending = await asyncio.wait({task}, timeout=0.05)
+            if task in done:
+                return task.result()
+            if await request.is_disconnected():
+                task.cancel()
+                try:
+                    await task
+                except BaseException:
+                    pass
+                raise HTTPException(status_code=499, detail={"code": "cancelled", "message": "The AI request was cancelled."})
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except BaseException:
+                pass
+
+
+@app.post("/api/ai/test")
+async def ai_test_connection(request: Request, body: dict | None = Body(default=None)) -> dict:
+    require_ai_request(request)
+    candidate = None
+    if body is not None:
+        if not isinstance(body, dict) or set(body) != {"protocol", "base_url", "model"}:
+            raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Provide protocol, base_url and model only. Credentials stay in the server environment."})
+        candidate = body
+    try:
+        return await await_ai_request(request, AI_SERVICE.test_connection(candidate))
+    except task_enrichment.AiError as exc:
+        raise ai_failure(exc) from exc
+
+
+@app.post("/api/ai/field-improve")
+async def ai_field_improve(request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    try:
+        return await await_ai_request(request, AI_SERVICE.improve(body))
+    except task_enrichment.AiError as exc:
+        raise ai_failure(exc) from exc
+
+
+@app.post("/api/ai/task-improve")
+async def ai_task_improve(request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    try:
+        return await await_ai_request(request, AI_SERVICE.improve_task(body))
+    except task_enrichment.AiError as exc:
+        raise ai_failure(exc) from exc
 
 
 @app.get("/api/health")

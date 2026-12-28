@@ -6,6 +6,7 @@ import { createScopePanel } from "./scope-panel.mjs";
 import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from "./scope.mjs";
 import { associations } from "./schedule.mjs";
 import { createCollaborationEditor } from "./collaboration-editor.mjs";
+import { createTaskEnrichPopup } from "./task-enrich.mjs";
 
 const clone = (value) => structuredClone(value);
 const keyOf = (value) => JSON.stringify(value);
@@ -71,7 +72,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {} }) {
+export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, aiLoadSettings = undefined, aiGenerate = undefined }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -92,6 +93,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   document.getElementById("detail-history").append(icon("history"));
   let session = null, taskId = null, closing = false, baseChecks = {};
   let editedChecks = new Set();
+  let enrichPanel = null, detailGeneration = 0, aiApplying = false;
   let selectCheck = () => {}, refreshChecks = () => {}, refreshHistory = () => {};
   let scopePanel = null;
   let collaborationEditor = null;
@@ -123,7 +125,8 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   }
   async function close({ restoreFocus = true } = {}) {
     if (!dialog.open) return true;
-    if (creatingChild || decidingScope || managingCatalog || collaborationEditor?.busy) return false;
+    if (creatingChild || decidingScope || managingCatalog || collaborationEditor?.busy || aiApplying) return false;
+    enrichPanel?.cancelGeneration();
     if (closing) return false;
     if (!form.reportValidity()) return false;
     closing = true;
@@ -136,6 +139,8 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       if (!await commit()) return false;
       const id = taskId;
       session.dispose(); session = null; taskId = null;
+      enrichPanel?.dispose(); enrichPanel = null;
+      detailGeneration += 1;
       dialog.close();
       if (restoreFocus) {
         const discussion = document.querySelector(`#discussion-workspace:not([hidden]) [data-discussion-task-id="${CSS.escape(id)}"]`);
@@ -150,7 +155,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   }
   async function afterClose(action) { const id = taskId; if (await close({ restoreFocus: false })) await action(id); }
   async function manageCollaboration(projectId, action) {
-    if (managingCatalog || closing || creatingChild || decidingScope) return;
+    if (managingCatalog || closing || creatingChild || decidingScope || aiApplying) return;
     managingCatalog = true;
     try { if (await commit()) await action(projectId); }
     finally { managingCatalog = false; }
@@ -165,20 +170,38 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
 
   const focusAttention = () => { const input = form.querySelector('[name="attention_note"]'); input?.focus({ preventScroll: true }); input?.closest(".detail-attention-group")?.scrollIntoView({ block: "nearest" }); };
   async function open(id, { checks = false, checkId = null, scope = false, attention = false } = {}) {
-    if (creatingChild || decidingScope || managingCatalog) return;
+    if (creatingChild || decidingScope || managingCatalog || aiApplying) return;
     if (taskId === id && dialog.open) { if (attention) focusAttention(); else if (scope) { scopePanel?.focus(); } else if (checkId) selectCheck(checkId); else form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus(); return; }
     if (dialog.open && !await close({ restoreFocus: false })) return;
     const task = store.task(id);
     if (!task) return;
     taskId = id;
+    detailGeneration += 1;
+    const panelGeneration = detailGeneration;
+    enrichPanel?.dispose(); enrichPanel = null;
+    aiApplying = false;
     const initial = taskPayload(task);
     initial.agreement_note = alignmentNote(task);
     baseChecks = initial.checks;
     editedChecks = new Set();
     scopePanel = null;
     collaborationEditor = null;
+    let openEnrichPanel = () => {};
+    const fieldAiButton = (field, label) => {
+      const button = el("button", { type: "button", class: "field-ai-button", "data-ai-field": field, "aria-label": `AI improve ${label}`, title: `AI improve ${label}` }, ["✨"]);
+      button.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); openEnrichPanel(field); });
+      return button;
+    };
     form.replaceChildren();
-    form.append(el("div", { class: "detail-heading" }, [el("textarea", { class: "detail-title-input", name: "title", rows: 1, maxlength: 200, required: true, "aria-label": "Task title" }, [initial.title]), el("span", { class: "detail-status", "data-current-status": task.status }, [el("span", { class: `status-dot ${task.status}`, "aria-hidden": "true" }), stageName(task.status)])]));
+    const titleAiButton = fieldAiButton("title", "Title");
+    const aiImproveButton = el("button", { type: "button", class: "button quiet detail-ai-button", "aria-haspopup": "dialog", title: "AI improve task" }, [el("span", { "aria-hidden": "true" }, ["✨"]), " AI improve task"]);
+    const detailHeading = el("div", { class: "detail-heading" }, [
+      el("textarea", { class: "detail-title-input", name: "title", rows: 1, maxlength: 200, required: true, "aria-label": "Task title" }, [initial.title]),
+      titleAiButton,
+      el("span", { class: "detail-status", "data-current-status": task.status }, [el("span", { class: `status-dot ${task.status}`, "aria-hidden": "true" }), stageName(task.status)]),
+      aiImproveButton,
+    ]);
+    form.append(detailHeading);
     const completionButton = (child) => {
       if (child.status === "archived" || !transitionAllowed(child.status, "delivering", store.workflow) && child.status !== "delivering") return null;
       const reopen = child.status === "delivering";
@@ -234,7 +257,11 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     const attentionChoices = choiceField("Attention", "attention_action", ATTENTION_ACTIONS, initial.attention_action, { groupLabel: "Attention" });
     const noteInput = el("textarea", { id: "detail-attention-note", name: "attention_note", rows: 2, maxlength: 500, "aria-label": "Attention note" }, [initial.attention_note]);
     const attentionNote = el("div", { class: "detail-wide-field" }, [
-      el("div", { class: "attention-note-heading" }, [el("label", { for: "detail-attention-note" }, ["Attention note"]), attentionHistory]),
+      el("div", { class: "attention-note-heading" }, [
+        el("label", { for: "detail-attention-note" }, ["Attention note"]),
+        fieldAiButton("attention_note", "Attention note"),
+        attentionHistory,
+      ]),
       noteInput,
     ]);
     const attentionGroup = el("section", { class: "detail-attention-group", "aria-label": "Task attention" }, [attentionChoices, attentionNote]);
@@ -267,7 +294,11 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       if (session) { session.update(readForm(), { autosave: false }); session.save().catch(() => {}); }
     } });
     properties.append(collaborationEditor.node);
-    properties.append(el("label", {}, ["Notes", el("textarea", { name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description])]));
+    const descriptionInput = el("textarea", { id: "detail-description", name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description]);
+    properties.append(el("div", { class: "detail-wide-field detail-description-field" }, [
+      el("div", { class: "attention-note-heading" }, [el("label", { for: "detail-description" }, ["Notes"]), fieldAiButton("description", "Description")]),
+      descriptionInput,
+    ]));
     const definitionIds = new Set(["pain", "value", ...AGREEMENT_FIELDS]);
     const current = questionsFor(task.status, store.workflow).filter((item) => !definitionIds.has(item.id));
     const currentFields = new Map();
@@ -301,7 +332,8 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
         input.setAttribute("aria-describedby", hint.id);
         input.setAttribute("aria-required", String(detailCheckRequirement(item.id, task, store.workflow).kind === "required"));
       }
-      return el("div", { class: `current-check${definition ? " definition-check" : ""}` }, [el("div", { class: "current-check-row" }, [button, field])]);
+      const aiButton = !item.options && item.type !== "date" ? fieldAiButton(`checks.${item.id}`, item.label) : null;
+      return el("div", { class: `current-check${definition ? " definition-check" : ""}` }, [el("div", { class: "current-check-row" }, [button, field, aiButton])]);
     };
     const definition = el("section", { class: "task-definition detail-section", "aria-label": "Task definition" }, [
       el("h3", {}, ["Task definition"]),
@@ -314,6 +346,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     let alignmentAttemptKey = null, alignmentAttemptId = null;
     scopePanel = createScopePanel({ task, readAgreement: () => readForm().checks, onHistoryOpen: commit,
       onLoadHistory: store.history ? () => store.history({ entity_type: "task", entity_id: id }) : null, onOperation: async (note) => {
+      if (aiApplying) throw new Error("Wait for the AI apply to finish before recording alignment.");
       decidingScope = true;
       form.inert = true;
       form.setAttribute("aria-busy", "true");
@@ -355,7 +388,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       }));
     };
     const addChild = async () => {
-      if (creatingChild) return;
+      if (creatingChild || aiApplying) return;
       const title = childInput.value.trim();
       if (!title) { childInput.focus(); return; }
       creatingChild = true; childInput.disabled = true; childError.hidden = true;
@@ -464,7 +497,9 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       for (const [key, { button }] of previews) button.setAttribute("aria-expanded", String(key === field));
       const historyList = el("div", { class: "check-history" });
       editor.setAttribute("aria-label", `${selected.item.label} ${selected.isCurrent ? "history" : "edit and history"}`);
-      editor.replaceChildren(...(selected.isCurrent ? [] : [detailQuestionField(selected.item, baseChecks[field] || "")]), historyList);
+      const editorAi = !selected.isCurrent && !selected.item.options && selected.item.type !== "date"
+        ? el("div", { class: "check-editor-ai" }, [fieldAiButton(`checks.${selected.item.id}`, selected.item.label)]) : null;
+      editor.replaceChildren(...(selected.isCurrent ? [] : [detailQuestionField(selected.item, baseChecks[field] || ""), ...(editorAi ? [editorAi] : [])]), historyList);
       editor.querySelector(".question-head, .choice-label")?.classList.add("sr-only");
       editor.querySelector("[data-check]")?.setAttribute("data-tooltip", selected.button.dataset.previewHint);
       // Keep the chip row intact; the Other panel spans the whole stage below it.
@@ -480,11 +515,104 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       commit().then(saved => { if (saved && taskId === id) refreshHistory(); });
     };
     refreshChecks();
+    const readEnrichFields = (fieldIds = []) => {
+      const data = readForm();
+      const values = {};
+      for (const fieldId of fieldIds) {
+        if (fieldId === "title") values[fieldId] = data.title;
+        else if (fieldId === "description") values[fieldId] = data.description;
+        else if (fieldId === "attention_note") values[fieldId] = data.attention_note;
+        else if (fieldId.startsWith("checks.")) values[fieldId] = data.checks[fieldId.slice("checks.".length)] ?? "";
+      }
+      return values;
+    };
+    const getRelated = () => {
+      const related = [];
+      const currentTask = store.task(id);
+      if (currentTask?.parent_id) {
+        const parent = store.task(currentTask.parent_id);
+        if (parent) related.push({ title: parent.title, status: parent.status, relation: "parent" });
+      }
+      for (const candidate of planningProject?.tasks || []) {
+        if (candidate.parent_id === id) related.push({ title: candidate.title, status: candidate.status, relation: "child" });
+      }
+      return related;
+    };
+    const applyEnrichment = async (updates, expected) => {
+      if (aiApplying || closing || !session || !dialog.open || taskId !== id || detailGeneration !== panelGeneration) {
+        throw new Error("This task is no longer active. Reopen it to apply suggestions.");
+      }
+      const current = readEnrichFields(Object.keys(updates));
+      for (const [field, before] of Object.entries(expected)) {
+        if ((current[field] ?? "") !== (before ?? "")) {
+          throw new Error("A selected field changed after generation. Regenerate before applying it.");
+        }
+      }
+      aiApplying = true;
+      try {
+        for (const [field, value] of Object.entries(updates)) {
+          if (field === "title") form.elements.title.value = value;
+          else if (field === "description") form.elements.description.value = value;
+          else if (field === "attention_note") form.elements.attention_note.value = value;
+          else if (field.startsWith("checks.")) {
+            const checkId = field.slice("checks.".length);
+            for (const input of form.querySelectorAll(`[data-check="${CSS.escape(checkId)}"]`)) {
+              if (input.type === "radio") continue;
+              input.value = value;
+            }
+            baseChecks[checkId] = value;
+            editedChecks.add(checkId);
+          }
+        }
+        session.update(readForm(), { autosave: false });
+        refreshChecks();
+        try {
+          await session.save();
+        } catch (error) {
+          const wrapped = new Error(error?.message || "Saving failed.");
+          wrapped.valuesApplied = true;
+          throw wrapped;
+        }
+        if (taskId === id) refreshHistory();
+      } finally {
+        aiApplying = false;
+      }
+    };
     session = createSaveSession({ initial, persist: async (payload, request) => {
       await store.mutate(`/api/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: payload, mutationId: request.mutationId });
       if (taskId === id) refreshHistory();
       if (taskId === id) refreshChecks();
     }, onStatus: showStatus });
+    enrichPanel = createTaskEnrichPopup({
+      taskId: id,
+      projectTitle: planningProject?.name || "",
+      getContext: () => {
+        const data = readForm();
+        return {
+          status: task.status,
+          title: data.title,
+          description: data.description,
+          attention_action: data.attention_action,
+          attention_note: data.attention_note,
+          checks: data.checks,
+        };
+      },
+      getRelated,
+      applyFields: applyEnrichment,
+      isActive: () => dialog.open && !closing && taskId === id && detailGeneration === panelGeneration,
+      openAiSettings: () => onOpenAiSettings(),
+      loadSettings: aiLoadSettings,
+      generateField: aiGenerate,
+      generateTask: aiGenerate,
+    });
+    openEnrichPanel = (field) => {
+      if (aiApplying || !enrichPanel || !field) return;
+      enrichPanel.openField(field);
+    };
+    aiImproveButton.addEventListener("click", () => {
+      if (aiApplying || !enrichPanel) return;
+      enrichPanel.openTask();
+    });
     dialog.showModal();
     refreshResetSize();
     if (attention) focusAttention();
@@ -525,5 +653,5 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   retry.addEventListener("click", async () => { if (session) { session.update(readForm(), { autosave: false }); try { await session.save(); } catch { /* Status includes retry and keeps the draft visible. */ } } });
   document.getElementById("detail-history").addEventListener("click", () => { history(); });
   window.addEventListener("beforeunload", (event) => { if (session?.dirty || session?.pending) { event.preventDefault(); event.returnValue = ""; } });
-  return { open, close, refreshCollaboration, get isOpen() { return dialog.open; }, get dirty() { return Boolean(session?.dirty); } };
+  return { open, close, refreshCollaboration, refreshAi: () => (dialog.open ? enrichPanel?.refreshSettings() : Promise.resolve()), get isOpen() { return dialog.open; }, get dirty() { return Boolean(session?.dirty); } };
 }

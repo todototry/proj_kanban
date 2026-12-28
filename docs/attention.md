@@ -13,13 +13,13 @@ Attention has six mutually exclusive categories and one note explaining the conc
 | Follow up | Obtain external input | Follow up with [who] for [needed input]. |
 | At Risk | Delivery timing or acceptance is threatened | [risk] may affect [due date or acceptance goal]; respond with [next action]. |
 
-Every template has a concise Chinese counterpart. Solve is a pending action, not a resolved state. Follow up need not mean Blocked. If several categories apply, choose the current main concern and describe other work in the note. At Risk is a regular selectable category, not a second flag or an unspecified action.
+UI guidance and hover/focus explanations are English-only. Solve is a pending action, not a resolved state. Follow up need not mean Blocked. If several categories apply, choose the current main concern and describe other work in the note. At Risk is a regular selectable category, not a second flag or an unspecified action.
 
 There is no Delivery risk checkbox, independent risk field or risk filter. Changing the category never clears note content. Existing schedule indicators remain independent of Attention. The In progress Risk check remains execution-review evidence rather than another attention category.
 
 ## Detail and navigation
 
-- The Attention group contains six native choices and one Attention note textarea. All input/textarea placeholders are English-only; empty Attention notes show the category's English template, including risk and response for At Risk. Tag hover/focus explanations retain both English and Chinese. Guidance is never inserted as saved text and existing Chinese answers are never modified.
+- The Attention group contains six native choices and one Attention note textarea. All input/textarea placeholders are English-only; empty Attention notes show the category's English template, including risk and response for At Risk. Tag hover/focus explanations use English only. Guidance is never inserted as saved text and existing Chinese answers are never modified.
 - Attention categories stay on one compact row (horizontally scrollable on narrow screens). Attention and Attention note share one history icon at the far right of the Attention note heading. It opens the existing task-history dialog showing only category and note changes, including the old `stress_type` / `block_reason` aliases. Stress scores, retired risk flags and other fields are excluded from this view but remain in full task history. Opening history first commits this editing session's net changes. A failed save keeps the draft and prevents history navigation.
 - Card tags and note previews are keyboard-accessible buttons that open task details and focus the Attention note. Hover/focus retains complete explanations and values. At Risk is visible as a muted red tag in all statuses, including task thumbnails in Board, Today and Gantt. None does not add a card tag; a note still provides a shortcut.
 - The single Attention filter includes At Risk across Board, Today, Gantt and communication views, combines with other filters and preserves matching children's parent context.
@@ -41,7 +41,7 @@ The retired `delivery_risk` field is removed on load. True merges into At Risk, 
 
 ## Verification and delivery
 
-Verification covers migration/backup bytes, alias precedence, incompatible legacy values, retired risk folding/removal, partial updates, invalid inputs, failed atomic writes and retries, net-session logs, untouched detail sessions, English-only placeholders with bilingual tag hints, all six statuses, At Risk thumbnails, note/history shortcuts, quiet None cards and the single Attention filter.
+Verification covers migration/backup bytes, alias precedence, incompatible legacy values, retired risk folding/removal, partial updates, invalid inputs, failed atomic writes and retries, net-session logs, untouched detail sessions, English-only placeholders and tag hints, all six statuses, At Risk thumbnails, note/history shortcuts, quiet None cards and the single Attention filter.
 
 - Current six-category revision: 207 backend tests, 118 frontend tests and 114/114 isolated browser regressions passed, including the real application/API At Risk filter, thumbnail shortcut and grouped-history scenario. Migration tests also cover unknown old categories, merging/removing the intermediate risk flag, idempotency and preserved pre-migration backup bytes.
 - During verification, the new ASGI tests reused the existing isolated client rather than adding an HTTP dependency. Byte-atomicity fixtures were upgraded to the canonical schema so migrations are tested separately from rejected edits. Browser regressions caught an untouched-session write caused by payload property order; matching the opening snapshot order fixed it without changing log semantics.

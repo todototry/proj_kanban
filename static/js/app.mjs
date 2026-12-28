@@ -15,6 +15,7 @@ import { createCatalogManager } from "./catalog-manager.mjs";
 import { createSubtaskMove } from "./subtask-move.mjs";
 import { createProjectSettings } from "./project-settings.mjs";
 import { createDispatch } from "./dispatch.mjs";
+import { createAiSettings } from "./ai-settings.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -66,9 +67,11 @@ const board = createBoard({ board: $("board"), todayList: $("today-list"), today
   if (view === "gantt") { view = "board"; remember("proj_kanban_view", view); }
   reveal(parent.status);
 }, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onMove: openMove, onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
-const detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
+let detail;
+const aiSettings = createAiSettings({ onChange: () => detail?.refreshAi?.() });
+detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
   currentId = projectId; view = "gantt"; remember("proj_kanban_view", view); render(); gantt.openMilestone(milestoneId);
-}), onManageStakeholders: (projectId) => catalogs.open(projectId, "stakeholders"), onManageMeetings: (projectId) => catalogs.open(projectId, "scenes") });
+}), onManageStakeholders: (projectId) => catalogs.open(projectId, "stakeholders"), onManageMeetings: (projectId) => catalogs.open(projectId, "scenes"), onOpenAiSettings: () => aiSettings.open() });
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
 const catalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 const projectSettings = createProjectSettings({ store });
@@ -544,6 +547,7 @@ $("archive-icon").append(icon("archive", 14));
 $("new-project-button").addEventListener("click", () => openCreate("project"));
 $("open-settings").replaceChildren(icon("settings"));
 $("open-settings").addEventListener("click", openSettings);
+$("ai-settings-button").addEventListener("click", () => { const dialog = $("settings-dialog"); if (dialog.open) dialog.close(); aiSettings.open(); });
 $("project-menu-button").replaceChildren(icon("more"));
 $("project-menu-button").addEventListener("click", (event) => menu.open(event.currentTarget, [
   { label: "Project settings", icon: "settings", run: () => projectSettings.open(currentId), onError: notify },
