@@ -28,3 +28,5 @@ backups/
 # Never expose credential files through the Markdown whitelist.
 /docs/sdlc/**/.env*
 # END AI-NATIVE-DEV SDLC OUTPUTS
+
+.worktrees/
