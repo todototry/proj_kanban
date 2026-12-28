@@ -72,6 +72,7 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
     $("ai-test-button").disabled = true;
     try {
       const next = await request.load();
+      projection = next;
       if (!dialog.open) return;
       if (form.dataset.edited !== "true") populate(next);
       else { projection = next; renderStatus(); }
@@ -112,6 +113,7 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
       const result = await request.test(candidate());
       if (result.saved_profile) {
         const next = await request.load();
+        projection = next;
         if (dialog.open) { projection = next; renderStatus(); }
         onChange(next);
         $("ai-test-status").textContent = `Tested at ${result.tested_at}. Connection works and the saved profile is verified.`;

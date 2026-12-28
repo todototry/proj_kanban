@@ -547,6 +547,7 @@ $("archive-icon").append(icon("archive", 14));
 $("new-project-button").addEventListener("click", () => openCreate("project"));
 $("open-settings").replaceChildren(icon("settings"));
 $("open-settings").addEventListener("click", openSettings);
+$("open-ai-settings").addEventListener("click", () => aiSettings.open());
 $("ai-settings-button").addEventListener("click", () => { const dialog = $("settings-dialog"); if (dialog.open) dialog.close(); aiSettings.open(); });
 $("project-menu-button").replaceChildren(icon("more"));
 $("project-menu-button").addEventListener("click", (event) => menu.open(event.currentTarget, [

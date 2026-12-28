@@ -24,6 +24,7 @@
       <div id="project-tabs" class="project-tabs"></div>
       <button id="new-project-button" class="button quiet new-project" type="button">＋ New project</button>
       <button id="project-menu-button" class="icon-button" type="button" aria-label="Project actions" aria-haspopup="menu" aria-expanded="false" title="Project actions"></button>
+      <button id="open-ai-settings" type="button" class="icon-button ai-status-button" aria-label="AI settings" aria-haspopup="dialog" aria-controls="ai-settings-dialog" title="AI settings">✨</button>
       <button id="open-settings" type="button" class="icon-button" aria-label="Settings" title="Settings"></button>
     </nav>
 
@@ -204,7 +205,26 @@
   <dialog id="settings-dialog" aria-labelledby="settings-title" class="form-dialog">
     <form id="settings-form" class="dialog-shell">
       <header class="dialog-header"><h2 id="settings-title">A little guidance</h2><button class="icon-button" type="button" data-dismiss="settings-dialog" aria-label="Cancel settings">×</button></header>
-      <div class="dialog-body"><label>Stage questions<select name="gate_mode"><option value="required">Answer before moving forward</option><option value="hover">Optional guidance</option></select><span class="field-hint">Every status change still asks for your confirmation.</span></label><label>Daily bandwidth (hours)<input name="daily_bandwidth" type="number" min="0.01" max="24" step="any" required value="6"><span class="field-hint">Shared by Today tasks in all projects. Each entry still requires its own allocation.</span></label><label class="checkbox-field"><input name="plate_check" type="checkbox"> Check daily capacity</label><label class="checkbox-field"><input name="plate_force" type="checkbox"> Allow an explicit over-capacity choice</label><p class="dialog-note">Task data stays in this local folder unless you explicitly use AI features. AI sends only the selected task draft and bounded related summaries to your configured local proxy, which may forward them to a remote provider. No prompt/output history is logged, and AI configuration is not included in board backups or exports.</p><p id="history-storage-status" class="dialog-note"></p><div class="settings-links"><button id="backup-button" class="button secondary" type="button">Create backup</button><a class="button quiet" href="/api/export" download>Export complete data</a><button id="migrate-history-button" class="button secondary" type="button">Separate history</button><button id="ai-settings-button" class="button secondary" type="button">AI settings…</button></div><label>Import complete data<input id="import-history-file" type="file" accept="application/json,.json"><span class="field-hint">Choose board-export.json. Import replaces the complete board and history after confirmation and backup; it does not merge.</span></label><p id="settings-error" class="form-error" role="alert" hidden></p><p id="backup-result" role="status"></p></div>
+      <div class="dialog-body">
+        <label>Stage questions<select name="gate_mode"><option value="required">Answer before moving forward</option><option value="hover">Optional guidance</option></select><span class="field-hint">Every status change still asks for your confirmation.</span></label>
+        <label>Daily bandwidth (hours)<input name="daily_bandwidth" type="number" min="0.01" max="24" step="any" required value="6"><span class="field-hint">Shared by Today tasks in all projects. Each entry still requires its own allocation.</span></label>
+        <label class="checkbox-field"><input name="plate_check" type="checkbox"> Check daily capacity</label>
+        <label class="checkbox-field"><input name="plate_force" type="checkbox"> Allow an explicit over-capacity choice</label>
+        <section class="settings-section" aria-labelledby="settings-ai-title">
+          <h3 id="settings-ai-title">AI assistance</h3>
+          <button id="ai-settings-button" class="button secondary" type="button">AI settings…</button>
+          <p class="field-hint">Also available from ✨ in the top bar.</p>
+          <p class="dialog-note">Task data stays in this local folder unless you explicitly use AI features. AI sends only the selected task draft and bounded related summaries to your configured local proxy, which may forward them to a remote provider. No prompt/output history is logged, and AI configuration is not included in board backups or exports.</p>
+        </section>
+        <section class="settings-section" aria-labelledby="settings-data-title">
+          <h3 id="settings-data-title">Data management</h3>
+          <p id="history-storage-status" class="dialog-note"></p>
+          <div class="settings-links"><button id="backup-button" class="button secondary" type="button">Create backup</button><a class="button quiet" href="/api/export" download>Export complete data</a><button id="migrate-history-button" class="button secondary" type="button">Separate history</button></div>
+          <label>Import complete data<input id="import-history-file" type="file" accept="application/json,.json"><span class="field-hint">Choose board-export.json. Import replaces the complete board and history after confirmation and backup; it does not merge.</span></label>
+          <p id="backup-result" role="status"></p>
+        </section>
+        <p id="settings-error" class="form-error" role="alert" hidden></p>
+      </div>
       <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="settings-dialog">Cancel</button><button class="button primary" type="submit">Save settings</button></footer>
     </form>
   </dialog>

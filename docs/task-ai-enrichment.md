@@ -8,12 +8,18 @@ history files remain local; AI configuration is kept in a separate private file.
 
 1. Start the local proxy in CC Switch (or another local proxy) and confirm its protocol, base URL,
    port and model ID. The board never scans ports or reads CC Switch credential/provider tables.
-2. Open **Settings** (top-right gear) → **AI settings…**.
+2. Click **✨** in the top bar. **Settings** (top-right gear) → **AI assistance** →
+   **AI settings…** remains an alternative, separate from data management. The top-bar icon is
+   only an entry point; configuration status, errors and connection testing stay inside the dialog.
+   Verification means the saved profile passed its last test, not that the proxy is continuously online.
 3. Choose Anthropic Messages, OpenAI Responses or OpenAI Chat Completions, enter a loopback base
    URL such as `http://127.0.0.1:15721` (optionally ending in `/v1`) and the model ID.
 4. **Save AI settings**, then **Test connection**. The test uses a synthetic prompt only and does
    not send task text. Generation stays disabled until the saved profile matches a successful test.
    Changing the protocol, base URL or model clears the verified state until you test again.
+   Clicking a task's ✨ entry with an unconfigured or unverified profile opens AI settings
+   directly, preserving the task draft and improvement popup underneath. A successful saved-profile
+   test resumes improvement in that popup.
 5. If your proxy requires a key, set `KANBAN_AI_API_KEY` in the server process environment before
    starting `./start.sh`. The key is never entered, stored or returned by the browser. Do not put
    credentials in the base URL or create `.env*` files in this repository.

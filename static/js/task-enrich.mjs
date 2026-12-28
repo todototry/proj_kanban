@@ -106,8 +106,8 @@ export function createTaskEnrichPopup({
     if (!settingsLoaded) return "Loading AI settings…";
     if (!projection) return "AI settings could not be loaded. Open AI settings and try again.";
     if (projection.config_error && !projection.configured) return projection.config_error;
-    if (!projection.configured) return "AI is not configured yet. Add and test a loopback profile in Settings → AI.";
-    if (!projection.verified) return "The saved AI profile is not verified. Test connection in Settings → AI before generating.";
+    if (!projection.configured) return "AI is not configured yet. Click ✨ in the top bar to add and test a local proxy.";
+    if (!projection.verified) return "The saved AI profile is not verified. Open AI settings and test connection before generating.";
     return "";
   }
 
@@ -342,7 +342,7 @@ export function createTaskEnrichPopup({
     }
   }
 
-  async function loadSettingsAndMaybeGenerate({ autoGenerate = true } = {}) {
+  async function loadSettingsAndMaybeGenerate({ autoGenerate = true, guideSetup = false } = {}) {
     state = "loading"; errorMessage = ""; notice = "";
     render();
     try {
@@ -358,7 +358,10 @@ export function createTaskEnrichPopup({
     if (disposed || !dialog.open) return;
     if (mode === "task" && !targetsInitialized) initializeTargets();
     if (autoGenerate && projection?.configured && projection.verified) await runImprovement();
-    else { state = "idle"; render(); }
+    else {
+      state = "idle"; render();
+      if (guideSetup && setupProblem()) openAiSettings();
+    }
   }
 
   async function refreshSettings() {
@@ -580,7 +583,7 @@ export function createTaskEnrichPopup({
     if (!dialog.open) dialog.showModal();
     await new Promise((resolve) => setTimeout(resolve, 0));
     if (disposed) return;
-    await loadSettingsAndMaybeGenerate({ autoGenerate: true });
+    await loadSettingsAndMaybeGenerate({ autoGenerate: true, guideSetup: true });
   }
 
   function dispose() {

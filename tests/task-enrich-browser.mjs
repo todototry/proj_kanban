@@ -264,7 +264,7 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
-  test("Unconfigured popup keeps the draft and settings refresh can start improvement", async () => {
+  test("Unconfigured field entry opens settings directly, keeps the draft and resumes after verification", async () => {
     resetStore(); resetAi(projection({ configured: false, verified: false, settings: null, tested_at: null }));
     try {
       await open();
@@ -273,7 +273,6 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       await wait(() => popup().open && $("task-enrich-setup").textContent.includes("not configured"), "unconfigured setup");
       assert(!$("task-enrich-open-settings").hidden, "Setup offers AI settings");
       equal(form().elements.title.value, "Unsaved draft title");
-      $("task-enrich-open-settings").click();
       equal(aiTest.openSettingsCalls, 1);
       assert(popup().open && $("task-detail").open, "Draft and popup stay beneath AI settings");
       resetAi();
@@ -290,6 +289,23 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       await wait(() => captured && $("task-enrich-after").value === "Improved unsaved title", "automatic generation after settings verification");
       equal(captured.field, "title");
       equal(captured.task.title, "Unsaved draft title");
+    } finally { if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+  });
+
+  test("Unverified whole-task entry opens settings without generating or changing the draft", async () => {
+    resetStore(); resetAi(projection({ verified: false, tested_at: null }));
+    let generated = false;
+    aiTest.generator = async () => { generated = true; throw new Error("Unexpected generation"); };
+    try {
+      await open();
+      setInput(form().elements.title, "Keep this draft");
+      form().querySelector(".detail-ai-button").click();
+      await wait(() => aiTest.openSettingsCalls === 1, "direct verification setup");
+      assert(popup().open && $("task-detail").open, "Setup preserves both dialogs");
+      equal(form().elements.title.value, "Keep this draft");
+      assert(!generated, "Unverified profile never sends task text");
+      await detail.refreshAi();
+      equal(aiTest.openSettingsCalls, 1, "Refresh does not reopen setup repeatedly");
     } finally { if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
@@ -399,6 +415,8 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     try {
       await ui.open();
       assert(dialog.open, "AI settings dialog opens");
+      equal($("open-ai-settings").textContent, "✨");
+      equal($("open-ai-settings").getAttribute("aria-label"), "AI settings");
       assert(!settingsForm.querySelector('input[type="password"], input[name*="key"], input[name*="token"]'), "No credential input exists");
       assert($("ai-auth-status").textContent.includes("KANBAN_AI_API_KEY"), "Auth status names only the server environment variable");
       equal(Object.keys(state.settings || {}).length, 0, "Opening does not save a profile");
@@ -411,12 +429,19 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       equal(calls.find(([name]) => name === "save")[1], { protocol: "openai_chat", base_url: "http://127.0.0.1:15721/v1", model: "fictional-model" });
       assert($("ai-test-status").textContent.includes("Test connection"), "Saved profile asks for verification");
       equal(changes, [false]);
+      equal($("open-ai-settings").title, "AI settings", "Entry tooltip never exposes connection status");
       $("ai-test-button").click();
       await wait(() => calls.some(([name]) => name === "test") && $("ai-test-status").textContent.includes("verified"), "synthetic connection test");
       equal(calls.find(([name]) => name === "test")[1], { protocol: "openai_chat", base_url: "http://127.0.0.1:15721/v1", model: "fictional-model" });
       assert(ui.projection.verified, "Tested projection is verified");
+      equal($("open-ai-settings").textContent, "✨", "Verification never adds a visible status label");
+      equal($("open-ai-settings").getAttribute("aria-label"), "AI settings");
       assert($("ai-test-status").textContent.includes("Tested at"), "UI shows the honest tested timestamp");
       equal(changes.at(-1), true);
+      request.load = async () => { throw new Error("Settings unavailable"); };
+      await ui.refresh();
+      equal($("open-ai-settings").getAttribute("aria-label"), "AI settings", "Load failures do not change the entry");
+      assert($("ai-settings-error").textContent.includes("Settings unavailable"), "Load failure is shown only in the dialog");
     } finally {
       if (dialog.open) dialog.close();
     }
