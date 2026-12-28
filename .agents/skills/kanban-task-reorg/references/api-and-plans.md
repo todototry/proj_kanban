@@ -10,6 +10,7 @@ loopback 端口；禁 remote、凭据、代理与重定向，不自动启动服�
 | --- | --- | --- |
 | read | GET /api/state | 只返回选定投影；默认每页 30，不加载历史正文 |
 | history | GET /api/history | 分页定向读取；--field 是输出过滤，不代表服务端过滤 |
+| history --relations | GET /api/history | 紧凑输出关联父子变更与当时名称快照，可查已删除 ID |
 | create | POST /api/tasks | 顶层 backlog/defining；初始 title/status/非空 checks 等事件 |
 | patch | PATCH /api/tasks/{id} | 精确文本白名单，record_log=true，保留其他 checks |
 | reparent | POST /api/tasks/{id}/move | parent_id 查询参数，状态不变，update_subtasks=false |
@@ -21,8 +22,32 @@ apply/verify 要求 split history，用请求级事件核对来源。legacy 支�
 这不是要求所有用户现在迁移；仅是安全自动写入的前提。
 
 没有 merge/split 端点；以 create/patch/reparent 组合，但无自动删除来源卡、迁移旧历史、
-转移 Today/里程碑/联系人。依赖接口不记录关系事件，本工具不写依赖；只报告建议。
+转移 Today/里程碑/联系人。新版父子关系已有三方关联历史；依赖接口仍不记录依赖变更，
+本工具不写依赖，只报告建议。不能把“父子关系可审计”推广成所有关系都可审计。
 不得把技术 history 当完整审计或已获接受的证据。
+
+## 父子关系历史
+
+```sh
+python3 .agents/skills/kanban-task-reorg/scripts/task_reorg.py history --task task_parent --relations
+```
+
+查询子任务、原父、新父或已删除任务 ID 均走 `/api/history`，无需当前任务仍存在。
+父子变更仍是 `field_changed`：子任务 field=parent_id、原父=Subtask moved out、
+新父=Subtask moved in。关联信息在 **metadata.parent_change**，不是 payload 中。
+同一次变更共有 operation_id，记录 child/old_parent/new_parent 的 ID 与当时标题、
+source_project/target_project 和 reason。reparent/attach/detach/create/project_transfer
+解释不同历史来源；本 skill 只执行已批准的同项目 reparent，不自动迁移。
+
+`--relations` 按 operation_id 合并所查询实体的记录，保留事件引用、时间和完整冻结快照，
+不输出无关字段历史。单任务查询只有该任务事件，不声称查询了所有参与方。
+旧 parent_id 事件没有快照时明确 snapshot_available=false，保留原始 before/after，
+不根据现有结构重建历史。--field 与 --relations 同用时先过滤字段；分页完整性仍报告。
+
+写后 verify 要求本请求子任务事件及原/新父的应有事件具有同一快照和 operation_id，
+并核对准确 ID、项目、原因与 before/after。attach/detach 为两方，reparent 为三方。
+任何父事件缺失、快照不同或只剩旧单字段日志，都不算新版关系历史核对成功。
+使用快照名称而非当前标题，因此后续重命名不改变历史解释。
 
 ## Plan v1
 

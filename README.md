@@ -38,6 +38,19 @@ tasks/Today. Local Orca execution still requires approval of a prepared Prompt. 
 supervision, task-state writeback, merge and push are not provided. No environment file or
 additional Python dependency is needed.
 
+## Optional new-task drafting skill
+
+The project-scoped [kanban-task-create skill](.agents/skills/kanban-task-create/SKILL.md)
+turns a short description into an editable Markdown draft in ignored `.kanban-task-create/`.
+Describe the task and project, edit the returned file or request revisions, then explicitly
+approve the current version to create it through the board API. Drafting never edits board files.
+
+Creation supports one standalone Backlog/Defining task and requires explicitly separated history.
+It uses the existing server's lock, backups and atomic save path; approval is bound to the exact
+draft hash. A private attempt record prevents automatic re-POST after timeout or interruption.
+The tool verifies fields, request-scoped history and unrelated board changes without rolling back
+user edits. See [draft format and mappings](.agents/skills/kanban-task-create/references/draft-format.md).
+
 ## Using the workspace
 
 - **Communication planning:** switch **Board / Gantt / Stakeholders / Meetings**. Stakeholders and Meetings reuse Board's status columns, task cards, drag-and-drop and column controls, with top person or meeting-type filters. Selecting people in Stakeholders adds each selected person's name, role and two-line communication-note preview to their task cards; hover/focus shows the full note, and clicking opens details. Board, Meetings and Today cards stay unchanged. Use the project menu's **Manage stakeholders / Manage meetings** pages for catalog creation, editing and deletion. Task details also offer a small, muted **＋** at the right edge of each communication heading: management overlays the still-open details and synchronizes catalog changes without losing drafts. New projects start with four editable meeting types: **Project weekly / Technical review / Business alignment / 1:1**; existing catalogs and deliberate deletions are preserved. Task details have horizontal multi-select tags under **Communication**, before Notes, with per-person notes and optional roles. **Filter** opens shared filters on demand; selections remain as removable chips across views. No global role filter, dropdowns or inline catalog creation appear in task communication, and there is no saved-filter feature. Associations do not replace Who, inherit between parents/children or affect workflow gates. See [Stakeholders and meetings](docs/collaboration.md).

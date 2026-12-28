@@ -10,6 +10,7 @@ backups/
 .env*
 /scripts/personal-git.sh
 /.kanban-dispatch/
+/.kanban-task-create/
 
 # BEGIN AI-NATIVE-DEV SDLC OUTPUTS
 # Track only SDLC stage documents and run summaries/metadata.

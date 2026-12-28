@@ -171,6 +171,19 @@ verification notes. Implementation requires decided work plus Who/Scope/Delivera
 Investigation is bounded read-only research and does not authorize code changes or external
 communications. Missing scope must be made explicit, never silently invented.
 
+For cross-repository or document investigations, pass each user-authorized local directory/file
+with repeatable `--read-source <absolute-path>` and optionally
+`--investigation-brief-file <UTF-8-file>` (at most 16 KiB). These options require investigate
+mode. They freeze plan-level reading bounds and coordinator instructions without changing
+the task or Project settings. Task text never grants additional source access. Show every
+source and the complete brief/Prompt for exact-plan approval; preparation alone is not approval.
+Paths must exist, be scoped and not be symlink-redirected; dispatch revalidates them before
+reserving work. They are reading permissions, not repository ownership or execution targets.
+Read relevant commits via Git and ignore credentials, Office temporary files and unrelated
+data. Do not follow symlinks outside source bounds. The Agent reports results in Chinese without
+writing files; saving a report requires separate approval. No automatic document publication,
+external communications or extra Agent launch is authorized.
+
 Generate the Prompt's instructions in Chinese. Require Chinese for the receiving Agent's
 user conversation, progress updates, final reply and all user-facing statistical reports,
 including headings, table headers, metric explanations and conclusions. Keep original task
@@ -189,7 +202,8 @@ The current Orca CLI has no creation-path flag. The bundled dispatcher therefore
 checkouts through Git with hooks disabled and `--no-track`, then resolves the exact worktree
 with Orca and launches the approved Agent there. Do not invent Orca flags or fall back to its
 global workspace directory. Preparation freezes an existing local default-base commit
-(origin/HEAD, otherwise main/master), never the caller's current feature branch; it does
+(origin/HEAD, otherwise main/master), never the caller's current feature branch or the
+Project's configured `base_branch` (which remains unchanged); it does
 not fetch. No setup hooks, dependency installs, focus change or Agent launch occur in preparation.
 Orca recognition failure after creation is an unknown reserved run: preserve it for inspection,
 do not move, delete or create another worktree. Existing approved envelopes retain their old

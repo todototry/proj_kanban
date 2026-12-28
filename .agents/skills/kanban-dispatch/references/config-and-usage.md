@@ -157,6 +157,31 @@ New plans include `worktree_backend: git`, the exact `worktree_path` under the a
 existing local origin/HEAD, main or master; no fetch and no implicit current-feature base.
 Preparation checks that `.worktrees/` is ignored, the destination is absent, and symlinks do
 not redirect the path. Missing ignore rules are reported, not automatically added to target repos.
+New preparation does not use Project settings' `base_branch` to override this default, and
+does not edit that setting. Already-approved plans keep their frozen base commits.
+
+### Plan-level read-only materials
+
+For an explicitly requested cross-source investigation:
+
+```bash
+python3 .agents/skills/kanban-dispatch/scripts/kanban_dispatch.py prepare --project project-id --task task-id --repo service --source file --mode investigate --name review-evidence --read-source '/absolute/related-repo' --read-source '/absolute/Documents/Project materials' --investigation-brief-file '/absolute/private/review-brief.txt'
+```
+
+`--read-source` is repeatable (at most 20 scoped existing absolute local paths, duplicates
+removed); root/home, credential/Git-internal paths and symlink redirects are refused. The
+brief is UTF-8, at most 16 KiB, read once and frozen in `plan.investigation` and the Prompt;
+changing its file later does not change the prepared envelope. Do not put secrets in it.
+The entire envelope hash covers these instructions; changed scope requires fresh preparation
+and approval. No task/Project bindings are changed and source ownership is not inferred.
+
+Dispatch validates source paths and consistency of the new investigation Prompt before any
+reservation or checkout creation. It does not hash every document: this freezes access bounds,
+not a corpus snapshot. The Agent must cite inspected versions/dates and disclose inaccessible
+or changing evidence. Old approved plans without `investigation` remain unchanged.
+The CLI guards are not an Agent sandbox: sources are read-only instructions, never authority
+to execute their scripts, read credentials, publish files or launch another Agent. Findings
+are returned in Chinese; saving a report needs separate approval.
 
 Because Orca's current `worktree create` has no destination flag, dispatch uses:
 

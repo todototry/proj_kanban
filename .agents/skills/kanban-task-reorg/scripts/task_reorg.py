@@ -19,6 +19,7 @@ FIELDS = {"title", "description", "attention_note"} | {"checks." + k for k in CH
 TECHNICAL = {"updated_at", "action_log", "history_summary", "agreement_reference", "agreement_pending",
              "agreement_receipt", "scope_initial", "scope_reference", "scope_pending", "resume_stage"}
 STATUSES = {"backlog", "defining", "in_progress", "blocked", "delivering", "archived"}
+PARENT_FIELDS = {"parent_id", "Subtask moved in", "Subtask moved out"}
 WARNINGS = ["API reads/writes may create normal backups or persist migrations.",
             "Client preflight is NOT atomic; avoid concurrent editing. Multi-step apply is NOT atomic.",
             "Reparent/create may reorder siblings; exact date effects require approval.",
@@ -423,6 +424,76 @@ def history_matches(events, changes):
     return sorted(found)
 
 
+def parent_snapshot(event):
+    metadata = event.get("metadata", {})
+    return metadata.get("parent_change") or (metadata.get("legacy_row") or {}).get("parent_change")
+
+
+def relationship_report(page):
+    """Compact frozen snapshots, including events on old/new or deleted parents."""
+    rows, grouped = [], {}
+    for event in page["events"]:
+        payload = event.get("payload", {})
+        change = parent_snapshot(event)
+        if payload.get("field") not in PARENT_FIELDS and not change:
+            continue
+        reference = {"event_id": event.get("id"), "entity_id": event.get("entity_id"),
+                     "field": payload.get("field"), "sequence": event.get("sequence")}
+        if change and change.get("operation_id"):
+            key = change["operation_id"]
+            if key in grouped:
+                if grouped[key]["parent_change"] != change:
+                    raise ReorgError("Conflicting snapshots for one relationship operation")
+                grouped[key]["event_references"].append(reference)
+                continue
+        row = {"occurred_at": event.get("occurred_at"), "time_text": event.get("time_text"),
+               "project_id": event.get("project_id"), "snapshot_available": bool(change),
+               "parent_change": change, "event_references": [reference]}
+        if not change:
+            row["legacy_change"] = {"before": payload.get("before"), "after": payload.get("after")}
+        rows.append(row)
+        if change and change.get("operation_id"):
+            grouped[change["operation_id"]] = row
+    return {k: v for k, v in page.items() if k != "events"} | {"relationships": rows}
+
+
+def verify_parent_history(api, op, rid, tid, changes):
+    """Require child + old/new parent events with one matching operation snapshot."""
+    expected = changes["parent_id"]
+    old, new = expected["before"], expected["after"]
+    if old == new:
+        return {"verified": True, "no_relationship_change": True}
+    events = request_events(api, op, rid, tid)
+    candidates = [e for e in events if history_matches([e], changes) == ["parent_id"] and parent_snapshot(e)]
+    if len(candidates) != 1:
+        return {"verified": False, "error": "Expected one request-scoped child relationship snapshot"}
+    change = parent_snapshot(candidates[0])
+    def snapshot_id(name):
+        snapshot = change.get(name)
+        return snapshot.get("id") if isinstance(snapshot, dict) else None
+    reason = "reparent" if old and new else "attach" if new else "detach"
+    if (not change.get("operation_id") or snapshot_id("child") != tid
+            or snapshot_id("old_parent") != old or snapshot_id("new_parent") != new
+            or snapshot_id("source_project") != op["project_id"]
+            or snapshot_id("target_project") != op["project_id"] or change.get("reason") != reason):
+        return {"verified": False, "error": "Relationship snapshot differs from approved operation"}
+    matched = [tid]
+    for parent, field in [(old, "Subtask moved out"), (new, "Subtask moved in")]:
+        if parent is None:
+            continue
+        related = request_events(api, op, rid, parent)
+        found = [e for e in related if e.get("event_type") == "field_changed"
+                 and e.get("payload", {}).get("field") == field and parent_snapshot(e) == change
+                 and (e["payload"].get("before") or None) == old
+                 and (e["payload"].get("after") or None) == new]
+        if len(found) != 1:
+            return {"verified": False, "operation_id": change["operation_id"],
+                    "error": "Missing or inconsistent correlated parent history: " + parent}
+        matched.append(parent)
+    return {"verified": True, "operation_id": change["operation_id"], "entity_ids": matched,
+            "parent_change": change}
+
+
 def recover_created(api, op, rid):
     events = request_events(api, op, rid)
     ids = {e["entity_id"] for e in events if e.get("event_type") == "field_changed"
@@ -562,6 +633,10 @@ def execute_plan(plan, approvals, command="preview", api=None, ack=False):
                 effects_history &= set(history_matches(request_events(api, op, rid, eid), expected)) == set(expected)
             unexpected = business_diff(before, after, op, mapping, tid)
             history_ok = set(found) == set(changed) and effects_history
+            if op["kind"] == "reparent":
+                relationship = verify_parent_history(api, op, rid, tid, changes)
+                row["relationship_history"] = relationship
+                history_ok = history_ok and relationship["verified"]
             row.update(values_match=values_match, history_verified=history_ok, history_fields=found,
                        effects_match=effects_ok, unapproved_changes=unexpected,
                        agreement_pending_not_consent=bool(task.get("agreement_pending")))
@@ -687,6 +762,7 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=30)
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--field", action="append", default=[])
+    parser.add_argument("--relations", action="store_true", help="Compact correlated parent relationship history")
     parser.add_argument("--max-pages", type=int, default=20)
     parser.add_argument("--plan", default="-", help="Private existing plan file or stdin; no files written")
     parser.add_argument("--approve", action="append", default=[])
@@ -722,6 +798,8 @@ def main(argv=None):
             result = history(BoardAPI(args.api), {"entity_type": "task", "entity_id": args.task[0]}, args.max_pages)
             if args.field:
                 result["events"] = [e for e in result["events"] if e.get("payload", {}).get("field") in args.field]
+            if args.relations:
+                result = relationship_report(result)
             result["warnings"] = WARNINGS[:1]
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result.get("ok", True) else 2

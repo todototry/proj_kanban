@@ -25,7 +25,10 @@ description: 看板任务结构梳理：识别重复与重叠、建立或解除�
   API：将方案拆成这些操作，保留来源卡片与历史，不复制旧事件、不虚构“历史合并”。
 - 不自动删卡、归档、改状态/进度/优先级/Today/日期/联系人/Decide、确认 alignment，
   不把已被替代的任务自动认定完成。依赖、分组、里程碑关联和关闭仅提出建议；
-  当前依赖 API 不记录关系事件，本工具不调用它冒充可审计写入。
+  当前依赖 API 仍不记录依赖变更事件，不应与新版父子关系历史混淆。
+- 新版父子关系 API 在子任务、原父、新父中记录关联事件，metadata.parent_change
+  包含共同 operation_id、child/old_parent/new_parent、项目及原因的当时快照。
+  用 API 查询这些事件；写后核对子任务与相关父任务的同组记录，不只核对 parent_id。
 - 关系只在同项目内、一层父子。先后依赖、主题相关、共享资源不是包含关系。
   子任务状态独立，全部子任务完成或 progress=100 不代表父任务交付/验收完成。
 - 父子调整会改变排序，可能汇总父日期并触发依赖日期顺延或 Today 冲突。
@@ -52,6 +55,7 @@ python3 .agents/skills/kanban-task-reorg/scripts/task_reorg.py read --project CP
 python3 .agents/skills/kanban-task-reorg/scripts/task_reorg.py read --task task_example --children --full
 python3 .agents/skills/kanban-task-reorg/scripts/task_reorg.py read --all --limit 30 --offset 0
 python3 .agents/skills/kanban-task-reorg/scripts/task_reorg.py history --task task_example --field scope --field criteria
+python3 .agents/skills/kanban-task-reorg/scripts/task_reorg.py history --task task_parent --relations
 ```
 
 默认紧凑投影包含原标题、关系、scope/deliverable/criteria、描述及执行证据；字段不静默
@@ -59,6 +63,9 @@ python3 .agents/skills/kanban-task-reorg/scripts/task_reorg.py history --task ta
 脚本相似度只用于召回候选，不能证明重复；不同对象、版本、阶段、接受条件可能必须独立。
 先看候选和父子组，再定向读取相关任务全文与历史，避免倾倒整个看板与历史。
 历史分页未读完明确标 incomplete；不能把输出上限当作已审查全历史。
+`history --relations` 可查子任务、原父或新父（含已删除 ID）；以当时名称快照解释
+挂入、移出、重新挂靠、创建或跨项目迁移，不用当前标题反推历史。旧事件无快照时
+标 snapshot_available=false，不补造关系或名称。查询历史不授权执行跨项目迁移。
 
 ## 2. 三向审查
 
@@ -107,7 +114,9 @@ python3 .agents/skills/kanban-task-reorg/scripts/task_reorg.py verify --approve 
 preview 无网络/无写入；apply 必须有真实批准和并发风险告知。脚本先校验 schema、
 history 模式与全部已批准操作的原值/层级，再逐项复读、最小写入、复读和历史核对。
 PATCH 强制 record_log=true；reparent 保持原状态、不跟随子任务；创建通过 request_id
-历史定位，不用标题猜新卡身份。超时只复查，不自动再发。完成后报告成功/未知/未执行、
+历史定位，不用标题猜新卡身份。reparent 另核对 request_id 及共同 parent_change.operation_id
+对应的子任务与原/新父事件、准确关系与项目；缺任何应有事件即不宣称完整成功。
+超时只复查，不自动再发。完成后报告成功/未知/未执行、
 新 IDs、history 核对及已批准日期副作用；修改任务定义不等于任务完成或利益相关方同意。
 
 ## 自检

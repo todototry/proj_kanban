@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.parse
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".agents/skills/kanban-task-reorg/scripts/task_reorg.py"
@@ -179,6 +180,26 @@ class PureTests(unittest.TestCase):
         with self.assertRaises(tr.ReorgError):
             tr.select_tasks(value, args)
 
+    def test_relationship_report_legacy_records_are_not_invented_snapshots(self):
+        event = {"id": "e", "entity_id": "child", "payload": {"field": "parent_id", "before": "", "after": "parent"},
+                 "metadata": {}}
+        report = tr.relationship_report({"events": [event], "complete": False, "next_before": 4})
+        self.assertFalse(report["complete"])
+        self.assertFalse(report["relationships"][0]["snapshot_available"])
+        self.assertEqual(report["relationships"][0]["legacy_change"], {"before": "", "after": "parent"})
+
+    def test_relationship_report_groups_correlated_rows_but_rejects_conflicting_snapshots(self):
+        change = {"operation_id": "same", "child": {"id": "child", "title": "Frozen child"}}
+        first = {"id": "e1", "entity_id": "child", "payload": {"field": "parent_id"}, "metadata": {"parent_change": change}}
+        second = {"id": "e2", "entity_id": "parent", "payload": {"field": "Subtask moved in"}, "metadata": {"parent_change": change}}
+        report = tr.relationship_report({"events": [first, second], "complete": True})
+        self.assertEqual(len(report["relationships"]), 1)
+        self.assertEqual(len(report["relationships"][0]["event_references"]), 2)
+        broken = copy.deepcopy(second)
+        broken["metadata"]["parent_change"]["child"]["title"] = "Different"
+        with self.assertRaises(tr.ReorgError):
+            tr.relationship_report({"events": [first, broken], "complete": True})
+
 
 class IntegrationTests(unittest.TestCase):
     def setUp(self):
@@ -273,6 +294,63 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertIsNone(self.current("child")["parent_id"])
         self.assertEqual(self.current("child")["status"], "defining")
+
+    def test_reparent_verifies_child_old_and_new_parent_snapshots(self):
+        self.split()
+        self.assertTrue(self.apply(plan(move_op()))["ok"])
+        new = self.client.post("/api/tasks", json={"project_id": "p", "title": "New parent", "status": "defining"}).json()
+        new_id = next(t["id"] for t in new["projects"][0]["tasks"] if t["title"] == "New parent")
+        result = self.apply(plan(move_op(new_id, "parent", oid="reparent")))
+        self.assertTrue(result["ok"], result)
+        evidence = result["operations"][0]["relationship_history"]
+        self.assertTrue(evidence["verified"])
+        self.assertEqual(evidence["entity_ids"], ["child", "parent", new_id])
+        self.assertEqual(evidence["parent_change"]["old_parent"], {"id": "parent", "title": "Deliver export"})
+        self.assertEqual(evidence["parent_change"]["reason"], "reparent")
+
+    def test_relationship_history_read_on_old_parent_preserves_deleted_renamed_names(self):
+        self.split()
+        self.assertTrue(self.apply(plan(move_op()))["ok"])
+        self.assertTrue(self.apply(plan(move_op(None, "parent", oid="detach")))["ok"])
+        self.client.patch("/api/tasks/parent", json={"title": "Renamed parent", "record_log": True}).raise_for_status()
+        self.client.delete("/api/tasks/parent").raise_for_status()
+        page = tr.history(self.api, {"entity_type": "task", "entity_id": "parent"})
+        report = tr.relationship_report(page)
+        self.assertEqual(len(report["relationships"]), 2)
+        detach = next(r["parent_change"] for r in report["relationships"] if r["parent_change"]["reason"] == "detach")
+        self.assertEqual(detach["old_parent"]["title"], "Deliver export")
+        self.assertIsNone(detach["new_parent"])
+
+    def test_missing_or_inconsistent_parent_history_stops_without_second_mutation(self):
+        self.split()
+        real = self.api.request
+        def request(method, path, body=None, request_id=None):
+            result = real(method, path, body, request_id)
+            params = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+            if path.startswith("/api/history?") and params.get("entity_id") == ["parent"]:
+                result["events"] = [e for e in result["events"] if not e.get("metadata", {}).get("parent_change")]
+            return result
+        self.api.request = request
+        result = self.apply(plan(move_op(), patch_op()))
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["operations"][0]["relationship_history"]["verified"])
+        self.assertEqual(result["operations"][1]["status"], "not_attempted")
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_plain_parent_field_without_new_snapshot_is_not_complete_relationship_proof(self):
+        self.split()
+        real = self.api.request
+        def request(method, path, body=None, request_id=None):
+            result = real(method, path, body, request_id)
+            if path.startswith("/api/history?"):
+                for event in result["events"]:
+                    event.get("metadata", {}).pop("parent_change", None)
+            return result
+        self.api.request = request
+        result = self.apply(plan(move_op()))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["operations"][0]["history_fields"], ["parent_id"])
+        self.assertFalse(result["operations"][0]["relationship_history"]["verified"])
 
     def test_verify_never_writes(self):
         self.split()

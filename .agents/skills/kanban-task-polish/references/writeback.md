@@ -3,6 +3,18 @@
 `scripts/task_patch.py` 仅通过 loopback 看板 API 写入批准的文本字段，不改 JSON 文件。
 Agent 将聊天中的批准转换成精确 plan，不要求用户了解 JSON 或 CLI。
 
+## 本地 API 与浏览器的边界
+
+`task_patch.py` 直接通过 HTTP 调用本地看板，不依赖浏览器或浏览器登录态。
+本地 loopback API 写回无需加载 `web-access` 或浏览器 skill，不运行 Chrome/CDP
+依赖检查，不启动 proxy，不打开 tab，也不要求 remote debugging 授权。
+即使浏览器不可用，只要已有看板 API 可访问，仍可使用脚本；API 不可访问时报告问题，
+不要为写回自动启动/重启看板或浏览器。
+
+标准路径是：文件只读 → 脚本 `preview` → 明确批准后 `apply` → `verify`。
+GET/PATCH 的正常备份/迁移副作用与非原子原值检查仍须说明。外部联网、消息发送或
+真实网页操作是独立动作，须另行获得相应授权并加载适用 skill；不能借本地写回例外执行。
+
 ## Plan
 
 ```json
