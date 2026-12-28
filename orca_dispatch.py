@@ -244,7 +244,7 @@ def task_context(state, project_id, task_id):
     task = next((t for t in project.get("tasks", []) if t.get("id") == task_id), None)
     if not task:
         raise Refusal("Task no longer exists in the selected project")
-    fields = ("id", "title", "description", "status", "priority", "parent_id", "checks", "attention_action",
+    fields = ("id", "title", "description", "alias", "status", "priority", "parent_id", "checks", "attention_action",
               "attention_note", "deadline", "started_at", "estimate_hours", "ticket_url", "progress")
     snapshot = {key: task.get(key) for key in fields}
     relatives = [t for t in project.get("tasks", []) if t.get("id") == task.get("parent_id") or t.get("parent_id") == task_id]
@@ -490,6 +490,18 @@ def safe_worktree_path(target, path):
     return str(candidate)
 
 
+TASK_ALIAS_PATTERN = r"task/[a-z0-9]+(?:-[a-z0-9]+)*"
+
+
+def task_alias_branch(task):
+    alias = task.get("alias") if isinstance(task, dict) else None
+    if isinstance(alias, str):
+        alias = alias.strip()
+        if re.fullmatch(TASK_ALIAS_PATTERN, alias) and len(alias) <= 64:
+            return alias
+    return None
+
+
 def previous_task_worktree(directory, project_id, task_id):
     try:
         ledger = load_ledger(directory)
@@ -503,7 +515,7 @@ def previous_task_worktree(directory, project_id, task_id):
     return None
 
 
-def task_worktree_plan(directory, target, project_id, task_id, description, runner):
+def task_worktree_plan(directory, target, project_id, task_id, description, runner, alias=None):
     previous = previous_task_worktree(directory, project_id, task_id)
     if previous:
         branch, worktree_path = previous
@@ -513,9 +525,43 @@ def task_worktree_plan(directory, target, project_id, task_id, description, runn
         if not re.fullmatch(WORKTREE_PATH_PATTERN, worktree_name):
             raise Refusal("Existing task worktree name is not safe to reuse")
     else:
-        branch = task_branch(description, task_id)
-        worktree_name = branch
-        worktree_path = worktree_location(target, branch)
+        alias_branch = alias if isinstance(alias, str) and re.fullmatch(TASK_ALIAS_PATTERN, alias.strip()) and len(alias.strip()) <= 64 else None
+        if alias_branch:
+            alias_branch = alias_branch.strip()
+
+            def alias_taken(candidate):
+                if branch_exists(target, candidate, runner) or os.path.lexists(worktree_location(target, candidate)):
+                    return True
+                plans = Path(directory) / "plans"
+                if plans.is_dir():
+                    for file in plans.glob("*.json"):
+                        try:
+                            other = read_json(file).get("plan", {})
+                        except Refusal:
+                            continue
+                        if (isinstance(other, dict) and other.get("branch") == candidate
+                                and (other.get("project_id") != project_id or other.get("task_id") != task_id)):
+                            return True
+                try:
+                    ledger = load_ledger(directory)
+                except Refusal:
+                    ledger = {"runs": []}
+                return any(run.get("branch") == candidate and (run.get("project_id") != project_id or run.get("task_id") != task_id)
+                           for run in ledger.get("runs", []))
+
+            branch = alias_branch
+            if alias_taken(branch):
+                branch = f"{alias_branch}-{task_token(task_id)}"
+                suffix = 2
+                while alias_taken(branch):
+                    branch = f"{alias_branch}-{task_token(task_id)}-{suffix}"
+                    suffix += 1
+            worktree_name = branch
+            worktree_path = worktree_location(target, branch)
+        else:
+            branch = task_branch(description, task_id)
+            worktree_name = branch
+            worktree_path = worktree_location(target, branch)
     path_exists = os.path.lexists(worktree_path)
     has_branch = branch_exists(target, branch, runner)
     if path_exists:
@@ -548,6 +594,28 @@ def worktree_ignore_warning(target, path, runner):
 
 
 def default_base(target, runner):
+    """Resolve the target project's configured base branch locally, or fall back to the default base.
+
+    Returns a full local ref plus the commit pinned at preparation time. The configured branch is
+    never fetched; an unavailable configured branch fails instead of falling back silently.
+    """
+    configured = target.get("base_branch")
+    if isinstance(configured, str) and configured.strip():
+        configured = configured.strip()
+        if configured.startswith("refs/"):
+            candidates = [configured]
+        else:
+            candidates = ["refs/heads/" + configured, "refs/remotes/" + configured]
+        matches = []
+        for ref in candidates:
+            code, commit, _ = runner.git(target["path"], "rev-parse", "--verify", ref + "^{commit}")
+            if code == 0 and re.fullmatch(r"[0-9a-f]{40,64}", commit):
+                matches.append((ref, commit))
+        if not matches:
+            raise Refusal(f"Configured base branch {configured} is not available locally; no fallback or automatic fetch")
+        if len(matches) > 1:
+            raise Refusal(f"Configured base branch {configured} matches both a local and remote ref; use a full ref such as refs/heads/{configured} or refs/remotes/{configured}")
+        return matches[0]
     for ref in ("refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"):
         code, commit, _ = runner.git(target["path"], "rev-parse", "--verify", ref + "^{commit}")
         if code == 0 and re.fullmatch(r"[0-9a-f]{40,64}", commit):
@@ -586,10 +654,14 @@ def options_for_task(state, local_config, directory, task_id, runner):
         if warning:
             warnings.append(warning)
     suggested_name = ""
-    try:
-        suggested_name = plan_name(task.get("title", ""))
-    except Refusal:
-        suggested_name = "task"
+    alias = task_alias_branch(task)
+    if alias:
+        suggested_name = alias
+    else:
+        try:
+            suggested_name = plan_name(task.get("title", ""))
+        except Refusal:
+            suggested_name = "task"
     implement_issues = readiness(task, "implement")
     investigate_issues = readiness(task, "investigate")
     recommended_mode = "implement" if not implement_issues else "investigate" if not investigate_issues else None
@@ -668,7 +740,7 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
     safe_name = name.replace("/", "-")
     plan_id = f"plan-{safe_name}-{suffix}"
     branch, worktree_name, worktree_path, worktree_state, base_ref, base_commit = task_worktree_plan(
-        directory, target, project["id"], task_id, name, runner)
+        directory, target, project["id"], task_id, name, runner, alias=task_alias_branch(task))
     warnings = []
     ignore_warning = worktree_ignore_warning(target, worktree_path, runner)
     if ignore_warning:

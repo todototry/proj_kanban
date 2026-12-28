@@ -32,6 +32,12 @@ priority are never changed by a launch.
      worktree, or recreate it on the same branch if it was deleted; branch/upstream safety
      checks and Orca repo recognition;
    - `orca agent launch --agent <id> --worktree id:<repoId>::<path> --prompt <prompt>`.
+
+The prepared plan shows **Base** as the configured Project settings base branch plus the commit
+pinned when that plan was prepared (e.g. `cps-case-comparison @ cbd789e47daf`). The commit is
+resolved locally at preparation time without fetching; approval validates it is still available.
+A later prepare resolves the base branch again, while an existing task worktree is reused as-is.
+A missing configured base branch fails without falling back to origin/HEAD or main.
 5. The card shows run state. Open the run drawer for worktree, branch, agent handle, prompt
    receipt, latest assistant output and history.
 6. When an agent is no longer working, start another conversation from the card's small

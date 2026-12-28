@@ -36,6 +36,8 @@ class FakeRunner:
         self.fail_activate_ids = set()
         self.branches = set()
         self.path_branches = {}
+        self.ref_commits = {}
+        self.strict_refs = False
         self.defaults = [{"id": "opencode2", "name": "OpenCode 2", "default": True},
                          {"id": "codex", "name": "Codex", "default": False}]
 
@@ -48,6 +50,13 @@ class FakeRunner:
         if args[:3] == ("check-ignore", "--quiet", "--"):
             return (0 if self.ignored else 1), "", ""
         if args[:2] == ("rev-parse", "--verify"):
+            ref = args[2]
+            if ref.endswith("^{commit}"):
+                ref = ref[:-len("^{commit}")]
+            if ref in self.ref_commits:
+                return 0, self.ref_commits[ref], ""
+            if self.strict_refs:
+                return 128, "", "missing ref"
             return 0, "a" * 40, ""
         if args[:2] == ("show-ref", "--verify"):
             ref = args[-1]
@@ -289,6 +298,43 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(second_run["worktree_id"], first_run["worktree_id"])
         self.assertEqual(second_run["worktree_path"], first_run["worktree_path"])
         self.assertEqual(second_run["branch"], first_run["branch"])
+
+    def test_configured_base_branch_is_resolved_locally_and_pinned_per_prepare(self):
+        self.data["projects"][0]["execution"]["targets"][0]["base_branch"] = "cps-case-comparison"
+        self.write()
+        self.runner.ref_commits = {"refs/heads/cps-case-comparison": "b" * 40}
+        self.runner.strict_refs = True
+        first = self.prepare(name="base-check")["plan"]
+        self.assertEqual(first["base_ref"], "refs/heads/cps-case-comparison")
+        self.assertEqual(first["base_commit"], "b" * 40)
+        # The next prepare resolves the configured branch again instead of keeping the old commit.
+        self.runner.ref_commits["refs/heads/cps-case-comparison"] = "c" * 40
+        second = self.prepare(name="base-check")["plan"]
+        self.assertEqual(second["base_ref"], "refs/heads/cps-case-comparison")
+        self.assertEqual(second["base_commit"], "c" * 40)
+        # A configured branch that does not exist fails without falling back to main/origin.
+        self.data["projects"][0]["execution"]["targets"][0]["base_branch"] = "missing-branch"
+        self.write()
+        with self.assertRaises(HTTPException) as caught:
+            self.prepare(name="base-missing")
+        self.assertIn("Configured base branch missing-branch is not available locally", caught.exception.detail)
+
+    def test_task_alias_becomes_the_branch_and_worktree_path(self):
+        self.data["projects"][0]["tasks"][0]["alias"] = "task/cps-export-review"
+        self.write()
+        options = self.options()
+        self.assertEqual(options["suggested_name"], "task/cps-export-review")
+        plan = self.prepare()["plan"]
+        self.assertEqual(plan["branch"], "task/cps-export-review")
+        self.assertEqual(plan["worktree_name"], "task/cps-export-review")
+        self.assertEqual(plan["worktree_path"], str((self.repo / ".worktrees" / "task" / "cps-export-review").resolve()))
+        self.assertEqual(plan["worktree_state"], "create")
+        import shutil
+        # Another task using the same alias must not steal the existing worktree.
+        self.data["projects"][0]["tasks"].append({**copy.deepcopy(self.data["projects"][0]["tasks"][0]), "id": "t2", "title": "Other", "alias": "task/cps-export-review"})
+        self.write()
+        second = main.dispatch_prepare("t2", main.DispatchPrepare(name="other"), self.req)["plan"]
+        self.assertEqual(second["branch"], "task/cps-export-review-t2")
 
     def test_missing_task_worktree_is_recreated_from_the_existing_branch(self):
         first = self.prepare(name="recreate-task")["plan"]

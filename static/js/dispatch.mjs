@@ -122,7 +122,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
       ["Repository", plan.target?.path || ""],
       ["Worktree", plan.worktree_path || ""],
       ["Branch", plan.branch || ""],
-      ["Base", `${plan.base_ref || ""} @ ${(plan.base_commit || "").slice(0, 12)}`],
+      ["Base", `${String(plan.base_ref || "").replace(/^refs\/(?:heads|remotes)\//, "") || "—"} @ ${(plan.base_commit || "").slice(0, 12)}`],
       ["Agent", `${plan.agent?.id || ""}${plan.agent?.model ? ` · ${plan.agent.model}` : ""}${plan.agent?.effort ? ` · ${plan.agent.effort}` : ""}`],
     ];
     const warnings = (plan.warnings || []).map((warning) => el("p", { class: "dispatch-warning", role: "status" }, [warning]));
