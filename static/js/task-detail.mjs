@@ -7,16 +7,24 @@ import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from
 import { associations } from "./schedule.mjs";
 import { createCollaborationEditor } from "./collaboration-editor.mjs";
 import { createTaskEnrichPopup } from "./task-enrich.mjs";
+import { generateTaskAlias } from "./ai-api.mjs";
 
 const clone = (value) => structuredClone(value);
 const keyOf = (value) => JSON.stringify(value);
+
+export function normalizeAlias(value) {
+  let text = String(value ?? "").trim().toLowerCase();
+  if (!text) return "";
+  if (!text.startsWith("task/")) text = "task/" + text;
+  return text.replace(/\s+/g, "-");
+}
 
 export function taskPayload(task) {
   const known = new Set(Object.values(QUESTIONS).flat().map((item) => item.id));
   const checks = Object.fromEntries(Object.entries(task.checks || {}).filter(([id]) => known.has(id)));
   for (const item of QUESTIONS[task.status] || []) checks[item.id] ??= "";
   return {
-    title: task.title || "", description: task.description || "", ...attentionState(task),
+    title: task.title || "", description: task.description || "", alias: task.alias || "", ...attentionState(task),
     priority: priorityOf(task).id, stress_score: stressOf(task),
     progress: progressOf(task),
     stakeholders: structuredClone(task.stakeholders || []), scene_ids: [...(task.scene_ids || [])],
@@ -72,7 +80,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, aiLoadSettings = undefined, aiGenerate = undefined }) {
+export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiGenerateAlias = generateTaskAlias }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -94,6 +102,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   let session = null, taskId = null, closing = false, baseChecks = {};
   let editedChecks = new Set();
   let enrichPanel = null, detailGeneration = 0, aiApplying = false;
+  const pendingAliasRequests = new Set();
   let selectCheck = () => {}, refreshChecks = () => {}, refreshHistory = () => {};
   let scopePanel = null;
   let collaborationEditor = null;
@@ -108,6 +117,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     const fields = form.elements;
     return {
       title: fields.title.value.trim(), description: fields.description.value.trim(),
+      alias: normalizeAlias(fields.alias.value),
       attention_action: fields.attention_action.value, attention_note: fields.attention_note.value.trim(),
       priority: Number(fields.priority.value), stress_score: Number(fields.stress_score.value),
       progress: Number(fields.progress.value),
@@ -277,6 +287,13 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       el("span", { tabindex: "0", "data-tooltip": "Total work hours, not calendar duration or today's allocation." }, ["Estimated effort (hours)"]),
       el("input", { name: "estimate_hours", value: initial.estimate_hours ?? "", type: "number", min: 0, max: 10000, step: "any" }),
     ]);
+    const aliasInput = el("input", { id: "detail-alias", name: "alias", value: initial.alias || "", maxlength: 48, autocomplete: "off", spellcheck: "false", placeholder: "task/short-english-name", "aria-label": "Alias for branch and worktree naming" });
+    const aliasStatus = el("span", { id: "alias-status", class: "field-hint", role: "status" }, ["Used for branch/worktree naming (task/xxxxx). Auto-generated when empty."]);
+    const aliasField = el("div", { class: "detail-wide-field detail-alias-field" }, [
+      el("div", { class: "attention-note-heading" }, [el("label", { for: "detail-alias" }, ["Alias"]), aliasStatus]),
+      aliasInput,
+    ]);
+    aliasInput.addEventListener("blur", () => { const normalized = normalizeAlias(aliasInput.value); if (normalized !== aliasInput.value) aliasInput.value = normalized; });
     const grid = el("div", { class: "detail-grid" }, [
       choiceField("Priority", "priority", PRIORITIES, initial.priority),
       attentionGroup,
@@ -286,6 +303,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       effortField, textField("Ticket link", "ticket_url", initial.ticket_url, { type: "url", maxlength: 500, placeholder: "https://…" }),
     ]);
     grid.addEventListener("input", refreshProgress);
+    properties.append(aliasField);
     properties.append(grid);
     refreshProgress();
     collaborationEditor = createCollaborationEditor({ projectId: planningProject.id, initial, store,
@@ -615,6 +633,47 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     });
     dialog.showModal();
     refreshResetSize();
+    if (!initial.alias.trim()) {
+      const requestTitle = readForm().title.trim();
+      if (!requestTitle) {
+        aliasStatus.textContent = "Add a title to generate an alias, or enter one manually.";
+      } else if (pendingAliasRequests.has(id)) {
+        aliasStatus.textContent = "Generating alias in background…";
+      } else {
+        pendingAliasRequests.add(id);
+        aliasStatus.textContent = "Generating alias in background…";
+        const payload = {
+          schema_version: 1,
+          request_id: globalThis.crypto.randomUUID(),
+          task_id: id,
+          title: requestTitle,
+          description: readForm().description,
+        };
+        Promise.resolve(aiGenerateAlias(payload)).then(async (result) => {
+          const alias = normalizeAlias(result?.alias || "");
+          if (!alias) return;
+          const stored = store.task(id);
+          if (!stored) return;
+          if (String(stored.alias || "").trim()) return;
+          if (taskId === id && dialog.open && form.elements.alias?.value.trim()) return;
+          await store.mutate(`/api/tasks/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: { alias, record_log: true },
+          });
+          if (taskId === id && dialog.open && form.elements.alias && !form.elements.alias.value.trim()) {
+            form.elements.alias.value = alias;
+            const status = document.getElementById("alias-status");
+            if (status) status.textContent = "Alias generated and saved.";
+            session?.update(readForm(), { autosave: false });
+          }
+        }).catch(() => {
+          if (taskId === id && dialog.open && !form.elements.alias?.value.trim()) {
+            const status = document.getElementById("alias-status");
+            if (status) status.textContent = "Alias was not generated automatically; enter one manually.";
+          }
+        }).finally(() => { pendingAliasRequests.delete(id); });
+      }
+    }
     if (attention) focusAttention();
     else if (scope) { scopePanel.focus(); }
     else if (checkId || checks && (current.length || task.status === "backlog")) selectCheck(checkId || current[0]?.id || "pain");

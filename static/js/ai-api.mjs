@@ -3,6 +3,7 @@
 export const AI_GENERATION_TIMEOUT_MS = 70000;
 export const AI_TEST_TIMEOUT_MS = 15000;
 export const AI_METADATA_TIMEOUT_MS = 15000;
+export const AI_ALIAS_TIMEOUT_MS = 30000;
 
 export class AiRequestError extends Error {
   constructor(message, code = "ai_error", status = 0, detail = null) {
@@ -95,5 +96,15 @@ export function improveWholeTask(payload, { signal } = {}) {
     body: payload,
     signal,
     timeout: AI_GENERATION_TIMEOUT_MS,
+  });
+}
+
+
+export function generateTaskAlias(payload, { signal } = {}) {
+  return aiRequest("/api/ai/task-alias", {
+    method: "POST",
+    body: payload,
+    signal,
+    timeout: AI_ALIAS_TIMEOUT_MS,
   });
 }

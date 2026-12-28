@@ -52,6 +52,7 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     aiTest.projection = next;
     aiTest.loadSettings = null;
     aiTest.generator = null;
+    aiTest.aliasGenerator = null;
     aiTest.openSettingsCalls = 0;
   };
   const open = async (id = "b") => {
@@ -330,6 +331,50 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       $("retry-save").click();
       await wait(() => store.task("b").checks.criteria === "Observable acceptance evidence.", "retry save");
     } finally { aiTest.setFailSave?.(false); if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+  });
+
+  test("Background alias generation survives closing the detail and saves with history", async () => {
+    resetStore(); resetAi();
+    let captured = null, release;
+    aiTest.aliasGenerator = (payload) => {
+      captured = structuredClone(payload);
+      return new Promise((resolve) => { release = () => resolve({ schema_version: 1, request_id: payload.request_id, task_id: payload.task_id, alias: "task/generated-alias", prompt_version: "task-enrich-v2" }); });
+    };
+    try {
+      await open();
+      await wait(() => captured, "background alias request starts");
+      equal(captured.title, "Another task");
+      equal(captured.task_id, "b");
+      await detail.close();
+      assert(captured, "Alias request is already running when detail closes");
+      release();
+      await wait(() => store.task("b").alias === "task/generated-alias", "alias persisted after detail closed");
+      const write = aiTest.getWrites().find((body) => body.alias === "task/generated-alias");
+      assert(write && write.record_log === true, "Background alias save requests a history record");
+    } finally { if (popup().open) popup().close(); if ($("task-detail").open) await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+
+    resetStore(); resetAi(); resetStore();
+    store.task("b").alias = "task/manual-alias";
+    let called = false;
+    aiTest.aliasGenerator = async () => { called = true; return { alias: "task/should-not-use" }; };
+    try {
+      await open();
+      await pause(30);
+      assert(!called, "Existing alias skips automatic generation");
+      equal(form().elements.alias.value, "task/manual-alias");
+    } finally { if (popup().open) popup().close(); if ($("task-detail").open) await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+
+    resetStore(); resetAi(); resetStore();
+    let releaseManual;
+    aiTest.aliasGenerator = () => new Promise((resolve) => { releaseManual = () => resolve({ alias: "task/generated-later" }); });
+    try {
+      await open();
+      setInput(form().elements.alias, "my-manual");
+      releaseManual();
+      await pause(30);
+      equal(form().elements.alias.value, "my-manual");
+      equal(store.task("b").alias, "", "Manual in-progress alias is not overwritten by a late background result");
+    } finally { if (popup().open) popup().close(); if ($("task-detail").open) await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
   test("AI settings UI saves and tests a sanitized loopback profile without credential inputs", async () => {

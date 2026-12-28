@@ -7,6 +7,7 @@ import logging
 import json
 import copy
 import ipaddress
+import re
 import hashlib
 import os
 import subprocess
@@ -1246,6 +1247,25 @@ def blank_to_none(value):
     return value.strip() if isinstance(value, str) else value
 
 
+TASK_ALIAS_PATTERN = re.compile(r"^task/[a-z0-9]+(?:-[a-z0-9]+)*$")
+TASK_ALIAS_MAX = 48
+
+
+def clean_task_alias(value):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("Alias must be text")
+    text = value.strip().lower()
+    if not text:
+        return ""
+    if not text.startswith("task/"):
+        text = "task/" + text
+    if len(text) > TASK_ALIAS_MAX or not TASK_ALIAS_PATTERN.fullmatch(text):
+        raise ValueError("Alias must look like task/short-name using lowercase letters, digits and hyphens")
+    return text
+
+
 def check_day(value: str | None) -> str | None:
     """Same rule as <input type="date">: empty, or a real YYYY-MM-DD."""
     if value is None:
@@ -1285,6 +1305,7 @@ class TaskIn(BaseModel):
     project_id: str = Field(min_length=1)
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=4000)
+    alias: str = Field(default="", max_length=TASK_ALIAS_MAX)
     status: Status = "backlog"
     attention_action: AttentionAction = "none"
     stress_score: int = Field(default=5, ge=0, le=10)
@@ -1315,6 +1336,11 @@ class TaskIn(BaseModel):
     @classmethod
     def ticket(cls, value):
         return clean_ticket(value) or ""
+
+    @field_validator("alias", mode="before")
+    @classmethod
+    def alias_value(cls, value):
+        return clean_task_alias(value)
 
     @field_validator("project_id", "title", "description", "attention_note", mode="before")
     @classmethod
@@ -1355,6 +1381,7 @@ class TaskPatch(BaseModel):
     scene_ids: list[str] = Field(default_factory=list, max_length=100)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=4000)
+    alias: str | None = Field(default=None, max_length=TASK_ALIAS_MAX)
     status: Status | None = None
     attention_action: AttentionAction = "none"
     stress_score: int | None = Field(default=None, ge=0, le=10)
@@ -1394,7 +1421,7 @@ class TaskPatch(BaseModel):
             raise ValueError("log_origin must be an object")
         value = normalize_attention_input(value)
         origin = {}
-        for key in ("title", "description", "attention_note", "ticket_url"):
+        for key in ("title", "description", "alias", "attention_note", "ticket_url"):
             if key not in value:
                 continue
             item = value[key]
@@ -1432,6 +1459,13 @@ class TaskPatch(BaseModel):
     @classmethod
     def ticket(cls, value):
         return clean_ticket(value)
+
+    @field_validator("alias", mode="before")
+    @classmethod
+    def alias_value(cls, value):
+        if value is None:
+            return None
+        return clean_task_alias(value)
 
     @field_validator("title", "description", "attention_note", mode="before")
     @classmethod
@@ -1628,6 +1662,15 @@ async def ai_field_improve(request: Request, body: dict = Body(...)) -> dict:
     require_ai_request(request)
     try:
         return await await_ai_request(request, AI_SERVICE.improve(body))
+    except task_enrichment.AiError as exc:
+        raise ai_failure(exc) from exc
+
+
+@app.post("/api/ai/task-alias")
+async def ai_task_alias(request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    try:
+        return await await_ai_request(request, AI_SERVICE.generate_alias(body))
     except task_enrichment.AiError as exc:
         raise ai_failure(exc) from exc
 
@@ -2136,6 +2179,7 @@ def create_task(body: TaskIn) -> dict:
             "stakeholders": links,
             "scene_ids": body.scene_ids.copy(),
             "description": body.description,
+            "alias": body.alias,
             "status": status,
             "attention_action": body.attention_action,
             "stress_score": body.stress_score,
@@ -2158,6 +2202,8 @@ def create_task(body: TaskIn) -> dict:
         if "history_ref" in data:
             history_store.prepare_operational_state(task)
         log_change(task, "title", "", task["title"], human_now())
+        if task.get("alias"):
+            log_change(task, "alias", "", task["alias"], human_now())
         log_change(task, "status", "", status, human_now())
         sync_attention_aliases(task)
         for key, value in task["checks"].items():
@@ -2223,7 +2269,10 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
             if key == "checks":
                 continue
             if record_log and key != "agreement_note":
-                origin = log_origin[key] if isinstance(log_origin, dict) and key in log_origin else task.get(key)
+                if key == "alias":
+                    origin = task.get("alias", "")
+                else:
+                    origin = log_origin[key] if isinstance(log_origin, dict) and key in log_origin else task.get(key)
                 log_change(task, key, origin, value, when)
         task.update(changes)
         sync_attention_aliases(task)

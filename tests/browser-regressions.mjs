@@ -1062,7 +1062,7 @@ test("Decide has exactly three choices, even when saving a draft", () => {
 });
 
 let writes = [], failSave = false, histories = [], attentionHistoryRequests = [], milestoneActions = [], stakeholderActions = [];
-const aiTest = { projection: null, generator: null, openSettingsCalls: 0, loadSettings: null };
+const aiTest = { projection: null, generator: null, aliasGenerator: null, openSettingsCalls: 0, loadSettings: null };
 const store = {
   state: { projects: [structuredClone(initial)] }, workflow: rules,
   task(id) { return this.state.projects[0].tasks.find((task) => task.id === id); },
@@ -1082,7 +1082,7 @@ const store = {
     return this.state;
   },
 };
-const detail = createTaskDetail({ store, onToday() {}, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => { detailCatalogs.open(projectId, "scenes"); }, onOpenAiSettings: () => { aiTest.openSettingsCalls += 1; }, aiLoadSettings: (...args) => aiTest.loadSettings ? aiTest.loadSettings(...args) : Promise.resolve(aiTest.projection), aiGenerate: (...args) => aiTest.generator(...args) });
+const detail = createTaskDetail({ store, onToday() {}, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => { detailCatalogs.open(projectId, "scenes"); }, onOpenAiSettings: () => { aiTest.openSettingsCalls += 1; }, aiLoadSettings: (...args) => aiTest.loadSettings ? aiTest.loadSettings(...args) : Promise.resolve(aiTest.projection), aiGenerate: (...args) => aiTest.generator(...args), aiGenerateAlias: (...args) => aiTest.aliasGenerator ? aiTest.aliasGenerator(...args) : Promise.resolve({ alias: "" }) });
 const detailCatalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 aiTest.setFailSave = (value) => { failSave = value; };
 aiTest.getWrites = () => writes;
