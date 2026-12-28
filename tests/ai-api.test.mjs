@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  AiRequestError, aiRequest, improveTaskField, improveWholeTask, loadAiSettings,
-  saveAiSettings, testAiConnection, AI_GENERATION_TIMEOUT_MS,
+  AiRequestError, aiRequest, improveTaskField, improveWholeTask, generateTaskAlias, loadAiSettings,
+  saveAiSettings, testAiConnection, AI_GENERATION_TIMEOUT_MS, AI_ALIAS_TIMEOUT_MS,
 } from "../static/js/ai-api.mjs";
 
 const realFetch = globalThis.fetch;
@@ -75,6 +75,7 @@ test("AI helper calls use dedicated methods, bodies and generation budget", asyn
   await testAiConnection();
   await improveTaskField({ schema_version: 1, request_id: "r1" });
   await improveWholeTask({ schema_version: 1, request_id: "r2" });
+  await generateTaskAlias({ schema_version: 1, request_id: "r3" });
   assert.equal(calls[0].url, "/api/ai/settings");
   assert.equal(calls[0].options.method, undefined);
   assert.equal(calls[1].options.method, "PUT");
@@ -86,7 +87,11 @@ test("AI helper calls use dedicated methods, bodies and generation budget", asyn
   assert.equal(JSON.parse(calls[3].options.body).request_id, "r1");
   assert.equal(calls[4].url, "/api/ai/task-improve");
   assert.equal(JSON.parse(calls[4].options.body).request_id, "r2");
+  assert.equal(calls[5].url, "/api/ai/task-alias");
+  assert.equal(calls[5].options.method, "POST");
+  assert.equal(JSON.parse(calls[5].options.body).request_id, "r3");
   assert.equal(AI_GENERATION_TIMEOUT_MS, 70000);
+  assert.equal(AI_ALIAS_TIMEOUT_MS, 30000);
 });
 
 test("metadata errors use the safe generic message for non-structured failures", async () => {

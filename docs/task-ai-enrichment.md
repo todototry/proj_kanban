@@ -172,3 +172,15 @@ privacy boilerplate; setup and credential handling remain in Settings → AI and
   remains outside this feature, like the existing full-snapshot task saves.
 - Real CC Switch compatibility for a specific protocol/model/auth combination is verified only by
   running the synthetic connection test in your environment.
+
+
+## Task alias
+
+Task details include an **Alias** field used for branch/worktree naming (`task/<short-slug>`).
+When a task has no alias and the detail dialog opens, the browser starts one background
+`POST /api/ai/task-alias` request using the current title and description. The response fills
+the alias field only if it is still empty and the task/dialog is still active; the normal
+autosave/commit path persists it. Existing aliases are never overwritten, and manual edits
+or closing the dialog cancel/ignore the background result. The endpoint returns metadata
+only and never writes board state. It uses the same verified loopback AI profile and
+same-origin rules as the other AI routes.
