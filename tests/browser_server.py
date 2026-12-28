@@ -78,5 +78,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="kanban-browser-") as temporary:
         main.DATA_PATH = Path(temporary) / "data.json"
         main.BACKUP_DIR = Path(temporary) / "backups"
+        main.ai_settings.CONFIG_PATH = Path(temporary) / "ai-config.json"
         main.DATA_PATH.write_text(json.dumps(seed()), encoding="utf-8")
         uvicorn.run(main.app, host="127.0.0.1", port=args.port)

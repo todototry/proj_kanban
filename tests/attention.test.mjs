@@ -27,11 +27,11 @@ test("all old attention labels map and At risk remains At Risk", () => {
   assert.equal(attentionState({ stress_type: "__proto__" }).attention_action, "at_risk");
 });
 
-test("six categories retain bilingual hints but use English-only input placeholders", () => {
+test("six categories use English-only hints and input placeholders", () => {
   for (const item of ATTENTION_ACTIONS) {
-    assert.equal(attentionNotePrompt(item.id), item.hint.split("\n")[0]);
-    assert.doesNotMatch(attentionNotePrompt(item.id), /\p{Script=Han}/u);
-    assert.match(item.hint, /\p{Script=Han}/u);
+    assert.equal(attentionNotePrompt(item.id), item.hint);
+    assert.equal(item.hint.split("\n").length, 1);
+    assert.doesNotMatch(item.hint, /\p{Script=Han}/u);
   }
   assert.match(attentionNotePrompt("at_risk"), /due date or acceptance goal/);
   assert.match(attentionNotePrompt(null), /risk/);

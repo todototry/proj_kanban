@@ -11,6 +11,7 @@ import { historyRows, historyTable } from "../static/js/history.mjs";
 import { createProjectTabSorting } from "../static/js/project-tabs.mjs";
 import { registerGanttTests } from "./gantt-browser.mjs?v=independent-subtasks-2";
 import { registerProjectSettingsTests } from "./project-settings-browser.mjs";
+import { registerTaskEnrichTests } from "./task-enrich-browser.mjs";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -1060,6 +1061,7 @@ test("Decide has exactly three choices, even when saving a draft", () => {
 });
 
 let writes = [], failSave = false, histories = [], attentionHistoryRequests = [], milestoneActions = [], stakeholderActions = [];
+const aiTest = { projection: null, generator: null, openSettingsCalls: 0, loadSettings: null };
 const store = {
   state: { projects: [structuredClone(initial)] }, workflow: rules,
   task(id) { return this.state.projects[0].tasks.find((task) => task.id === id); },
@@ -1079,8 +1081,11 @@ const store = {
     return this.state;
   },
 };
-const detail = createTaskDetail({ store, onToday() {}, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => detailCatalogs.open(projectId, "scenes") });
+const detail = createTaskDetail({ store, onToday() {}, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => { detailCatalogs.open(projectId, "scenes"); }, onOpenAiSettings: () => { aiTest.openSettingsCalls += 1; }, aiLoadSettings: (...args) => aiTest.loadSettings ? aiTest.loadSettings(...args) : Promise.resolve(aiTest.projection), aiGenerate: (...args) => aiTest.generator(...args) });
 const detailCatalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
+aiTest.setFailSave = (value) => { failSave = value; };
+aiTest.getWrites = () => writes;
+registerTaskEnrichTests(test, assert, equal, { detail, store, initial, rules, pause, aiTest, aiWrites: writes });
 
 test("Archived subtasks hide completion shortcuts on cards and in details", async () => {
   const original = structuredClone(store.state);
@@ -1504,7 +1509,7 @@ test("One shared Attention history commits category and note drafts and refuses 
   } finally { failSave = false; await detail.close(); store.state = original; }
 });
 
-test("Attention has bilingual category hints and English-only note placeholders", async () => {
+test("Attention has English-only category hints and note placeholders", async () => {
   const original = structuredClone(store.state);
   try {
     await detail.open("b");

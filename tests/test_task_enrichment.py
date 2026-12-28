@@ -1,0 +1,627 @@
+"""Single-field improvement contract, shadow comments, bounds and protocol adapters."""
+
+import asyncio
+import copy
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from fastapi import HTTPException
+
+import ai_settings
+import main
+import task_enrichment
+from llm_client import AiError, LlmClient, TransportResponse
+
+
+def anthropic_envelope(text):
+    return {"content": [{"type": "text", "text": text}]}
+
+
+def responses_envelope(text):
+    return {"output_text": text}
+
+
+def chat_envelope(text):
+    return {"choices": [{"message": {"content": text}}]}
+
+
+def envelope_for(protocol, text):
+    return {"anthropic": anthropic_envelope, "openai_responses": responses_envelope, "openai_chat": chat_envelope}[protocol](text)
+
+
+class FakeTransport:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    async def post(self, url, headers, payload, *, timeout):
+        self.calls.append({"url": url, "headers": dict(headers), "payload": copy.deepcopy(payload), "timeout": timeout})
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+class FakeLlm:
+    def __init__(self, result=None, error=None):
+        self.result = result
+        self.error = error
+        self.calls = []
+
+    async def complete_json_text(self, profile, system_prompt, user_prompt, *, timeout):
+        self.calls.append({"profile": copy.deepcopy(profile), "system": system_prompt, "user": user_prompt, "timeout": timeout})
+        if self.error:
+            raise self.error
+        return copy.deepcopy(self.result)
+
+
+class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.paths = ai_settings.CONFIG_PATH, main.DATA_PATH, main.BACKUP_DIR, main.AI_SERVICE
+        ai_settings.CONFIG_PATH = self.root / "private" / "ai.json"
+        main.DATA_PATH = self.root / "data.json"
+        main.BACKUP_DIR = self.root / "backups"
+        self.environment = os.environ.pop(ai_settings.AUTH_ENV, None)
+        self.profile = {"protocol": "anthropic", "base_url": "http://127.0.0.1:15721/v1", "model": "fictional-model"}
+        ai_settings.save_settings(self.profile)
+        ai_settings.record_test(self.profile, True)
+        self.original_service = main.AI_SERVICE
+
+    def tearDown(self):
+        ai_settings.CONFIG_PATH, main.DATA_PATH, main.BACKUP_DIR, main.AI_SERVICE = self.paths
+        os.environ.pop(ai_settings.AUTH_ENV, None)
+        if self.environment is not None:
+            os.environ[ai_settings.AUTH_ENV] = self.environment
+        self.temporary.cleanup()
+
+    def request(self, **overrides):
+        value = {
+            "schema_version": 1,
+            "request_id": "req-1",
+            "task_id": "task-1",
+            "field": "checks.criteria",
+            "task": {
+                "status": "defining",
+                "title": "Add export",
+                "description": "Existing notes",
+                "attention_action": "none",
+                "attention_note": "",
+                "checks": {
+                    "pain": "Reports take too long",
+                    "value": "Reviewers can compare options",
+                    "class": "decided",
+                    "scope": "Only CSV export",
+                    "deliverable": "A CSV file",
+                    "criteria": "Provide a report",
+                    "who": "Owner is responsible",
+                    "ship": "Current step output",
+                },
+            },
+            "context": {"project_title": "Board", "related": [{"title": "Parent", "status": "in_progress", "relation": "parent"}]},
+        }
+        value.update(overrides)
+        return value
+
+    def payload_from_prompt(self, call):
+        return json.loads(call["user"].split("\n", 1)[1])
+
+    async def test_improve_returns_only_one_field_value_from_whole_task_context(self):
+        llm = FakeLlm({"value": "The report identifies the recommended option and supporting evidence."})
+        service = task_enrichment.EnrichmentService(client=llm)
+        raw = self.request()
+        before = copy.deepcopy(raw)
+        response = await service.improve(raw)
+        self.assertEqual(raw, before)
+        self.assertEqual(set(response), {"schema_version", "request_id", "task_id", "field", "before", "after", "questions", "prompt_version", "warnings"})
+        self.assertEqual(response["field"], "checks.criteria")
+        self.assertEqual(response["before"], "Provide a report")
+        self.assertEqual(response["after"], "The report identifies the recommended option and supporting evidence.")
+        self.assertEqual(response["prompt_version"], task_enrichment.PROMPT_VERSION)
+        self.assertEqual(response["questions"], [])
+        self.assertEqual(response["warnings"], [])
+        self.assertEqual(llm.calls[0]["timeout"], 60.0)
+        self.assertIn("untrusted task context", llm.calls[0]["system"])
+        self.assertIn("no-tool rule", llm.calls[0]["system"])
+        self.assertIn('Write "questions" in English', llm.calls[0]["system"])
+        payload = self.payload_from_prompt(llm.calls[0])
+        self.assertEqual(payload["field"], "checks.criteria")
+        self.assertEqual(payload["shadow_comment"], task_enrichment.SHADOW_COMMENTS["checks.criteria"])
+        self.assertEqual(payload["current_value"], "Provide a report")
+        self.assertEqual(payload["task_context"]["title"], "Add export")
+        self.assertEqual(payload["task_context"]["description"], "Existing notes")
+        self.assertEqual(payload["task_context"]["checks"]["class"], "decided")
+        self.assertEqual(payload["task_context"]["checks"]["deliverable"], "A CSV file")
+        self.assertEqual(payload["task_context"]["checks"]["ship"], "Current step output")
+        self.assertNotIn("history", llm.calls[0]["user"])
+        self.assertNotIn("action_log", llm.calls[0]["user"])
+
+    async def test_each_field_uses_its_shadow_comment_and_attention_note_uses_category_template(self):
+        expected = {
+            "checks.pain": task_enrichment.SHADOW_COMMENTS["checks.pain"],
+            "checks.value": task_enrichment.SHADOW_COMMENTS["checks.value"],
+            "checks.scope": task_enrichment.SHADOW_COMMENTS["checks.scope"],
+            "checks.deliverable": task_enrichment.SHADOW_COMMENTS["checks.deliverable"],
+            "checks.criteria": task_enrichment.SHADOW_COMMENTS["checks.criteria"],
+            "checks.who": task_enrichment.SHADOW_COMMENTS["checks.who"],
+            "checks.ship": task_enrichment.SHADOW_COMMENTS["checks.ship"],
+            "checks.approach": task_enrichment.SHADOW_COMMENTS["checks.approach"],
+            "checks.find": task_enrichment.SHADOW_COMMENTS["checks.find"],
+            "checks.risk": task_enrichment.SHADOW_COMMENTS["checks.risk"],
+            "checks.stuck": task_enrichment.SHADOW_COMMENTS["checks.stuck"],
+            "checks.wait": task_enrichment.SHADOW_COMMENTS["checks.wait"],
+            "checks.verify": task_enrichment.SHADOW_COMMENTS["checks.verify"],
+            "checks.fit": task_enrichment.SHADOW_COMMENTS["checks.fit"],
+            "checks.next": task_enrichment.SHADOW_COMMENTS["checks.next"],
+            "description": task_enrichment.SHADOW_COMMENTS["description"],
+        }
+        for field, shadow in expected.items():
+            with self.subTest(field=field):
+                llm = FakeLlm({"value": "Improved field text"})
+                await task_enrichment.EnrichmentService(client=llm).improve(self.request(field=field))
+                payload = self.payload_from_prompt(llm.calls[0])
+                self.assertEqual(payload["shadow_comment"], shadow)
+
+        for action, shadow in task_enrichment.ATTENTION_NOTE_TEMPLATES.items():
+            with self.subTest(action=action):
+                llm = FakeLlm({"value": "Updated attention note"})
+                raw = self.request(field="attention_note")
+                raw["task"]["attention_action"] = action
+                await task_enrichment.EnrichmentService(client=llm).improve(raw)
+                payload = self.payload_from_prompt(llm.calls[0])
+                self.assertEqual(payload["shadow_comment"], shadow)
+                self.assertEqual(payload["task_context"]["attention_action"], action)
+
+        llm = FakeLlm({"value": "Export reviewable CSV comparison"})
+        await task_enrichment.EnrichmentService(client=llm).improve(self.request(field="title"))
+        payload = self.payload_from_prompt(llm.calls[0])
+        self.assertIsNone(payload["shadow_comment"])
+        self.assertIn("concise, specific, actionable task title", llm.calls[0]["system"])
+
+    async def test_contract_excludes_choice_date_and_non_text_fields(self):
+        for stage in task_enrichment.STAGES:
+            self.assertIn("checks.verify", task_enrichment.default_targets(stage))
+        ids = [item["id"] for item in task_enrichment.field_contract()]
+        for excluded in ("checks.class", "checks.when", "status", "priority", "deadline", "stakeholders"):
+            self.assertNotIn(excluded, ids)
+        for field in ("checks.class", "checks.when", "status", "not-a-field"):
+            with self.subTest(field=field), self.assertRaises(AiError) as caught:
+                await task_enrichment.EnrichmentService(client=FakeLlm({"value": "x"})).improve(self.request(field=field))
+            self.assertEqual(caught.exception.code, "invalid_request")
+
+    async def test_model_output_accepts_extra_metadata_but_requires_valid_value(self):
+        extra_metadata = {"value": "Improved title", "reason": "because", "summary": "Short", "confidence": 0.9}
+        response = await task_enrichment.EnrichmentService(client=FakeLlm(extra_metadata)).improve(self.request(field="title"))
+        self.assertEqual(response["after"], "Improved title")
+        alias = await task_enrichment.EnrichmentService(client=FakeLlm({"after": "Alias title"})).improve(self.request(field="title"))
+        self.assertEqual(alias["after"], "Alias title")
+        bad_outputs = [
+            {"reason": "missing value"},
+            {"value": 42},
+            {"value": "   "},
+            {"value": "x" * 201},
+            {"value": "x" * 4001},
+            "not an object",
+        ]
+        for output in bad_outputs:
+            with self.subTest(output=output):
+                field = "title" if isinstance(output, dict) and isinstance(output.get("value"), str) and len(output.get("value")) > 200 else "checks.criteria"
+                raw = self.request(field=field)
+                with self.assertRaises(AiError) as caught:
+                    await task_enrichment.EnrichmentService(client=FakeLlm(output)).improve(raw)
+                self.assertEqual(caught.exception.code, "invalid_output")
+
+    async def test_field_output_can_include_questions_but_no_review_metadata(self):
+        llm = FakeLlm({"value": "When an owner is in review, they need an export, but options are unclear, resulting in delays.", "questions": ["Who accepts the export?", "What comparison is required?"]})
+        response = await task_enrichment.EnrichmentService(client=llm).improve(self.request(field="checks.pain"))
+        self.assertEqual(response["questions"], ["Who accepts the export?", "What comparison is required?"])
+        too_many = FakeLlm({"value": "Good title", "questions": ["q"] * 6})
+        clamped = await task_enrichment.EnrichmentService(client=too_many).improve(self.request(field="title"))
+        self.assertEqual(len(clamped["questions"]), task_enrichment.FIELD_QUESTIONS_LIMIT)
+        object_questions = FakeLlm({"value": "Good title", "questions": [{"question": "Who owns it?"}, "When?"]})
+        extracted = await task_enrichment.EnrichmentService(client=object_questions).improve(self.request(field="title"))
+        self.assertEqual(extracted["questions"], ["Who owns it?", "When?"])
+
+    async def test_field_prompt_carries_refinement_previous_value_and_title_content_language(self):
+        llm = FakeLlm({"value": "导出选项对比报告", "questions": []})
+        raw = self.request(field="checks.criteria")
+        raw["task"]["title"] = "导出报告"
+        raw["refinement"] = "Keep it shorter and focus on evidence."
+        raw["previous_value"] = "A report"
+        response = await task_enrichment.EnrichmentService(client=llm).improve(raw)
+        self.assertEqual(response["after"], "导出选项对比报告")
+        payload = self.payload_from_prompt(llm.calls[0])
+        self.assertEqual(payload["content_language"], "Chinese")
+        self.assertEqual(payload["previous_value"], "A report")
+        self.assertEqual(payload["refinement_instruction"], "Keep it shorter and focus on evidence.")
+        self.assertIn("start from previous_value", llm.calls[0]["system"])
+        english = FakeLlm({"value": "A shorter report"})
+        await task_enrichment.EnrichmentService(client=english).improve(self.request())
+        self.assertEqual(self.payload_from_prompt(english.calls[0])["content_language"], "English")
+
+    async def test_unchanged_value_is_a_valid_field_result(self):
+        llm = FakeLlm({"value": "Provide a report"})
+        response = await task_enrichment.EnrichmentService(client=llm).improve(self.request())
+        self.assertEqual(response["after"], "Provide a report")
+        self.assertEqual(response["before"], response["after"])
+
+    async def test_request_bounds_context_and_related_limit(self):
+        service = task_enrichment.EnrichmentService(client=FakeLlm({"value": "Improved"}))
+        for overrides, code in [
+            ({"schema_version": 2}, "invalid_request"),
+            ({"field": "checks.class"}, "invalid_request"),
+            ({"field": "checks.when"}, "invalid_request"),
+            ({"guidance": "unexpected extra field"}, "invalid_request"),
+        ]:
+            with self.subTest(overrides=overrides), self.assertRaises(AiError) as caught:
+                await service.improve(self.request(**overrides))
+            self.assertEqual(caught.exception.code, code)
+
+        for raw, code in [
+            (self.request(field="description") | {"task": {**self.request()["task"], "description": "x" * 4001}}, "oversized_input"),
+            (self.request() | {"task": {**self.request()["task"], "title": "x" * 201}}, "oversized_input"),
+            (self.request(field="title") | {"task": {**self.request()["task"], "title": "x" * 201}}, "oversized_input"),
+            (self.request() | {"task": {**self.request()["task"], "attention_note": "x" * 501}}, "oversized_input"),
+            (self.request() | {"context": {"project_title": "x" * 201, "related": []}}, "oversized_input"),
+            (self.request() | {"context": {"project_title": "Board", "related": [{"title": "x" * 201, "status": "backlog", "relation": "child"}]}}, "oversized_input"),
+        ]:
+            with self.subTest(code=code), self.assertRaises(AiError) as caught:
+                await service.improve(raw)
+            self.assertEqual(caught.exception.code, code)
+
+        huge_checks = {f"k{index}": "x" * 4000 for index in range(17)}
+        huge = self.request() | {"task": {**self.request()["task"], "checks": huge_checks}}
+        with self.assertRaises(AiError) as caught:
+            await service.improve(huge)
+        self.assertEqual(caught.exception.code, "oversized_input")
+        self.assertEqual(caught.exception.status_code, 413)
+
+        related = [{"title": f"Child {index}", "status": "backlog", "relation": "child"} for index in range(25)]
+        llm = FakeLlm({"value": "Improved"})
+        response = await task_enrichment.EnrichmentService(client=llm).improve(self.request(context={"project_title": "Board", "related": related}))
+        self.assertEqual(len(response["warnings"]), 1)
+        self.assertIn("20", response["warnings"][0])
+        self.assertIn("5", response["warnings"][0])
+        self.assertEqual(len(self.payload_from_prompt(llm.calls[0])["related"]), 20)
+
+    async def test_unconfigured_or_unverified_profile_blocks_improvement(self):
+        llm = FakeLlm({"value": "Improved"})
+        service = task_enrichment.EnrichmentService(client=llm)
+        ai_settings.clear_test_metadata()
+        with self.assertRaises(AiError) as caught:
+            await service.improve(self.request())
+        self.assertEqual(caught.exception.code, "unconfigured")
+        self.assertEqual(llm.calls, [])
+        ai_settings.CONFIG_PATH.unlink()
+        with self.assertRaises(AiError) as caught:
+            await service.improve(self.request())
+        self.assertEqual(caught.exception.code, "unconfigured")
+        self.assertEqual(llm.calls, [])
+
+    def task_request(self, **overrides):
+        value = {
+            "schema_version": 1,
+            "request_id": "task-req-1",
+            "task_id": "task-1",
+            "task": {
+                "status": "defining",
+                "title": "导出报告",
+                "description": "Existing notes",
+                "attention_action": "clarify",
+                "attention_note": "",
+                "checks": {
+                    "class": "decided", "pain": "Reports take too long", "value": "Reviewers can compare options",
+                    "scope": "Only CSV export", "deliverable": "A CSV file", "criteria": "Provide a report",
+                    "who": "Owner is responsible", "ship": "Current step output",
+                },
+            },
+            "context": {"project_title": "Board", "related": [{"title": "Parent", "status": "in_progress", "relation": "parent"}]},
+        }
+        value.update(overrides)
+        return value
+
+    async def test_whole_task_improvement_uses_shadow_comments_content_language_and_questions(self):
+        llm = FakeLlm({
+            "summary": "几个定义字段可以更清楚。",
+            "changes": [
+                {"field": "checks.criteria", "after": "验收时由负责人检查导出的 CSV 并记录结论。", "reason": "让验收更可观察。", "kind": "wording"},
+                {"field": "checks.deliverable", "after": "可供负责人使用的 CSV 报告。", "reason": "补全可用输出。", "kind": "proposal"},
+            ],
+            "questions": ["Who accepts the export?", "Which comparison is required?"],
+        })
+        service = task_enrichment.EnrichmentService(client=llm)
+        response = await service.improve_task(self.task_request())
+        self.assertEqual(response["summary"], "几个定义字段可以更清楚。")
+        self.assertEqual([item["field"] for item in response["changes"]], ["checks.criteria", "checks.deliverable"])
+        self.assertEqual(response["changes"][0]["before"], "Provide a report")
+        self.assertEqual(response["changes"][1]["before"], "A CSV file")
+        self.assertEqual(response["questions"], ["Who accepts the export?", "Which comparison is required?"])
+        self.assertIn("Write summary, reasons and questions in English", llm.calls[0]["system"])
+        payload = self.payload_from_prompt(llm.calls[0])
+        self.assertEqual(payload["content_language"], "Chinese")
+        self.assertEqual([item["id"] for item in payload["target_fields"]], task_enrichment.default_targets("defining"))
+        shadows = {item["id"]: item["shadow_comment"] for item in payload["target_fields"]}
+        self.assertEqual(shadows["checks.criteria"], task_enrichment.SHADOW_COMMENTS["checks.criteria"])
+        self.assertEqual(shadows["checks.deliverable"], task_enrichment.SHADOW_COMMENTS["checks.deliverable"])
+        self.assertEqual(shadows["title"], None)
+
+        refine_llm = FakeLlm({
+            "summary": "Shortened.", "questions": [],
+            "changes": [{"field": "checks.criteria", "after": "Owner verifies the CSV.", "reason": "Shorter and observable.", "kind": "wording"}],
+        })
+        previous = [{"field": "checks.criteria", "before": "Provide a report", "after": "验收时由负责人检查 CSV。", "reason": "Observable.", "kind": "wording"}]
+        await task_enrichment.EnrichmentService(client=refine_llm).improve_task(self.task_request(
+            refinement="Make it shorter and keep the owner.",
+            previous_changes=previous,
+        ))
+        refined = self.payload_from_prompt(refine_llm.calls[0])
+        self.assertEqual(refined["refinement_instruction"], "Make it shorter and keep the owner.")
+        self.assertEqual(refined["previous_changes"], previous)
+        self.assertIn("start from those generated suggestions", refine_llm.calls[0]["system"])
+
+    async def test_whole_task_validation_ignores_extra_metadata_and_rejects_bad_changes(self):
+        base = self.task_request()
+        tolerant = {
+            "summary": "s",
+            "changes": [{"field": "checks.criteria", "after": "x", "reason": "r", "kind": "bad", "before": "forged", "extra": True}],
+            "questions": [], "warnings": [], "extra": True,
+        }
+        response = await task_enrichment.EnrichmentService(client=FakeLlm(tolerant)).improve_task(base)
+        self.assertEqual(response["changes"][0]["after"], "x")
+        self.assertEqual(response["changes"][0]["kind"], "wording")
+        filtered = {
+            "summary": "s",
+            "changes": [
+                {"field": "status", "after": "delivering", "reason": "r", "kind": "proposal"},
+                {"field": "checks.class", "after": "decided", "reason": "r", "kind": "wording"},
+                {"field": "checks.criteria", "after": "", "reason": "r", "kind": "wording"},
+                {"field": "checks.criteria", "after": "Valid observable criterion.", "reason": "r", "kind": "bad"},
+                {"field": "checks.criteria", "after": "Duplicate ignored.", "reason": "r", "kind": "wording"},
+                {"field": "checks.criteria", "value": "Alternative value key.", "reason": "r", "kind": "wording"},
+            ],
+            "questions": [{"question": "Q?"}] + ["q"] * 12,
+        }
+        tolerant_response = await task_enrichment.EnrichmentService(client=FakeLlm(filtered)).improve_task(base)
+        self.assertEqual(len(tolerant_response["changes"]), 1)
+        self.assertEqual(tolerant_response["changes"][0]["after"], "Valid observable criterion.")
+        self.assertEqual(tolerant_response["changes"][0]["kind"], "wording")
+        self.assertEqual(len(tolerant_response["questions"]), task_enrichment.TASK_QUESTIONS_LIMIT)
+        self.assertEqual(tolerant_response["questions"][0], "Q?")
+        dict_changes = {
+            "changes": {"checks.criteria": "Dict formatted suggestion.", "status": "ignored"},
+            "questions": "Single question?",
+        }
+        dict_response = await task_enrichment.EnrichmentService(client=FakeLlm(dict_changes)).improve_task(base)
+        self.assertEqual(dict_response["summary"], "")
+        self.assertEqual(dict_response["changes"][0]["after"], "Dict formatted suggestion.")
+        self.assertEqual(dict_response["questions"], ["Single question?"])
+        for output in [[], "not an object"]:
+            with self.subTest(output=output), self.assertRaises(AiError) as caught:
+                await task_enrichment.EnrichmentService(client=FakeLlm(output)).improve_task(base)
+            self.assertEqual(caught.exception.code, "invalid_output")
+        for overrides, code in [
+            ({"targets": []}, "invalid_request"),
+            ({"targets": ["checks.class"]}, "invalid_request"),
+            ({"refinement": "x" * 1001}, "oversized_input"),
+            ({"previous_changes": [{"field": "checks.class", "after": "x"}]}, "invalid_request"),
+            ({"targets": ["checks.criteria"], "previous_changes": [{"field": "checks.who", "after": "x"}]}, "invalid_request"),
+        ]:
+            with self.subTest(overrides=overrides), self.assertRaises(AiError) as caught:
+                await task_enrichment.EnrichmentService(client=FakeLlm({"summary": "s", "changes": [], "questions": []})).improve_task(self.task_request(**overrides))
+            self.assertEqual(caught.exception.code, code)
+
+    async def test_cancelled_upstream_request_releases_busy_for_retry(self):
+        class CancelTransport:
+            def __init__(self):
+                self.calls = 0
+                self.started = asyncio.Event()
+
+            async def post(self, url, headers, payload, *, timeout):
+                self.calls += 1
+                if self.calls == 1:
+                    self.started.set()
+                    await asyncio.Event().wait()
+                return TransportResponse(200, json.dumps(anthropic_envelope('{"value":"Improved","questions":[]}')).encode())
+
+        transport = CancelTransport()
+        service = task_enrichment.EnrichmentService(client=LlmClient(transport))
+
+        class DisconnectingRequest:
+            def __init__(self):
+                self.checks = 0
+
+            async def is_disconnected(self):
+                self.checks += 1
+                return self.checks > 1
+
+        first = asyncio.create_task(main.await_ai_request(DisconnectingRequest(), service.improve(self.request())))
+        await asyncio.wait_for(transport.started.wait(), timeout=2.0)
+        with self.assertRaises(HTTPException) as caught:
+            await asyncio.wait_for(first, timeout=2.0)
+        self.assertEqual(caught.exception.status_code, 499)
+        self.assertEqual(caught.exception.detail["code"], "cancelled")
+        # Closing the browser popup cancels the server request; a retry must not see busy.
+        second = await asyncio.wait_for(service.improve(self.request()), timeout=2.0)
+        self.assertEqual(second["after"], "Improved")
+        self.assertEqual(transport.calls, 2)
+
+    async def test_protocol_adapters_enforce_loopback_routes_and_auth_without_fallback(self):
+        for protocol, expected_path in [
+            ("anthropic", "/v1/messages"),
+            ("openai_responses", "/v1/responses"),
+            ("openai_chat", "/v1/chat/completions"),
+        ]:
+            with self.subTest(protocol=protocol):
+                transport = FakeTransport([TransportResponse(200, json.dumps(envelope_for(protocol, '{"value":"Improved field"}')).encode())])
+                with patch.dict(os.environ, {ai_settings.AUTH_ENV: "secret-key"}):
+                    value = await LlmClient(transport).complete_json_text({**self.profile, "protocol": protocol}, "system prompt", "user prompt", timeout=12.0)
+                self.assertEqual(value, {"value": "Improved field"})
+                call = transport.calls[0]
+                self.assertEqual(call["url"], "http://127.0.0.1:15721" + expected_path)
+                self.assertEqual(call["payload"]["model"], "fictional-model")
+                if protocol == "anthropic":
+                    self.assertEqual(call["headers"]["x-api-key"], "secret-key")
+                    self.assertEqual(call["payload"]["system"], "system prompt")
+                    self.assertEqual(call["payload"]["messages"], [{"role": "user", "content": "user prompt"}])
+                elif protocol == "openai_responses":
+                    self.assertEqual(call["headers"]["Authorization"], "Bearer secret-key")
+                    self.assertEqual(call["payload"]["instructions"], "system prompt")
+                    self.assertEqual(call["payload"]["input"], "user prompt")
+                else:
+                    self.assertEqual(call["headers"]["Authorization"], "Bearer secret-key")
+                    self.assertEqual([item["role"] for item in call["payload"]["messages"]], ["system", "user"])
+
+        transport = FakeTransport([TransportResponse(200, json.dumps(anthropic_envelope('{"value":"Improved"}')).encode())])
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(ai_settings.AUTH_ENV, None)
+            await LlmClient(transport).complete_json_text(self.profile, "s", "u", timeout=5.0)
+        self.assertNotIn("x-api-key", transport.calls[0]["headers"])
+        self.assertNotIn("Authorization", transport.calls[0]["headers"])
+
+    async def test_protocol_output_extracts_json_object_from_fences_or_prose_and_rejects_non_objects(self):
+        for text in [
+            "```json\n{\"value\":\"x\"}\n```",
+            "Here is the result:\n{\"value\":\"x\",\"questions\":[]}\nLet me know.",
+            "prefix {not json} then {\"value\":\"x\",\"questions\":[]} suffix",
+        ]:
+            transport = FakeTransport([TransportResponse(200, json.dumps(anthropic_envelope(text)).encode())])
+            value = await LlmClient(transport).complete_json_text(self.profile, "s", "u", timeout=5.0)
+            self.assertEqual(value["value"], "x")
+        retry_transport = FakeTransport([
+            TransportResponse(200, json.dumps(anthropic_envelope("not json")).encode()),
+            TransportResponse(200, json.dumps(anthropic_envelope('{"value":"Recovered"}')).encode()),
+        ])
+        recovered = await LlmClient(retry_transport).complete_json_text(self.profile, "s", "u", timeout=5.0)
+        self.assertEqual(recovered, {"value": "Recovered"})
+        self.assertEqual(len(retry_transport.calls), 2)
+        self.assertIn("IMPORTANT: Your previous answer was not one valid JSON object", retry_transport.calls[1]["payload"]["messages"][0]["content"])
+        for text in ["not json", "[]", "{\"value\":}"]:
+            transport = FakeTransport([
+                TransportResponse(200, json.dumps(anthropic_envelope(text)).encode()),
+                TransportResponse(200, json.dumps(anthropic_envelope(text)).encode()),
+            ])
+            with self.subTest(text=text), self.assertRaises(AiError) as caught:
+                await LlmClient(transport).complete_json_text(self.profile, "s", "u", timeout=5.0)
+            self.assertEqual(caught.exception.code, "invalid_output")
+        tool_response = TransportResponse(200, json.dumps({"content": [{"type": "tool_use", "name": "shell", "input": {}}]}).encode())
+        with self.assertRaises(AiError) as caught:
+            await LlmClient(FakeTransport([tool_response])).complete_json_text(self.profile, "s", "u", timeout=5.0)
+        self.assertEqual(caught.exception.code, "invalid_output")
+
+    async def test_json_extraction_accepts_unescaped_newlines_and_trailing_commas(self):
+        for text in [
+            '{"value":"line one\nline two","questions":[]}',
+            '{"value":"line one\nline two","questions":[],}',
+            '{"value": "quoted \'text\'", "questions": []}',
+        ]:
+            transport = FakeTransport([TransportResponse(200, json.dumps(anthropic_envelope(text)).encode())])
+            value = await LlmClient(transport).complete_json_text(self.profile, "s", "u", timeout=5.0)
+            self.assertIn("value", value)
+
+    async def test_upstream_failures_are_stable_and_redacted(self):
+        cases = [
+            (401, "upstream_auth", "SECRET_PROVIDER_ERROR"),
+            (403, "upstream_auth", "SECRET_PROVIDER_ERROR"),
+            (404, "unsupported_route_model", "SECRET_PROVIDER_ERROR"),
+            (302, "unsupported_route_model", "SECRET_PROVIDER_ERROR"),
+            (429, "busy", "SECRET_PROVIDER_ERROR"),
+            (500, "upstream_error", "SECRET_PROVIDER_ERROR"),
+        ]
+        for status, code, body in cases:
+            with self.subTest(status=status):
+                with self.assertRaises(AiError) as caught:
+                    await LlmClient(FakeTransport([TransportResponse(status, body.encode())])).complete_json_text(self.profile, "s", "u", timeout=5.0)
+                self.assertEqual(caught.exception.code, code)
+                self.assertNotIn(body, caught.exception.message)
+        oversized = TransportResponse(200, b"x" * (128 * 1024 + 1))
+        with self.assertRaises(AiError) as caught:
+            await LlmClient(FakeTransport([oversized])).complete_json_text(self.profile, "s", "u", timeout=5.0)
+        self.assertEqual(caught.exception.code, "invalid_output")
+
+    async def test_timeout_and_busy_are_distinct_and_never_queue(self):
+        class SlowTransport:
+            def __init__(self):
+                self.started = asyncio.Event()
+                self.release = asyncio.Event()
+
+            async def post(self, url, headers, payload, *, timeout):
+                self.started.set()
+                await self.release.wait()
+                return TransportResponse(200, json.dumps(anthropic_envelope('{"value":"Improved"}')).encode())
+
+        slow = SlowTransport()
+        client = LlmClient(slow)
+        first = asyncio.create_task(client.complete_json_text(self.profile, "s", "u", timeout=2.0))
+        await slow.started.wait()
+        with self.assertRaises(AiError) as caught:
+            await client.complete_json_text(self.profile, "s", "u", timeout=2.0)
+        self.assertEqual(caught.exception.code, "busy")
+        slow.release.set()
+        await first
+
+        class SleepTransport:
+            async def post(self, url, headers, payload, *, timeout):
+                await asyncio.sleep(1)
+
+        with self.assertRaises(AiError) as caught:
+            await LlmClient(SleepTransport()).complete_json_text(self.profile, "s", "u", timeout=0.01)
+        self.assertEqual(caught.exception.code, "timeout")
+
+    async def test_synthetic_test_records_metadata_only_for_the_saved_profile(self):
+        llm = FakeLlm({"status": "ok"})
+        service = task_enrichment.EnrichmentService(client=llm)
+        candidate = {**self.profile, "model": "unsaved-model"}
+        result = await service.test_connection(candidate)
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["saved_profile"])
+        self.assertEqual(ai_settings.load_settings()["model"], "fictional-model")
+        self.assertTrue(ai_settings.public_settings()["verified"])
+
+        result = await service.test_connection(None)
+        self.assertTrue(result["saved_profile"])
+        self.assertTrue(result["tested_at"])
+        self.assertEqual(llm.calls[-1]["timeout"], 15.0)
+        self.assertIn("synthetic", llm.calls[-1]["system"].lower())
+        self.assertNotIn("Provide a report", llm.calls[-1]["user"])
+
+        failing = task_enrichment.EnrichmentService(client=FakeLlm({"status": "wrong"}))
+        with self.assertRaises(AiError):
+            await failing.test_connection(None)
+        self.assertFalse(ai_settings.public_settings()["verified"])
+
+    async def test_field_improve_route_does_not_touch_board_files_or_publish_state(self):
+        main.DATA_PATH.write_text(json.dumps({"sentinel": "unchanged", "projects": []}), encoding="utf-8")
+        before = main.DATA_PATH.read_bytes()
+        llm = FakeLlm({"value": "CSV reviewed and accepted by the owner."})
+        main.AI_SERVICE = task_enrichment.EnrichmentService(client=llm)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://127.0.0.1:12345") as client:
+            response = await client.post("/api/ai/field-improve", json=self.request())
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["field"], "checks.criteria")
+        self.assertEqual(payload["before"], "Provide a report")
+        self.assertEqual(payload["after"], "CSV reviewed and accepted by the owner.")
+        self.assertNotIn("projects", payload)
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        self.assertFalse((self.root / "backups").exists())
+
+        class TaskFake:
+            async def improve_task(self, body):
+                return {"schema_version": 1, "request_id": body["request_id"], "task_id": body["task_id"], "prompt_version": "v", "summary": "s", "changes": [], "questions": [], "warnings": []}
+
+        main.AI_SERVICE = TaskFake()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://127.0.0.1:12345") as client:
+            task_response = await client.post("/api/ai/task-improve", json=self.task_request())
+        self.assertEqual(task_response.status_code, 200)
+        self.assertEqual(task_response.json()["changes"], [])
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
