@@ -3,6 +3,7 @@ import { scopeSummary } from "./scope.mjs";
 import { stakeholderCardNotes } from "./collaboration.mjs";
 import { COLUMNS, STRESS_LEVELS, stressSummary, stageName, priorityOf, formatDay, overdue, questionsFor, checkPreview, checkState, sortTasks, visibleTaskIds, hasTaskFilters, todayTaskIds, todayEntry, transitionAllowed, transitionHint, progressState, progressSummary, canAddSubtask, executionComplete, subtaskSummary } from "./workflow.mjs";
 import { ATTENTION_ACTIONS, attentionState } from "./attention.mjs";
+import { runBadge } from "./dispatch.mjs";
 
 export function columnStress(tasks, status) {
   if (!["defining", "in_progress", "blocked", "delivering"].includes(status)) return null;
@@ -38,7 +39,7 @@ export function dropIntent(task, { source, destination, status = task.status }, 
   };
 }
 
-export function cardView(task, { today = false, planned = false, rules, parent = null, nested = false, tasks = [], bandwidth = null, stakeholders = [], stakeholderIds = [] }) {
+export function cardView(task, { today = false, planned = false, rules, parent = null, nested = false, tasks = [], bandwidth = null, stakeholders = [], stakeholderIds = [], agentRun = null }) {
   const priority = priorityOf(task);
   const attentionStateValue = attentionState(task);
   const card = el("article", {
@@ -105,12 +106,27 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   }
   const footer = el("div", { class: "card-footer" });
   if (today) footer.append(el("button", { type: "button", class: "bandwidth-button", "data-action": "bandwidth", "aria-label": `Adjust bandwidth for ${task.title}`, title: "Today's allocated hours · Click to adjust" }, [bandwidth == null ? "Set hours" : `${bandwidth}h`]));
-  if (planned || today) footer.append(el("button", { class: "today-mark", type: "button", "data-action": "toggle-today", "aria-pressed": true, "aria-label": `Remove ${task.title} from today`, title: "Planned for today · Click to remove" }, [icon("sun", 11), "Today"]));
+  if (today) {
+    const badge = agentRun ? runBadge(agentRun) : null;
+    const badgeText = badge ? `${badge.label}${agentRun.runCount > 1 ? ` · ${agentRun.runCount} runs` : ""}` : "Launch agent";
+    footer.append(el("button", {
+      type: "button",
+      class: `agent-button${badge ? ` tone-${badge.tone}` : ""}`,
+      "data-action": "agent",
+      title: agentRun ? `Open agent runs · ${agentRun.worktree_path || agentRun.id}` : "Launch an Orca agent for this task",
+      "aria-label": agentRun ? `${badgeText} for ${task.title}. Open agent runs.` : `Launch agent for ${task.title}`,
+    }, [el("span", { class: "agent-button-label" }, [badgeText])]));
+    if (agentRun) footer.append(el("button", {
+      type: "button", class: "agent-new", "data-action": "agent-new",
+      title: "Launch another agent run", "aria-label": `Launch another agent run for ${task.title}`,
+    }, [icon("play", 12)]));
+  }
+  if (planned && !today) footer.append(el("button", { class: "today-mark", type: "button", "data-action": "toggle-today", "aria-pressed": true, "aria-label": `Remove ${task.title} from today`, title: "Planned for today · Click to remove" }, [icon("sun", 11), "Today"]));
   if (footer.childNodes.length) card.append(footer);
   return card;
 }
 
-export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onQuickAdd = async () => {}, onSubtask = () => {}, onToday = () => {}, onBandwidth = () => {}, onMove = () => {}, onDragStart = () => {}, onLocateParent = null }) {
+export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onQuickAdd = async () => {}, onSubtask = () => {}, onToday = () => {}, onBandwidth = () => {}, onMove = () => {}, onDragStart = () => {}, onLocateParent = null, onAgent = () => {}, onNewAgent = () => {}, runFor = () => null }) {
   let view = null;
   let drag = null;
   let lastPlan = null;
@@ -211,7 +227,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       todayList.style.setProperty("--columns", groups.length);
       for (const group of groups) {
         const shown = group.tasks.filter((task) => visible.has(task.id));
-        const cards = el("div", { class: "focus-cards" }, shown.map((task) => cardView(task, { today: true, planned: true, rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), bandwidth: todayEntry(project, task.id)?.bandwidth })));
+        const cards = el("div", { class: "focus-cards" }, shown.map((task) => cardView(task, { today: true, planned: true, rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), bandwidth: todayEntry(project, task.id)?.bandwidth, agentRun: runFor(task.id) })));
         if (!shown.length) cards.append(el("p", { class: "focus-column-empty" }, [filtered ? "No matching tasks for today" : group.id === "archived" ? "Archived tasks stay off today." : "No tasks for today"]));
         todayList.append(el("section", { class: "focus-column", "data-status": group.id, "data-drop-zone": "today", "aria-label": `${group.name} · Today` }, [
           el("div", { class: "column-head" }, [el("span", { class: `status-dot ${group.id}`, "aria-hidden": "true" }), el("h3", {}, [group.name]), el("span", { class: "small-count" }, [filtered ? `${shown.length}/${group.tasks.length}` : String(group.tasks.length)]), columnStress(group.tasks, group.id, { today: true })]), cards,
@@ -248,6 +264,8 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     else if (action?.dataset.action === "menu") onMenu(id, action);
     else if (action?.dataset.action === "add-subtask") onSubtask(id);
     else if (["deliver", "reopen"].includes(action?.dataset.action)) Promise.resolve(onMove(id, action.dataset.action === "deliver" ? "delivering" : "in_progress")).catch(onError);
+    else if (action?.dataset.action === "agent") Promise.resolve(onAgent(id)).catch(onError);
+    else if (action?.dataset.action === "agent-new") Promise.resolve(onNewAgent(id)).catch(onError);
     else if (action?.dataset.action === "bandwidth") Promise.resolve(onBandwidth(id)).catch(onError);
     else if (action?.dataset.action === "toggle-today") Promise.resolve(onToday(id, !todayTaskIds(view.project).has(id))).catch(onError);
     else if (action?.dataset.action === "children") { expanded.has(id) ? expanded.delete(id) : expanded.add(id); render(view); }

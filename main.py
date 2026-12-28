@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 import history_store
 import history_migration
 import json_store
+import orca_dispatch
 
 ROOT = Path(__file__).resolve().parent
 DATA_PATH = ROOT / "data.json"
@@ -1702,6 +1703,105 @@ def project_execution_candidates(project_id: str) -> dict:
         return {"targets": targets, "source": "legacy-local", "draft_only": True}
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(status_code=400, detail="Local candidate mappings are invalid. Review the local config; nothing was imported.") from exc
+
+
+class DispatchPrepare(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["implement", "investigate"] | None = None
+    repo: str | None = Field(default=None, max_length=200)
+    name: str | None = Field(default=None, max_length=80)
+    agent: str | None = Field(default=None, max_length=100)
+    model: str | None = Field(default=None, max_length=200)
+    effort: str | None = Field(default=None, max_length=40)
+    investigation_brief: str = Field(default="", max_length=16400)
+    read_sources: list[str] = Field(default_factory=list, max_length=20)
+
+
+def dispatch_directory() -> Path:
+    return DATA_PATH.parent / ".kanban-dispatch"
+
+
+def require_dispatch_origin(request: Request) -> None:
+    """Allow local same-origin pages and local tools; reject cross-origin browser calls."""
+    origin = request.headers.get("origin")
+    if not origin:
+        return
+    parsed = urlsplit(origin)
+    host = request.headers.get("host", "")
+    if parsed.scheme not in {"http", "https"} or not host or parsed.netloc.lower() != host.lower():
+        raise HTTPException(status_code=403, detail="Cross-origin dispatch actions are not allowed.")
+
+
+@app.get("/api/tasks/{task_id}/dispatch/options")
+def dispatch_options(task_id: str, request: Request) -> dict:
+    require_dispatch_origin(request)
+    directory = dispatch_directory()
+    state = read_state()
+    try:
+        config = orca_dispatch.load_local_config(directory)
+        return orca_dispatch.options_for_task(state, config, directory, task_id, orca_dispatch.Runner())
+    except orca_dispatch.Refusal as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/tasks/{task_id}/dispatch/prepare")
+def dispatch_prepare(task_id: str, body: DispatchPrepare, request: Request) -> dict:
+    require_dispatch_origin(request)
+    directory = dispatch_directory()
+    state = read_state()
+    try:
+        config = orca_dispatch.load_local_config(directory)
+        payload = body.model_dump()
+        for key in ("repo", "name", "agent", "model", "effort"):
+            if isinstance(payload.get(key), str):
+                payload[key] = payload[key].strip() or None
+        plan = orca_dispatch.prepare_plan(state, config, directory, task_id, payload, orca_dispatch.Runner())
+        return {"plan": plan}
+    except orca_dispatch.Refusal as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/dispatch/plans/{plan_id}/approve")
+def dispatch_approve(plan_id: str, request: Request) -> dict:
+    require_dispatch_origin(request)
+    directory = dispatch_directory()
+    state = read_state()
+    try:
+        config = orca_dispatch.load_local_config(directory)
+        run = orca_dispatch.dispatch_plan(plan_id, state, config, directory, orca_dispatch.Runner())
+        return {"run": orca_dispatch.public_run(run)}
+    except orca_dispatch.Refusal as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/dispatch/runs")
+def dispatch_runs(request: Request, project_id: str | None = None, task_id: str | None = None) -> dict:
+    require_dispatch_origin(request)
+    directory = dispatch_directory()
+    try:
+        return orca_dispatch.list_runs(directory, orca_dispatch.Runner(), project_id=project_id, task_id=task_id)
+    except orca_dispatch.Refusal as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/dispatch/runs/{run_id}/activate")
+def dispatch_run_activate(run_id: str, request: Request) -> dict:
+    require_dispatch_origin(request)
+    directory = dispatch_directory()
+    try:
+        return orca_dispatch.activate_run(directory, run_id, orca_dispatch.Runner())
+    except orca_dispatch.Refusal as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/dispatch/runs/{run_id}")
+def dispatch_run_detail(run_id: str, request: Request) -> dict:
+    require_dispatch_origin(request)
+    directory = dispatch_directory()
+    try:
+        return orca_dispatch.get_run_detail(directory, run_id, orca_dispatch.Runner())
+    except orca_dispatch.Refusal as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/projects/{project_id}/collaboration/{kind}")

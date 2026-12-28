@@ -41,6 +41,8 @@ const PATHS = {
   check: ["M5 12l4 4L19 6"],
   tasks: ["M9 6h12M9 12h12M9 18h12M3 5l1 1 2-2M3 11l1 1 2-2M3 17l1 1 2-2"],
   archive: ["M3 3h18v5H3ZM5 8v13h14V8M9 12h6"],
+  spark: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8ZM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"],
+  play: ["M8 5l11 7-11 7Z"],
 };
 
 export function icon(name, size = 18) {

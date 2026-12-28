@@ -755,6 +755,7 @@ test("Board and Today cards are natively draggable and retain their status", () 
   equal(card("a", "today").closest("[data-status]").dataset.status, "in_progress");
   assert(!card("a", "today").querySelector(".priority-mark"), "Priority is expressed only by the border");
   assert(card("a", "today").textContent.includes("Solve"), "Attention metadata must remain visible");
+  assert(!card("a", "today").querySelector(".today-mark"), "Today cards do not repeat a Today badge inside the Today tray");
 });
 
 test("Card shortcuts toggle Today without opening task details", () => {

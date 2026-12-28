@@ -182,6 +182,36 @@
     <form id="organize-form" class="dialog-shell"><header class="dialog-header"><h2 id="organize-title">Make a subtask</h2><button class="icon-button" type="button" data-dismiss="organize-dialog" aria-label="Cancel organizing task">×</button></header><div class="dialog-body"><p id="organize-note" class="dialog-note"></p><label>Parent task<select name="parent_id" required></select></label><p id="organize-error" class="form-error" role="alert" hidden></p></div><footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="organize-dialog">Cancel</button><button class="button primary" type="submit">Confirm parent</button></footer></form>
   </dialog>
 
+  <dialog id="dispatch-dialog" class="dispatch-dialog" aria-labelledby="dispatch-title">
+    <form id="dispatch-form" class="dialog-shell">
+      <header class="dialog-header"><div><span class="eyebrow">START AN AGENT</span><h2 id="dispatch-title">Launch agent</h2><p id="dispatch-task" class="field-hint"></p></div><button class="icon-button" type="button" data-dismiss="dispatch-dialog" aria-label="Cancel launching agent">×</button></header>
+      <div class="dialog-body">
+        <div class="dispatch-grid">
+          <label>Mode (auto-selected)<select name="mode" data-dispatch-field></select><span id="dispatch-mode-hint" class="field-hint"></span></label>
+          <label>Repository<select name="repo" data-dispatch-field></select><span id="dispatch-repo-hint" class="field-hint"></span><button id="dispatch-settings-link" class="text-button" type="button" hidden>Open Project settings</button></label>
+          <label>Agent<select name="agent" data-dispatch-field></select></label>
+          <label>Model<input name="model" maxlength="200" data-dispatch-field placeholder="Agent default"></label>
+          <label>Effort<input name="effort" maxlength="40" data-dispatch-field placeholder="Model default"></label>
+          <label>Short name / branch<input name="name" maxlength="48" required pattern="[a-z0-9]+(?:[-/][a-z0-9]+)*" data-dispatch-field placeholder="e.g. feature/analysis"><span class="field-hint">Lowercase English description. Branches are stable per task: task/&lt;description&gt;-&lt;taskid&gt;. Slashes become hyphens; multiple runs of the same task reuse the same branch and worktree (no timestamp suffix).</span></label>
+        </div>
+        <label id="dispatch-brief-row" hidden>Investigation brief<textarea name="investigation_brief" rows="3" maxlength="16000" data-dispatch-field placeholder="Optional focus for the read-only investigation"></textarea></label>
+        <details class="dispatch-plan-details" open><summary>Prepared plan &amp; Prompt</summary><p id="dispatch-plan-status" class="field-hint" role="status"></p><div id="dispatch-plan" class="dispatch-plan"></div></details>
+        <p class="dialog-note">Launching creates a worktree and starts an agent. It does not change task status, Today, or priority.</p>
+        <p id="dispatch-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="dispatch-dialog">Cancel</button><button id="dispatch-approve" class="button primary" type="submit" disabled>Approve &amp; launch</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="dispatch-run-dialog" class="dispatch-dialog" aria-labelledby="dispatch-run-title">
+    <div class="dialog-shell">
+      <header class="dialog-header"><div><span class="eyebrow">AGENT RUN</span><h2 id="dispatch-run-title">Agent run</h2></div><button class="icon-button" type="button" data-dismiss="dispatch-run-dialog" aria-label="Close agent run">×</button></header>
+      <div id="dispatch-run-content" class="dialog-body dispatch-run-content"></div>
+      <p id="dispatch-run-error" class="form-error dispatch-run-error" role="alert" hidden></p>
+      <footer class="dialog-actions"><button id="dispatch-run-refresh" class="button secondary" type="button">Refresh</button><button id="dispatch-run-new" class="button secondary" type="button">New run</button><button id="dispatch-run-open" class="button primary" type="button">Open in Orca</button><button class="button secondary" type="button" data-dismiss="dispatch-run-dialog">Close</button></footer>
+    </div>
+  </dialog>
+
   <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title">
     <div class="dialog-shell"><header class="dialog-header"><div><span id="history-eyebrow" class="eyebrow">LOOKING BACK</span><h2 id="history-title">History</h2></div><button class="icon-button" type="button" data-dismiss="history-dialog" aria-label="Close history">×</button></header><div id="history-content" class="dialog-body history-content"></div><footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="history-dialog">Close</button></footer></div>
   </dialog>

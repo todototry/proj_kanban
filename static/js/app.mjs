@@ -14,6 +14,7 @@ import { filterValues, canonicalStatus, taskMoveNotes } from "./workflow.mjs";
 import { createCatalogManager } from "./catalog-manager.mjs";
 import { createSubtaskMove } from "./subtask-move.mjs";
 import { createProjectSettings } from "./project-settings.mjs";
+import { createDispatch } from "./dispatch.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -27,6 +28,7 @@ let folded = stored(KEYS.today) !== "open", mobileStatus = canonicalStatus(store
 if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "defining";
 if (stored(KEYS.status) && stored(KEYS.status) !== mobileStatus) remember(KEYS.status, mobileStatus);
 let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null, transferAction = null;
+let dispatch = null;
 const filters = { query: "", priority: "", stress: "", attention: "", scope: "", stakeholder: "", scene: "" };
 let filterExpanded = false;
 let filterOverflowExpanded = false;
@@ -57,7 +59,7 @@ function notify(error = null, retry = null) {
 async function safe(action) { try { return await action(); } catch (error) { notify(error); return false; } }
 const menu = createMenu($("context-menu"));
 createCheckTooltips();
-const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onQuickAdd: async (title, projectId) => {
+const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onAgent: (id) => safe(() => dispatch.openAgent(id)), onNewAgent: (id) => safe(() => dispatch.openLaunch(id)), runFor: (id) => dispatch?.watch(id) || null, onQuickAdd: async (title, projectId) => {
   await store.mutate("/api/tasks", { method: "POST", body: { project_id: projectId, title, status: "backlog" } });
   if (currentId === projectId) { clearFilters(); reveal("backlog"); }
 }, onLocateParent: (parent) => {
@@ -70,6 +72,7 @@ const detail = createTaskDetail({ store, onMove: (id, status) => safe(() => open
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
 const catalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 const projectSettings = createProjectSettings({ store });
+dispatch = createDispatch({ store, onChange: () => { if (store.state?.projects?.length) render(); }, onOpenSettings: () => projectSettings.open(currentId) });
 function toggleFilter(key, value) {
   const selected = filterValues(filters[key]);
   filters[key] = !value ? [] : selected.includes(value) ? selected.filter((id) => id !== value) : [...selected, value];
@@ -104,6 +107,7 @@ function applyFold() {
 function render() {
   if (!project()) currentId = store.state.projects[0]?.id || null;
   const current = project();
+  dispatch?.syncProject(currentId);
   const boardView = view !== "gantt";
   $("board-workspace").hidden = !boardView;
   $("gantt-workspace").hidden = view !== "gantt";
@@ -341,7 +345,10 @@ function openTaskMenu(id, anchor) {
   if (!task) return;
   const planned = todayTaskIds(project()).has(id);
   const item = (label, name, run, extra = {}) => ({ label, icon: name, run, onError: notify, ...extra });
+  const run = typeof dispatch === "undefined" ? null : dispatch?.watch(id);
   const items = [item("Open details", "edit", () => detail.open(id))];
+  if (run) items.push(item(run.runCount > 1 ? `View agent runs (${run.runCount})` : "View agent run", "spark", () => { if (typeof dispatch !== "undefined") return dispatch.openRun(run.id); }));
+  items.push(item(run ? "Launch another agent run…" : "Launch agent…", "spark", () => { if (typeof dispatch !== "undefined") return dispatch.openLaunch(id); }));
   if (task.status !== "archived") items.push(item(planned ? "Remove from today" : "Add to today", "sun", () => planned ? removeToday(id) : openToday(id)));
   if (planned) items.push(item("Adjust bandwidth", "edit", () => openToday(id, { edit: true })));
   items.push({ separator: true }, { caption: "Next steps" });
