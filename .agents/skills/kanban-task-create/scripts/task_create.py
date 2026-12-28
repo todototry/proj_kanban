@@ -164,6 +164,8 @@ class OneShotAPI:
                 raise Error("History store changed; stop rather than create again")
         if path.startswith("/api/history?") and self.store_id and result.get("store_id") != self.store_id:
             raise Error("History store changed during verification")
+        if path == "/api/state" and self.store_id and (result.get("history_ref") or {}).get("store_id") != self.store_id:
+            raise Error("Board store changed during preflight/verification")
         return result
 
 

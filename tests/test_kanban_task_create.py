@@ -293,6 +293,36 @@ class IsolatedAPITests(PrivateFixture):
         self.assertEqual(self.writes(), [])
         self.assertFalse(tc.record_path(tc.read_draft(self.path)[0]).exists())
 
+    def test_store_switch_during_preflight_stops_before_post(self):
+        self.split()
+        original = self.api.request
+        def switched(method, path, body=None, request_id=None):
+            result = original(method, path, body, request_id)
+            if path == "/api/state":
+                result["history_ref"]["store_id"] = "different-store"
+            return result
+        self.api.request = switched
+        with self.assertRaises(tc.Error):
+            self.apply()
+        self.assertEqual(self.writes(), [])
+
+    def test_exclusive_attempt_reservation_prevents_second_post(self):
+        self.split()
+        original = tc.exclusive_write
+        def reserve_first(path, text):
+            original(path, text)
+            # Another invocation wins the reservation before this invocation can post.
+            original(path, text)
+        with patch.object(tc, "exclusive_write", side_effect=reserve_first):
+            result = self.apply()
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["operations"][0]["request_attempted"])
+        self.assertEqual(self.writes(), [])
+        result = self.apply()
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["existing_attempt_read_only"])
+        self.assertEqual(self.writes(), [])
+
     def test_record_write_failure_or_draft_change_before_post_does_not_create(self):
         self.split()
         with patch.object(tc, "exclusive_write", side_effect=OSError("disk failure")):
