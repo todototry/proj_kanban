@@ -1473,7 +1473,7 @@ test("One shared Attention history commits category and note drafts and refuses 
     await detail.open("b", { attention: true });
     const form = document.getElementById("detail-form");
     equal(form.querySelectorAll('.detail-attention-group .field-history-button').length, 1);
-    const heading = form.querySelector('.attention-note-heading');
+    const heading = form.querySelector('.detail-attention-group .attention-note-heading');
     equal(heading.querySelector('label').textContent, "Attention note");
     assert(heading.lastElementChild.matches('[aria-label="Attention history"]'), "Shared history is at the end of the note heading");
     assert(!form.querySelector('fieldset[aria-label="Attention"] .field-history-button'), "Category has no separate history entry");

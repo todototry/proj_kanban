@@ -231,20 +231,48 @@
 
   <dialog id="ai-settings-dialog" class="ai-settings-dialog" aria-labelledby="ai-settings-title">
     <form id="ai-settings-form" class="dialog-shell">
-      <header class="dialog-header"><div><h2 id="ai-settings-title">AI settings</h2><p class="field-hint">Optional local CC Switch proxy connection for task enrichment.</p></div><button class="icon-button" type="button" data-ai-settings-close aria-label="Close AI settings">×</button></header>
-      <div class="dialog-body">
-        <p class="dialog-note">Configure an explicitly running loopback proxy. Ports are never scanned, and no credential or provider table is imported from CC Switch.</p>
-        <div class="ai-settings-grid">
-          <label>Protocol<select name="protocol" required><option value="anthropic">Anthropic Messages</option><option value="openai_responses">OpenAI Responses</option><option value="openai_chat">OpenAI Chat Completions</option></select></label>
-          <label>Model<input name="model" maxlength="200" required placeholder="Model ID shown in CC Switch" autocomplete="off"></label>
-        </div>
-        <label>Loopback proxy base URL<input name="base_url" maxlength="2048" required placeholder="http://127.0.0.1:15721" autocomplete="off" spellcheck="false"><span class="field-hint">Only http(s) loopback IP addresses such as 127.0.0.1 or ::1 with an explicit port are accepted, optionally ending in /v1. Remote URLs, credentials in URLs, query strings and redirects are rejected.</span></label>
+      <header class="dialog-header"><div><h2 id="ai-settings-title">AI settings</h2><p class="field-hint">Local loopback endpoints for task enrichment, typically forwarded by CC Switch.</p></div><button class="icon-button" type="button" data-ai-settings-close aria-label="Close AI settings">×</button></header>
+      <div class="dialog-body ai-settings-body">
+        <p class="dialog-note">Choose one endpoint as the default. Only loopback URLs such as http://127.0.0.1:15721 are accepted. The board never stores a key here.</p>
+        <section class="ai-endpoints" aria-labelledby="ai-endpoints-title">
+          <div class="ai-section-head"><h3 id="ai-endpoints-title">Endpoints</h3><button id="ai-add-endpoint" class="button secondary" type="button">＋ Add endpoint</button></div>
+          <div id="ai-endpoint-list" class="ai-endpoint-list" role="radiogroup" aria-label="Default AI endpoint"></div>
+          <p id="ai-endpoint-empty" class="field-hint" hidden>No endpoints yet. Add a loopback endpoint such as http://127.0.0.1:15721.</p>
+        </section>
+        <section id="ai-endpoint-editor" class="ai-endpoint-editor" aria-labelledby="ai-endpoint-editor-title" hidden>
+          <h3 id="ai-endpoint-editor-title">Add endpoint</h3>
+          <div class="ai-settings-grid">
+            <label>Name<input id="ai-endpoint-name" class="ai-input" maxlength="120" autocomplete="off" placeholder="CC Switch · Anthropic"></label>
+            <label>Protocol<select id="ai-endpoint-protocol" class="ai-input"><option value="anthropic">Anthropic Messages</option><option value="openai_responses">OpenAI Responses</option><option value="openai_chat">OpenAI Chat Completions</option></select></label>
+          </div>
+          <label>Loopback proxy base URL<input id="ai-endpoint-base-url" class="ai-input" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:15721"><span class="field-hint">Only http(s) loopback IP addresses such as 127.0.0.1 or ::1 with an explicit port are accepted, optionally ending in /v1, /openai/v1, /anthropic/v1 or /litellm/v1.</span></label>
+          <label>Model
+            <select id="ai-endpoint-model-select" class="ai-input"></select>
+            <input id="ai-endpoint-model-custom" class="ai-input" maxlength="200" autocomplete="off" placeholder="Full model ID" hidden>
+            <span id="ai-endpoint-model-hint" class="field-hint">Choose a saved alias or Custom model ID…</span>
+          </label>
+          <div class="ai-editor-actions">
+            <span id="ai-editor-status" class="field-hint" role="status" aria-live="polite"></span>
+            <div class="ai-row-actions"><button id="ai-endpoint-test" class="button secondary" type="button">Test connection</button><button id="ai-endpoint-cancel" class="button secondary" type="button">Cancel</button><button id="ai-endpoint-save" class="button primary" type="button">Save endpoint</button></div>
+          </div>
+        </section>
+        <section class="ai-aliases" aria-labelledby="ai-aliases-title">
+          <div class="ai-section-head"><h3 id="ai-aliases-title">Model aliases</h3><button id="ai-add-alias" class="button secondary" type="button">＋ Add alias</button></div>
+          <p class="field-hint">Use a short alias such as @sonnet in an endpoint. Full model IDs are shown and edited only here.</p>
+          <div id="ai-alias-list" class="ai-alias-list"></div>
+          <p id="ai-alias-empty" class="field-hint" hidden>No model aliases saved.</p>
+          <div id="ai-alias-editor" class="ai-alias-editor" hidden>
+            <label>Alias name<input id="ai-alias-name" class="ai-input" maxlength="40" autocomplete="off" placeholder="sonnet"></label>
+            <label>Full model ID<input id="ai-alias-target" class="ai-input" maxlength="200" autocomplete="off" placeholder="claude-sonnet-4-20250514"></label>
+            <div class="ai-row-actions"><button id="ai-alias-save" class="button primary" type="button">Save alias</button><button id="ai-alias-cancel" class="button secondary" type="button">Cancel</button></div>
+          </div>
+        </section>
         <p id="ai-auth-status" class="field-hint"></p>
         <p id="ai-test-status" class="field-hint" role="status" aria-live="polite"></p>
         <section class="ai-settings-privacy"><h3>Privacy and limits</h3><p class="field-hint">Generating sends the current unsaved task draft, selected target fields, bounded parent/direct-child summaries and optional guidance. It never sends history, unrelated tasks, repository content, stakeholder directories or AI credentials. A loopback proxy may forward requests to a remote supplier, which may incur cost. Closing the task detail cancels the client request; upstream cancellation is best effort. Prompt and output bodies are not logged by this board.</p></section>
         <p id="ai-settings-error" class="form-error" role="alert" hidden></p>
       </div>
-      <footer class="dialog-actions"><button class="button secondary" type="button" data-ai-settings-close>Close</button><button id="ai-test-button" class="button secondary" type="button">Test connection</button><button class="button primary" type="submit">Save AI settings</button></footer>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-ai-settings-close>Close</button><button class="button primary" type="submit">Save AI settings</button></footer>
     </form>
   </dialog>
 

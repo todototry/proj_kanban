@@ -11,22 +11,30 @@ history files remain local; AI configuration is kept in a separate private file.
 2. Click **✨** in the top bar. **Settings** (top-right gear) → **AI assistance** →
    **AI settings…** remains an alternative, separate from data management. The top-bar icon is
    only an entry point; configuration status, errors and connection testing stay inside the dialog.
-   Verification means the saved profile passed its last test, not that the proxy is continuously online.
-3. Choose Anthropic Messages, OpenAI Responses or OpenAI Chat Completions, enter a loopback base
-   URL such as `http://127.0.0.1:15721` (optionally ending in `/v1`) and the model ID.
-4. **Save AI settings**, then **Test connection**. The test uses a synthetic prompt only and does
-   not send task text. Generation stays disabled until the saved profile matches a successful test.
-   Changing the protocol, base URL or model clears the verified state until you test again.
-   Clicking a task's ✨ entry with an unconfigured or unverified profile opens AI settings
-   directly, preserving the task draft and improvement popup underneath. A successful saved-profile
-   test resumes improvement in that popup.
-5. If your proxy requires a key, set `KANBAN_AI_API_KEY` in the server process environment before
-   starting `./start.sh`. The key is never entered, stored or returned by the browser. Do not put
-   credentials in the base URL or create `.env*` files in this repository.
+3. Add one or more named loopback endpoints. Each endpoint has a name, Anthropic Messages / OpenAI
+   Responses / OpenAI Chat Completions protocol, a loopback base URL such as
+   `http://127.0.0.1:15721` (optionally ending in `/v1`, `/openai/v1`, `/anthropic/v1` or
+   `/litellm/v1`) and a model. Only loopback URLs are accepted.
+4. Pick the **default** endpoint with the radio control in the endpoint list. Generation, alias
+   generation and connection tests use that default endpoint. If there are no endpoints, clicking
+   a task's ✨ entry opens AI settings directly while preserving the task draft and improvement popup.
+5. Optionally manage **Model aliases**: map a short name such as `sonnet` to a full model ID, then
+   choose `@sonnet` in an endpoint's Model control. Endpoint rows and editors show only the alias;
+   the resolver expands it to the full ID on the server for each request. Alias changes apply to
+   every endpoint that references them; an alias in use cannot be deleted until those endpoints
+   change. There is no automatic provider-catalog or "latest version" lookup.
+6. **Save AI settings**. **Test connection** is optional: it uses a synthetic prompt only and
+   does not send task text. A test failure or an untested endpoint never blocks generation or
+   saving; runtime failures are reported in the improvement popup. Changing an endpoint's protocol,
+   base URL or model clears its recorded last-test status until it is tested again.
+7. Keys are not entered or stored in AI settings. Let CC Switch handle forwarding credentials, or
+   optionally set `KANBAN_AI_API_KEY` in the server process environment before starting
+   `./start.sh`. Do not put credentials in the base URL or create `.env*` files in this repository.
 
 Configuration is stored at `~/.config/proj-kanban/ai.json` by default (override for tests with
-`KANBAN_AI_CONFIG`). It is written atomically with owner-only permissions and is not included in
-board backups, exports or `data.json`.
+`KANBAN_AI_CONFIG`). The version-2 document stores named endpoints, the default endpoint ID and
+model aliases; a legacy version-1 profile migrates to one default endpoint. It is written
+atomically with owner-only permissions and is not included in board backups, exports or `data.json`.
 
 ## Entry points
 
@@ -134,20 +142,20 @@ refines the current output instead of starting over.
   `AI request failed: code=... status=...` (never prompt/output/credential bodies) so a plain
   `502 Bad Gateway` access-log line can be traced to invalid output, upstream auth/route or proxy
   failure.
-- Failures use stable redacted categories: unconfigured/unverified, invalid configuration, proxy
-  offline, upstream authentication, unsupported route/model, busy, timeout, invalid output and
-  oversized input. Provider response bodies, credentials and prompt text are not logged.
-- When unconfigured or unverified, the dialog explains setup and links to Settings → AI without
-  discarding the task draft. After the profile is saved and verified, an open dialog can start
-  generation automatically.
+- Failures use stable redacted categories: unconfigured, invalid configuration, proxy offline,
+  upstream authentication, unsupported route/model, busy, timeout, invalid output and oversized
+  input. Provider response bodies, credentials and prompt text are not logged.
+- When no endpoint is configured, the dialog explains setup and links to Settings → AI without
+  discarding the task draft. After an endpoint is saved, an open dialog can start generation
+  automatically without waiting for a connection test.
 - **Proxy offline / CC Switch not running:** start the proxy, confirm its loopback port, then use
-  **Regenerate** and retry **Test connection** if needed.
+  **Regenerate** or the endpoint's **Test connection** if needed.
 - **Upstream authentication:** check the proxy profile or set `KANBAN_AI_API_KEY` for the server
   process and restart the local server.
 - **Unsupported route/model:** confirm the protocol and model ID shown in CC Switch; the board never
   silently falls back to another protocol or supplier.
-- **Profile changed / stale verification:** open Settings → AI settings…, save the intended profile
-  and run **Test connection** again.
+- **Profile changed or alias missing:** open Settings → AI settings…, fix the endpoint or alias
+  mapping and save. Tests are diagnostic only and never a prerequisite for generating.
 - Removing AI integration only requires deleting the private AI config if desired; task and history
   storage has no AI schema migration.
 
@@ -166,7 +174,7 @@ requests and fields are rejected rather than truncated. The task popup does not 
 privacy boilerplate; setup and credential handling remain in Settings → AI and this document.
 
 - Only HTTP(S) loopback IP literals such as `127.0.0.1` or `::1` with an explicit port are accepted.
-  Base URLs may be an origin or end in `/v1`; userinfo, query strings, fragments, unexpected base
+  Base URLs may be an origin or end in `/v1`, `/openai/v1`, `/anthropic/v1` or `/litellm/v1`; userinfo, query strings, fragments, unexpected base
   paths, non-loopback hosts and redirects are rejected. Environment proxy inheritance is disabled.
 - AI routes reject cross-origin and cross-site browser requests. CORS is not enabled for them.
 - One upstream AI operation may run per server process; competing requests receive `busy`.
@@ -188,5 +196,5 @@ When a task has no alias and the detail dialog opens, the browser starts one bac
 the alias field only if it is still empty and the task/dialog is still active; the normal
 autosave/commit path persists it. Existing aliases are never overwritten, and manual edits
 or closing the dialog cancel/ignore the background result. The endpoint returns metadata
-only and never writes board state. It uses the same verified loopback AI profile and
+only and never writes board state. It uses the same default loopback endpoint and model alias resolution and
 same-origin rules as the other AI routes.

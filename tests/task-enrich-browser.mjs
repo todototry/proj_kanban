@@ -21,12 +21,16 @@ const STAGE_DEFAULTS = Object.fromEntries(Object.entries(BASE).map(([stage, fiel
 
 const projection = (overrides = {}) => ({
   configured: true,
-  verified: true,
+  default_endpoint_id: "ep_test",
+  endpoints: [{
+    id: "ep_test", name: "CC Switch", protocol: "anthropic",
+    base_url: "http://127.0.0.1:15721/v1", model: "fictional-model",
+    is_default: true, last_test: { ok: true, at: "2026-12-28T15:00:00+08:00" },
+  }],
+  model_aliases: {},
   auth_configured: false,
   auth_env: "KANBAN_AI_API_KEY",
-  tested_at: "2026-12-28T15:00:00+08:00",
   config_error: null,
-  settings: { protocol: "anthropic", base_url: "http://127.0.0.1:15721/v1", model: "fictional-model" },
   field_contract: FIELDS,
   stage_defaults: STAGE_DEFAULTS,
   prompt_version: "task-enrich-v2",
@@ -264,8 +268,8 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
-  test("Unconfigured field entry opens settings directly, keeps the draft and resumes after verification", async () => {
-    resetStore(); resetAi(projection({ configured: false, verified: false, settings: null, tested_at: null }));
+  test("Unconfigured field entry opens settings directly, keeps the draft and resumes after configuration", async () => {
+    resetStore(); resetAi(projection({ configured: false, default_endpoint_id: null, endpoints: [], model_aliases: {} }));
     try {
       await open();
       setInput(form().elements.title, "Unsaved draft title");
@@ -286,26 +290,32 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
         };
       };
       await detail.refreshAi();
-      await wait(() => captured && $("task-enrich-after").value === "Improved unsaved title", "automatic generation after settings verification");
+      await wait(() => captured && $("task-enrich-after").value === "Improved unsaved title", "automatic generation after configuration");
       equal(captured.field, "title");
       equal(captured.task.title, "Unsaved draft title");
     } finally { if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
-  test("Unverified whole-task entry opens settings without generating or changing the draft", async () => {
-    resetStore(); resetAi(projection({ verified: false, tested_at: null }));
+  test("Configured endpoint generates immediately even when it was never tested", async () => {
+    resetStore(); resetAi(projection({
+      endpoints: [{ ...projection().endpoints[0], last_test: null }],
+    }));
     let generated = false;
-    aiTest.generator = async () => { generated = true; throw new Error("Unexpected generation"); };
+    aiTest.generator = async (payload) => {
+      generated = true;
+      return {
+        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+        field: payload.field, before: payload.task.title, after: "Untested endpoint still works",
+        questions: [], prompt_version: "task-enrich-v2", warnings: [],
+      };
+    };
     try {
       await open();
       setInput(form().elements.title, "Keep this draft");
-      form().querySelector(".detail-ai-button").click();
-      await wait(() => aiTest.openSettingsCalls === 1, "direct verification setup");
-      assert(popup().open && $("task-detail").open, "Setup preserves both dialogs");
-      equal(form().elements.title.value, "Keep this draft");
-      assert(!generated, "Unverified profile never sends task text");
-      await detail.refreshAi();
-      equal(aiTest.openSettingsCalls, 1, "Refresh does not reopen setup repeatedly");
+      form().querySelector('[data-ai-field="title"]').click();
+      await wait(() => popup().open && $("task-enrich-after").value === "Untested endpoint still works", "automatic generation without verification");
+      assert(generated, "Untested endpoint sends the request");
+      equal(aiTest.openSettingsCalls, 0, "Configured endpoint never forces AI settings open");
     } finally { if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
@@ -381,6 +391,7 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     } finally { if (popup().open) popup().close(); if ($("task-detail").open) await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
 
     resetStore(); resetAi(); resetStore();
+    store.task("b").alias = "";
     let releaseManual;
     aiTest.aliasGenerator = () => new Promise((resolve) => { releaseManual = () => resolve({ alias: "task/generated-later" }); });
     try {
@@ -393,25 +404,34 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     } finally { if (popup().open) popup().close(); if ($("task-detail").open) await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
-  test("AI settings UI saves and tests a sanitized loopback profile without credential inputs", async () => {
-    const state = { configured: false, settings: null, auth_configured: false, auth_env: "KANBAN_AI_API_KEY", tested_at: null, verified: false, config_error: null, field_contract: FIELDS, stage_defaults: STAGE_DEFAULTS, prompt_version: "task-enrich-v2" };
+  test("AI settings UI manages multiple endpoints, default selection and model aliases without credentials", async () => {
+    const state = projection({
+      configured: false, default_endpoint_id: null, endpoints: [], model_aliases: {},
+    });
     const calls = [];
     const request = {
       async load() { calls.push(["load"]); return structuredClone(state); },
-      async save(candidate) {
-        calls.push(["save", structuredClone(candidate)]);
-        state.configured = true; state.settings = structuredClone(candidate); state.verified = false; state.tested_at = null;
+      async save(payload) {
+        calls.push(["save", structuredClone(payload)]);
+        state.configured = payload.endpoints.length > 0;
+        state.default_endpoint_id = payload.default_endpoint_id;
+        state.model_aliases = structuredClone(payload.model_aliases);
+        state.endpoints = payload.endpoints.map((endpoint) => ({
+          ...structuredClone(endpoint),
+          is_default: endpoint.id === payload.default_endpoint_id,
+          last_test: null,
+        }));
         return structuredClone(state);
       },
-      async test(candidate) {
-        calls.push(["test", structuredClone(candidate)]);
-        state.verified = true; state.tested_at = "2026-12-28T16:00:00+08:00";
-        return { ok: true, tested_at: state.tested_at, saved_profile: true };
+      async test(payload) {
+        calls.push(["test", structuredClone(payload)]);
+        return { ok: true, tested_at: "2026-12-28T16:00:00+08:00", saved_endpoint: Boolean(payload.endpoint_id), endpoint_id: payload.endpoint_id || null };
       },
     };
     const changes = [];
-    const ui = createAiSettings({ request, onChange: (next) => changes.push(next.verified) });
+    const ui = createAiSettings({ request, onChange: (next) => changes.push(next.default_endpoint_id) });
     const dialog = $("ai-settings-dialog"), settingsForm = $("ai-settings-form");
+    let editorOpen = false;
     try {
       await ui.open();
       assert(dialog.open, "AI settings dialog opens");
@@ -419,25 +439,65 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       equal($("open-ai-settings").getAttribute("aria-label"), "AI settings");
       assert(!settingsForm.querySelector('input[type="password"], input[name*="key"], input[name*="token"]'), "No credential input exists");
       assert($("ai-auth-status").textContent.includes("KANBAN_AI_API_KEY"), "Auth status names only the server environment variable");
-      equal(Object.keys(state.settings || {}).length, 0, "Opening does not save a profile");
-      setInput(settingsForm.elements.model, "fictional-model");
-      setInput(settingsForm.elements.base_url, "http://127.0.0.1:15721/v1");
-      settingsForm.elements.protocol.value = "openai_chat";
-      settingsForm.elements.protocol.dispatchEvent(new Event("change", { bubbles: true }));
+      equal(state.endpoints.length, 0, "Opening does not save a profile");
+      assert(!$("ai-endpoint-editor").hidden, "Empty configuration opens the endpoint editor");
+
+      setInput($("ai-endpoint-name"), "CC Switch");
+      setInput($("ai-endpoint-base-url"), "http://127.0.0.1:15721/v1");
+      $("ai-endpoint-protocol").value = "openai_chat";
+      $("ai-endpoint-protocol").dispatchEvent(new Event("change", { bubbles: true }));
+      equal($("ai-endpoint-model-select").value, "__custom__", "With no aliases the model control uses custom input");
+      setInput($("ai-endpoint-model-custom"), "fictional-model");
+      $("ai-endpoint-save").click();
+      equal($("ai-endpoint-list").querySelectorAll(".ai-endpoint-row").length, 1, "Endpoint is added to the draft");
+      assert($("ai-endpoint-list").textContent.includes("CC Switch"), "Endpoint row appears");
+      assert(!calls.some(([name]) => name === "save"), "Saving an endpoint draft does not call the server yet");
+
+      $("ai-add-alias").click();
+      setInput($("ai-alias-name"), "sonnet");
+      setInput($("ai-alias-target"), "claude-sonnet-4-20250514");
+      $("ai-alias-save").click();
+      assert($("ai-alias-list").textContent.includes("@sonnet"), "Alias appears in the alias list");
+      assert($("ai-alias-list").textContent.includes("claude-sonnet-4-20250514"), "Full model ID is visible in the alias manager");
+
+      $("ai-add-endpoint").click();
+      setInput($("ai-endpoint-name"), "Local vLLM");
+      setInput($("ai-endpoint-base-url"), "http://127.0.0.1:8000/v1");
+      $("ai-endpoint-protocol").value = "openai_chat";
+      $("ai-endpoint-protocol").dispatchEvent(new Event("change", { bubbles: true }));
+      equal($("ai-endpoint-model-select").value, "@sonnet", "New endpoints default to the first saved alias");
+      $("ai-endpoint-save").click();
+      const rows = [...$("ai-endpoint-list").querySelectorAll(".ai-endpoint-row")];
+      equal(rows.length, 2, "Two endpoints are in the draft");
+      const aliasRow = rows.find((row) => row.textContent.includes("Local vLLM"));
+      assert(aliasRow.textContent.includes("@sonnet"), "Endpoint row shows the alias");
+      assert(!aliasRow.textContent.includes("claude-sonnet-4-20250514"), "Endpoint row never shows the resolved full model ID");
+
+      const secondRadio = aliasRow.querySelector('input[type="radio"]');
+      secondRadio.checked = true;
+      secondRadio.dispatchEvent(new Event("change", { bubbles: true }));
+      assert(aliasRow.classList.contains("ai-default") || $("ai-endpoint-list").querySelectorAll(".ai-default").length === 1, "Default selection is visible");
+
+      const firstRow = [...$("ai-endpoint-list").querySelectorAll(".ai-endpoint-row")].find((row) => row.textContent.includes("CC Switch"));
+      const testButton = [...firstRow.querySelectorAll("button")].find((button) => button.textContent === "Test");
+      testButton.click();
+      await wait(() => calls.some(([name]) => name === "test"), "row connection test");
+      assert(calls.find(([name]) => name === "test")[1].endpoint_id, "Row test targets the saved endpoint id");
+
       settingsForm.requestSubmit();
       await wait(() => calls.some(([name]) => name === "save"), "settings save");
-      equal(calls.find(([name]) => name === "save")[1], { protocol: "openai_chat", base_url: "http://127.0.0.1:15721/v1", model: "fictional-model" });
-      assert($("ai-test-status").textContent.includes("Test connection"), "Saved profile asks for verification");
-      equal(changes, [false]);
-      equal($("open-ai-settings").title, "AI settings", "Entry tooltip never exposes connection status");
-      $("ai-test-button").click();
-      await wait(() => calls.some(([name]) => name === "test") && $("ai-test-status").textContent.includes("verified"), "synthetic connection test");
-      equal(calls.find(([name]) => name === "test")[1], { protocol: "openai_chat", base_url: "http://127.0.0.1:15721/v1", model: "fictional-model" });
-      assert(ui.projection.verified, "Tested projection is verified");
-      equal($("open-ai-settings").textContent, "✨", "Verification never adds a visible status label");
-      equal($("open-ai-settings").getAttribute("aria-label"), "AI settings");
-      assert($("ai-test-status").textContent.includes("Tested at"), "UI shows the honest tested timestamp");
-      equal(changes.at(-1), true);
+      const saved = calls.find(([name]) => name === "save")[1];
+      equal(saved.endpoints.length, 2);
+      equal(saved.endpoints[0].name, "CC Switch");
+      equal(saved.endpoints[0].model, "fictional-model");
+      equal(saved.endpoints[1].model, "@sonnet");
+      assert(!JSON.stringify(saved.endpoints).includes("claude-sonnet-4-20250514"), "Saving endpoints never includes the resolved model ID for an alias");
+      equal(saved.model_aliases, { sonnet: "claude-sonnet-4-20250514" });
+      equal(saved.default_endpoint_id, saved.endpoints[1].id, "Selected endpoint is saved as the default");
+      assert($("ai-test-status").textContent.includes("AI settings saved"), "Saved status is shown without requiring verification");
+      equal(changes.at(-1), saved.default_endpoint_id);
+      equal($("open-ai-settings").getAttribute("title") || $("open-ai-settings").dataset.tooltip, "AI settings", "Entry tooltip never exposes connection status");
+
       request.load = async () => { throw new Error("Settings unavailable"); };
       await ui.refresh();
       equal($("open-ai-settings").getAttribute("aria-label"), "AI settings", "Load failures do not change the entry");

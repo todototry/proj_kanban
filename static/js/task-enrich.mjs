@@ -106,8 +106,7 @@ export function createTaskEnrichPopup({
     if (!settingsLoaded) return "Loading AI settings…";
     if (!projection) return "AI settings could not be loaded. Open AI settings and try again.";
     if (projection.config_error && !projection.configured) return projection.config_error;
-    if (!projection.configured) return "AI is not configured yet. Click ✨ in the top bar to add and test a local proxy.";
-    if (!projection.verified) return "The saved AI profile is not verified. Open AI settings and test connection before generating.";
+    if (!projection.configured) return "AI is not configured yet. Click ✨ in the top bar to add a loopback endpoint.";
     return "";
   }
 
@@ -357,7 +356,7 @@ export function createTaskEnrichPopup({
     }
     if (disposed || !dialog.open) return;
     if (mode === "task" && !targetsInitialized) initializeTargets();
-    if (autoGenerate && projection?.configured && projection.verified) await runImprovement();
+    if (autoGenerate && projection?.configured) await runImprovement();
     else {
       state = "idle"; render();
       if (guideSetup && setupProblem()) openAiSettings();

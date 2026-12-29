@@ -70,8 +70,11 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
         main.BACKUP_DIR = self.root / "backups"
         self.environment = os.environ.pop(ai_settings.AUTH_ENV, None)
         self.profile = {"protocol": "anthropic", "base_url": "http://127.0.0.1:15721/v1", "model": "fictional-model"}
-        ai_settings.save_settings(self.profile)
-        ai_settings.record_test(self.profile, True)
+        ai_settings.save_configuration({
+            "default_endpoint_id": "ep_test",
+            "endpoints": [{"id": "ep_test", "name": "Test endpoint", **self.profile}],
+            "model_aliases": {},
+        })
         self.original_service = main.AI_SERVICE
 
     def tearDown(self):
@@ -290,19 +293,28 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("5", response["warnings"][0])
         self.assertEqual(len(self.payload_from_prompt(llm.calls[0])["related"]), 20)
 
-    async def test_unconfigured_or_unverified_profile_blocks_improvement(self):
+    async def test_unconfigured_profile_blocks_improvement_but_untested_profile_generates(self):
         llm = FakeLlm({"value": "Improved"})
         service = task_enrichment.EnrichmentService(client=llm)
         ai_settings.clear_test_metadata()
-        with self.assertRaises(AiError) as caught:
-            await service.improve(self.request())
-        self.assertEqual(caught.exception.code, "unconfigured")
-        self.assertEqual(llm.calls, [])
+        response = await service.improve(self.request())
+        self.assertEqual(response["after"], "Improved")
+        self.assertEqual(len(llm.calls), 1)
         ai_settings.CONFIG_PATH.unlink()
         with self.assertRaises(AiError) as caught:
             await service.improve(self.request())
         self.assertEqual(caught.exception.code, "unconfigured")
-        self.assertEqual(llm.calls, [])
+        self.assertEqual(len(llm.calls), 1)
+
+    async def test_default_endpoint_model_alias_resolves_before_the_request(self):
+        ai_settings.save_configuration({
+            "default_endpoint_id": "ep_alias",
+            "endpoints": [{"id": "ep_alias", "name": "Alias endpoint", **self.profile, "model": "@sonnet"}],
+            "model_aliases": {"sonnet": "claude-sonnet-4-20250514"},
+        })
+        llm = FakeLlm({"value": "Improved"})
+        await task_enrichment.EnrichmentService(client=llm).improve(self.request())
+        self.assertEqual(llm.calls[0]["profile"]["model"], "claude-sonnet-4-20250514")
 
     def task_request(self, **overrides):
         value = {
@@ -573,27 +585,31 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
             await LlmClient(SleepTransport()).complete_json_text(self.profile, "s", "u", timeout=0.01)
         self.assertEqual(caught.exception.code, "timeout")
 
-    async def test_synthetic_test_records_metadata_only_for_the_saved_profile(self):
+    async def test_synthetic_test_records_metadata_only_for_the_saved_endpoint(self):
         llm = FakeLlm({"status": "ok"})
         service = task_enrichment.EnrichmentService(client=llm)
-        candidate = {**self.profile, "model": "unsaved-model"}
+        candidate = {"endpoint": {**self.profile, "name": "Unsaved endpoint", "model": "unsaved-model"}}
         result = await service.test_connection(candidate)
         self.assertTrue(result["ok"])
-        self.assertFalse(result["saved_profile"])
+        self.assertFalse(result["saved_endpoint"])
         self.assertEqual(ai_settings.load_settings()["model"], "fictional-model")
-        self.assertTrue(ai_settings.public_settings()["verified"])
+        self.assertIsNone(ai_settings.public_settings()["endpoints"][0]["last_test"])
 
         result = await service.test_connection(None)
-        self.assertTrue(result["saved_profile"])
+        self.assertTrue(result["saved_endpoint"])
+        self.assertEqual(result["endpoint_id"], "ep_test")
         self.assertTrue(result["tested_at"])
         self.assertEqual(llm.calls[-1]["timeout"], 15.0)
         self.assertIn("synthetic", llm.calls[-1]["system"].lower())
         self.assertNotIn("Provide a report", llm.calls[-1]["user"])
+        self.assertTrue(ai_settings.public_settings()["endpoints"][0]["last_test"]["ok"])
 
         failing = task_enrichment.EnrichmentService(client=FakeLlm({"status": "wrong"}))
         with self.assertRaises(AiError):
             await failing.test_connection(None)
-        self.assertFalse(ai_settings.public_settings()["verified"])
+        last_test = ai_settings.public_settings()["endpoints"][0]["last_test"]
+        self.assertFalse(last_test["ok"])
+        self.assertIn("unexpected response", last_test["message"])
 
     async def test_field_improve_route_does_not_touch_board_files_or_publish_state(self):
         main.DATA_PATH.write_text(json.dumps({"sentinel": "unchanged", "projects": []}), encoding="utf-8")

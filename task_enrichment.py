@@ -538,42 +538,45 @@ class EnrichmentService:
     def __init__(self, client=None):
         self.client = client or LlmClient()
 
-    async def _verified_profile(self) -> dict:
+    async def _active_profile(self) -> dict:
         try:
-            stored = ai_settings.load_metadata()
-            profile = ai_settings.load_settings()
+            profile = ai_settings.load_active_profile()
         except ValueError as exc:
             raise AiError("invalid_configuration", str(exc), 400) from exc
         if profile is None:
-            raise AiError("unconfigured", "AI is not configured. Add and test a loopback profile in Settings → AI.", 400)
-        metadata = ai_settings.metadata_of({"protocol": profile["protocol"], "base_url": profile["base_url"], "model": profile["model"], **stored})
-        if not metadata["verified"]:
-            raise AiError("unconfigured", "Test and verify the saved AI profile in Settings → AI before generating.", 400)
+            raise AiError("unconfigured", "AI is not configured. Add a loopback endpoint in Settings → AI.", 400)
         return profile
 
     async def generate_alias(self, raw: dict) -> dict:
         return await generate_alias(self, raw)
 
-    async def test_connection(self, candidate: dict | None = None) -> dict:
+    async def test_connection(self, request: dict | None = None) -> dict:
         try:
-            profile = ai_settings.candidate_for_request(candidate)
+            target = ai_settings.resolve_test_target(request)
         except ValueError as exc:
             raise AiError("invalid_configuration", str(exc), 400) from exc
+        profile = target["profile"]
         try:
             value = await self.client.complete_json_text(profile, SYNTHETIC_SYSTEM, SYNTHETIC_USER, timeout=15.0)
             validate_synthetic_output(value)
-        except AiError:
+        except AiError as exc:
             try:
-                ai_settings.record_test(profile, False)
+                ai_settings.record_endpoint_test(target.get("endpoint_id"), target["candidate"], False, exc.message)
             except (OSError, ValueError):
                 pass
             raise
-        metadata = ai_settings.record_test(profile, True)
-        return {"ok": True, "tested_at": metadata.get("tested_at"), "saved_profile": bool(metadata.get("tested_at"))}
+        recorded = ai_settings.record_endpoint_test(target.get("endpoint_id"), target["candidate"], True)
+        tested_at = (recorded or {}).get("at") or ai_settings.now_iso()
+        return {
+            "ok": True,
+            "tested_at": tested_at,
+            "saved_endpoint": bool(recorded),
+            "endpoint_id": target.get("endpoint_id"),
+        }
 
     async def improve(self, raw: dict) -> dict:
         request, before, shadow_comment, refinement, content_language, warnings = parse_field_request(raw)
-        profile = await self._verified_profile()
+        profile = await self._active_profile()
         system_prompt, user_prompt = build_field_prompt(request, before, shadow_comment, refinement, content_language)
         model_value = await self.client.complete_json_text(profile, system_prompt, user_prompt, timeout=60.0)
         after, questions = validate_field_output(model_value, request)
@@ -591,7 +594,7 @@ class EnrichmentService:
 
     async def improve_task(self, raw: dict) -> dict:
         request, targets, shadows, refinement, content_language, previous, warnings = parse_task_request(raw)
-        profile = await self._verified_profile()
+        profile = await self._active_profile()
         system_prompt, user_prompt = build_task_prompt(request, targets, shadows, refinement, content_language, previous)
         model_value = await self.client.complete_json_text(profile, system_prompt, user_prompt, timeout=60.0)
         summary, changes, questions = validate_task_output(model_value, request, targets)
@@ -687,7 +690,7 @@ def parse_alias_request(raw: dict) -> AliasRequest:
 
 async def generate_alias(service, raw: dict) -> dict:
     request = parse_alias_request(raw)
-    profile = await service._verified_profile()
+    profile = await service._active_profile()
     system_prompt, user_prompt = build_alias_prompt(request)
     model_value = await service.client.complete_json_text(profile, system_prompt, user_prompt, timeout=30.0)
     alias = validate_alias_output(model_value)

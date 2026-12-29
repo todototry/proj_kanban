@@ -1608,10 +1608,13 @@ def ai_get_settings(request: Request) -> dict:
 @app.put("/api/ai/settings")
 def ai_put_settings(request: Request, body: dict = Body(...)) -> dict:
     require_ai_request(request)
-    if not isinstance(body, dict) or set(body) != {"protocol", "base_url", "model"}:
-        raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Provide protocol, base_url and model only. Credentials stay in the server environment."})
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Provide a JSON object with default_endpoint_id, endpoints and model_aliases."})
+    unknown = set(body) - {"default_endpoint_id", "endpoints", "model_aliases"}
+    if unknown or "endpoints" not in body:
+        raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Provide default_endpoint_id, endpoints and model_aliases only. Keys stay in CC Switch and are not accepted here."})
     try:
-        ai_settings.save_settings(body)
+        ai_settings.save_configuration(body)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": str(exc)}) from exc
     except OSError as exc:
@@ -1646,13 +1649,19 @@ async def await_ai_request(request: Request, coroutine):
 @app.post("/api/ai/test")
 async def ai_test_connection(request: Request, body: dict | None = Body(default=None)) -> dict:
     require_ai_request(request)
-    candidate = None
-    if body is not None:
-        if not isinstance(body, dict) or set(body) != {"protocol", "base_url", "model"}:
-            raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Provide protocol, base_url and model only. Credentials stay in the server environment."})
-        candidate = body
+    if body is not None and not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "The connection test body must be a JSON object."})
+    if isinstance(body, dict):
+        unknown = set(body) - {"endpoint_id", "endpoint"}
+        if unknown:
+            raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Provide endpoint_id and/or endpoint only. Keys stay in CC Switch and are not accepted here."})
+        candidate = body.get("endpoint")
+        if candidate is not None and not isinstance(candidate, dict):
+            raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "The endpoint candidate must be a JSON object."})
+        if isinstance(candidate, dict) and set(candidate) - {"name", "protocol", "base_url", "model"}:
+            raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Endpoint candidates accept name, protocol, base_url and model only."})
     try:
-        return await await_ai_request(request, AI_SERVICE.test_connection(candidate))
+        return await await_ai_request(request, AI_SERVICE.test_connection(body))
     except task_enrichment.AiError as exc:
         raise ai_failure(exc) from exc
 

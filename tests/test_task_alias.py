@@ -41,8 +41,11 @@ class TaskAliasTests(unittest.IsolatedAsyncioTestCase):
         main.DATA_PATH.write_text(json.dumps({"projects": [{"id": "p1", "name": "Board", "tasks": []}]}), encoding="utf-8")
         self.environment = os.environ.pop(ai_settings.AUTH_ENV, None)
         self.profile = {"protocol": "anthropic", "base_url": "http://127.0.0.1:15721/v1", "model": "fictional-model"}
-        ai_settings.save_settings(self.profile)
-        ai_settings.record_test(self.profile, True)
+        ai_settings.save_configuration({
+            "default_endpoint_id": "ep_test",
+            "endpoints": [{"id": "ep_test", "name": "Test endpoint", **self.profile}],
+            "model_aliases": {},
+        })
         self.original_service = main.AI_SERVICE
 
     def tearDown(self):

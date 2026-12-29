@@ -71,7 +71,7 @@ test("AI helper calls use dedicated methods, bodies and generation budget", asyn
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   };
   await loadAiSettings();
-  await saveAiSettings({ protocol: "anthropic", base_url: "http://127.0.0.1:15721", model: "fictional" });
+  await saveAiSettings({ default_endpoint_id: "ep_1", endpoints: [{ id: "ep_1", name: "Local", protocol: "anthropic", base_url: "http://127.0.0.1:15721", model: "fictional" }], model_aliases: {} });
   await testAiConnection();
   await improveTaskField({ schema_version: 1, request_id: "r1" });
   await improveWholeTask({ schema_version: 1, request_id: "r2" });
@@ -79,7 +79,7 @@ test("AI helper calls use dedicated methods, bodies and generation budget", asyn
   assert.equal(calls[0].url, "/api/ai/settings");
   assert.equal(calls[0].options.method, undefined);
   assert.equal(calls[1].options.method, "PUT");
-  assert.deepEqual(JSON.parse(calls[1].options.body), { protocol: "anthropic", base_url: "http://127.0.0.1:15721", model: "fictional" });
+  assert.deepEqual(JSON.parse(calls[1].options.body).endpoints[0].model, "fictional");
   assert.equal(calls[2].options.method, "POST");
   assert.equal(calls[2].options.body, undefined);
   assert.equal(calls[3].url, "/api/ai/field-improve");
