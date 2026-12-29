@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI improve task — prototype (Status × Field tabs)</title>
+<style>
+  :root {
+    --ink: #243128; --muted: #6b756d; --line: #d9ded6; --soft: #f2f5ef;
+    --surface: #fff; --accent: #497a3a; --accent-dark: #31592a; --accent-soft: #edf4e8;
+    --bg: #e8ebe4; --warn: #9c804b; --danger: #b42318;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  button, input, textarea { font: inherit; color: inherit; }
+  .demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; background: #1f2a20; color: #e7efe2; font-size: 12px; }
+  .demo-bar strong { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #a9c79c; }
+  .demo-bar button { border: 1px solid #4d6645; background: #2c3b2b; color: #e7efe2; border-radius: 6px; padding: 4px 9px; cursor: pointer; font-size: 11px; }
+  .demo-bar button:hover { background: #3b5038; }
+  .demo-bar button.is-on { background: #597e4e; border-color: #7aa36d; }
+  .stage { padding: 22px 16px 44px; display: flex; justify-content: center; }
+  .dialog { width: min(780px, calc(100vw - 28px)); max-height: min(86dvh, 780px); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: 13px; box-shadow: 0 18px 50px rgba(20, 32, 22, .22); overflow: hidden; }
+  .dialog[hidden], [hidden] { display: none !important; }
+  .dialog-header { display: flex; align-items: center; gap: 8px; padding: 14px 18px 8px; flex: none; }
+  .dialog-header h1 { margin: 0 auto 0 0; font-size: 15px; font-weight: 650; }
+  .icon-button { border: 0; background: transparent; width: 28px; height: 28px; border-radius: 7px; cursor: pointer; color: var(--muted); font-size: 15px; }
+  .icon-button:hover { background: var(--soft); color: var(--ink); }
+  .menu-wrap { position: relative; }
+  .menu { position: absolute; right: 0; top: 32px; z-index: 5; width: 168px; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: #fff; box-shadow: 0 8px 22px rgba(20, 32, 22, .16); display: flex; flex-direction: column; }
+  .menu button { border: 0; background: transparent; text-align: left; padding: 7px 9px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+  .menu button:hover { background: var(--soft); }
+  .status-tabs { display: flex; gap: 4px; padding: 0 18px 8px; overflow-x: auto; flex: none; border-bottom: 1px solid #eef1ec; }
+  .status-tab { flex: none; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 7px; padding: 5px 9px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+  .status-tab:hover { color: var(--accent-dark); background: var(--soft); }
+  .status-tab[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+  .status-tab .star { color: var(--accent); margin-left: 3px; font-size: 10px; }
+  .status-tab .count { color: var(--muted); margin-left: 4px; font-size: 10px; font-weight: 400; }
+  .dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 18px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .status-line { display: flex; flex-direction: column; gap: 7px; flex: none; }
+  .headline { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.45; }
+  .headline.muted { color: var(--muted); font-weight: 500; }
+  .questions { border: 1px solid #d7e3d1; border-radius: 8px; background: #f8fbf6; }
+  .questions summary { padding: 7px 9px; cursor: pointer; font-size: 12px; color: var(--accent-dark); list-style: none; }
+  .questions summary::-webkit-details-marker { display: none; }
+  .questions summary::before { content: "▸ "; display: inline-block; }
+  .questions[open] summary::before { content: "▾ "; }
+  .questions ul { margin: 0; padding: 0 10px 8px 26px; font-size: 12px; }
+  .questions li { margin: 3px 0; }
+  .review { display: grid; grid-template-columns: minmax(138px, 172px) minmax(0, 1fr); gap: 12px; min-height: 0; align-items: start; }
+  .rail { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .rail-title { margin: 0 0 2px; padding: 0 2px; color: var(--muted); font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
+  .rail-row { display: flex; align-items: center; min-width: 0; border: 1px solid #d6e2d0; border-radius: 7px; background: #fff; color: var(--muted); }
+  .rail-row.is-selected { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+  .rail-row.is-accepted { border-color: var(--accent); background: #edf5e7; color: var(--accent-dark); font-weight: 600; }
+  .rail-row.is-accepted.is-selected { box-shadow: 0 0 0 1px var(--accent) inset; }
+  .rail-row.is-nosuggestion { border-style: dashed; background: #fafbf8; }
+  .rail-row.is-nosuggestion.is-selected { border-color: var(--accent); background: var(--accent-soft); }
+  .rail-tab { flex: 1; min-width: 0; padding: 6px 4px 6px 8px; border: 0; background: transparent; text-align: left; font-size: 11px; cursor: pointer; overflow-wrap: anywhere; }
+  .rail-tab:hover { color: var(--accent-dark); }
+  .rail-nosuggestion { flex: none; padding-right: 6px; font-size: 9px; color: var(--muted); }
+  .rail-check { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 5px 6px 5px 2px; font-size: 10px; cursor: pointer; user-select: none; }
+  .rail-check input { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
+  .detail { min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+  .detail-head { display: flex; align-items: center; gap: 8px; }
+  .detail-head strong { font-size: 13px; }
+  .kind { margin-left: auto; padding: 2px 5px; border-radius: 5px; background: var(--soft); color: var(--muted); font-size: 10px; white-space: nowrap; }
+  .diff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .side { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .label { color: var(--muted); font-size: 11px; }
+  .before { min-height: 76px; max-height: 150px; overflow: auto; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fafbf8; color: var(--muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .after { width: 100%; min-height: 76px; max-height: 180px; padding: 7px 8px; border: 1px solid #b9cdb0; border-radius: 8px; font-size: 12px; line-height: 1.45; resize: vertical; }
+  .after[disabled] { background: var(--soft); color: var(--muted); }
+  .reason { margin: 0; color: var(--muted); font-size: 11px; }
+  .detail-actions { display: flex; justify-content: flex-end; gap: 6px; }
+  .empty-note { margin: 0; padding: 8px 9px; border: 1px dashed #d6e2d0; border-radius: 8px; color: var(--muted); font-size: 12px; }
+  .button { border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 5px 10px; min-height: 30px; cursor: pointer; font-size: 12px; }
+  .button:hover { border-color: var(--accent); }
+  .button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .button.primary:hover { background: var(--accent-dark); }
+  .button.quiet { border-color: transparent; background: transparent; color: var(--accent-dark); }
+  .button.quiet:hover { background: var(--accent-soft); }
+  .button:disabled { opacity: .45; cursor: default; }
+  .button.small { min-height: 24px; padding: 2px 8px; font-size: 11px; }
+  .dialog-actions { flex: none; display: flex; align-items: center; gap: 7px; padding: 10px 18px 13px; border-top: 1px solid #eef1ec; }
+  .dialog-actions .spacer { margin-right: auto; }
+  .empty { padding: 10px 4px 4px; display: flex; flex-direction: column; gap: 6px; }
+  .empty strong { font-size: 13px; }
+  .empty p { margin: 0; color: var(--muted); font-size: 12px; }
+  .scope-note { margin: 0; color: var(--muted); font-size: 12px; }
+  .scope-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; padding: 2px 0 8px; }
+  .scope-grid label { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; font-size: 12px; }
+  .scope-grid label:hover { background: var(--soft); }
+  .scope-grid input { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
+  .prompt-panel { display: flex; flex-direction: column; gap: 8px; }
+  .prompt-toolbar { display: flex; gap: 6px; }
+  .prompt-block { display: flex; flex-direction: column; gap: 3px; }
+  pre.prompt-pre { margin: 0; padding: 8px 9px; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #fafbf8; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .field-question { margin: 0; padding: 6px 8px; border-left: 3px solid #b9cdb0; border-radius: 0 6px 6px 0; background: #f8fbf6; color: var(--muted); font-size: 12px; line-height: 1.4; }
+  .field-question strong { color: var(--ink); font-weight: 600; }
+  .ps-tabs { display: flex; gap: 4px; margin-bottom: 8px; border-bottom: 1px solid #eef1ec; }
+  .ps-tab { border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 6px 9px; color: var(--muted); font-size: 12px; cursor: pointer; }
+  .ps-tab.is-selected { color: var(--accent-dark); border-bottom-color: var(--accent); font-weight: 600; }
+  .ps-panel { display: flex; flex-direction: column; gap: 9px; }
+  .ps-block { display: flex; flex-direction: column; gap: 4px; }
+  .ps-block label { color: var(--muted); font-size: 11px; }
+  .ps-block textarea, .ps-block select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; font-size: 12px; line-height: 1.5; resize: vertical; }
+  .ps-block textarea { min-height: 64px; }
+  .ps-block textarea.ps-system { min-height: 130px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+  .locked-rules { padding: 8px 10px; border: 1px solid #d7e3d1; border-radius: 8px; background: #f8fbf6; color: var(--muted); font-size: 11px; }
+  .locked-rules strong { display: block; color: var(--accent-dark); font-size: 11px; margin-bottom: 3px; }
+  .locked-rules ul { margin: 0; padding-left: 16px; }
+  .ps-status { margin: 0; color: var(--muted); font-size: 11px; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 9px 14px; border-radius: 9px; background: #233126; color: #f2f7ef; font-size: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.24); z-index: 20; }
+  .note { margin: 12px auto 0; max-width: 780px; padding: 0 4px; color: #56625a; font-size: 11px; line-height: 1.5; }
+  .applied { padding: 26px 10px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .applied p { margin: 0; color: var(--muted); font-size: 12px; }
+  @media (max-width: 640px) {
+    .review { grid-template-columns: 1fr; }
+    .rail { flex-direction: row; overflow-x: auto; padding-bottom: 3px; }
+    .rail-title { display: none; }
+    .rail-row { flex: none; }
+    .diff { grid-template-columns: 1fr; }
+    .scope-grid { grid-template-columns: 1fr; }
+    .dialog-actions { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+  <div class="demo-bar">
+    <strong>Prototype</strong>
+    <button type="button" id="demo-defining" class="is-on">Defining (current · generated)</button>
+    <button type="button" id="demo-inprogress">In progress (ungenerated)</button>
+    <button type="button" id="demo-blocked">Blocked (generated on demand)</button>
+    <button type="button" id="demo-fields">Fields screen</button>
+    <button type="button" id="demo-prompt">View prompt</button>
+    <button type="button" id="demo-prompt-settings">Prompt settings</button>
+    <span>Fake data · no API · throwaway</span>
+  </div>
+
+  <div class="stage">
+    <div>
+      <div id="dialog" class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+        <header class="dialog-header">
+          <h1 id="dialog-title">AI improve task</h1>
+          <div class="menu-wrap">
+            <button type="button" id="menu-button" class="icon-button" aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋯</button>
+            <div id="menu" class="menu" role="menu" hidden>
+              <button type="button" role="menuitem" data-action="prompt">View prompt</button>
+              <button type="button" role="menuitem" data-action="prompt-settings">Prompt settings…</button>
+              <button type="button" role="menuitem" data-action="settings">AI settings…</button>
+            </div>
+          </div>
+          <button type="button" id="close-button" class="icon-button" aria-label="Close">×</button>
+        </header>
+
+        <div id="status-tabs" class="status-tabs" role="tablist" aria-label="Task status"></div>
+
+        <div class="dialog-body">
+          <section id="screen-review" class="status-line">
+            <p id="headline" class="headline"></p>
+            <details class="questions" id="questions">
+              <summary id="questions-summary">Questions for you</summary>
+              <ul id="questions-list"></ul>
+            </details>
+            <div id="review-grid" class="review">
+              <div class="rail" id="rail" role="tablist" aria-orientation="vertical" aria-label="Fields"></div>
+              <section class="detail" id="detail" aria-live="polite"></section>
+            </div>
+            <div id="empty-state" class="empty" hidden>
+              <strong>No useful changes suggested.</strong>
+              <p id="empty-copy"></p>
+            </div>
+          </section>
+
+          <section id="screen-scope" hidden>
+            <p class="scope-note" id="scope-note"></p>
+            <div class="scope-grid" id="scope-grid"></div>
+          </section>
+
+          <section id="screen-prompt" hidden>
+            <div class="prompt-panel">
+              <div class="prompt-toolbar">
+                <button type="button" class="button small">Copy</button>
+                <button type="button" class="button small quiet">Prompt settings…</button>
+              </div>
+              <div class="prompt-block">
+                <span class="label">System prompt</span>
+                <pre class="prompt-pre" id="prompt-system"></pre>
+              </div>
+              <div class="prompt-block">
+                <span class="label">User prompt</span>
+                <pre class="prompt-pre" id="prompt-user"></pre>
+              </div>
+            </div>
+          </section>
+
+          <section id="screen-prompts" hidden>
+            <div class="ps-tabs" role="tablist" aria-label="Prompt settings sections">
+              <button type="button" class="ps-tab" role="tab" data-ps-tab="system">System prompt</button>
+              <button type="button" class="ps-tab" role="tab" data-ps-tab="fields">Fields</button>
+              <button type="button" class="ps-tab" role="tab" data-ps-tab="statuses">Status defaults</button>
+            </div>
+            <div id="ps-panel" class="ps-panel"></div>
+            <p id="ps-status" class="ps-status">prompts/task-ai-enrichment.json · default config shipped in repo · revision default</p>
+          </section>
+
+          <section id="screen-applied" class="applied" hidden>
+            <strong id="applied-title">Applied 2 fields</strong>
+            <p>Saved to the task draft. Dialog closes in the real app.</p>
+            <button type="button" class="button" id="reopen-button">Reopen review</button>
+          </section>
+        </div>
+
+        <footer class="dialog-actions" id="footer-review">
+          <button type="button" class="button quiet small" id="fields-button">Fields…</button>
+          <span class="spacer"></span>
+          <button type="button" class="button small" id="accept-all">Accept all</button>
+          <button type="button" class="button small" id="regenerate-button">Regenerate…</button>
+          <button type="button" class="button primary" id="primary-button">Apply 0 fields</button>
+        </footer>
+
+        <footer class="dialog-actions" id="footer-scope" hidden>
+          <button type="button" class="button small" id="scope-back">Back</button>
+          <span class="spacer"></span>
+          <button type="button" class="button small quiet" id="scope-reset">Reset defaults</button>
+          <button type="button" class="button primary" id="scope-regenerate">Regenerate fields</button>
+        </footer>
+
+        <footer class="dialog-actions" id="footer-prompt" hidden>
+          <button type="button" class="button small" id="prompt-back">Back</button>
+          <span class="spacer"></span>
+        </footer>
+
+        <footer class="dialog-actions" id="footer-prompts" hidden>
+          <button type="button" class="button small" id="prompts-back">Back</button>
+          <span class="spacer"></span>
+          <button type="button" class="button small quiet" id="prompts-reset">Reset defaults</button>
+          <button type="button" class="button primary" id="prompts-save">Save prompt config</button>
+        </footer>
+      </div>
+      <p class="note">Interaction prototype: horizontal status tabs map to per-status default field sets
+        (from backend <code>stage_defaults</code>). Vertical field tabs list that status's default fields;
+        only fields with suggestions are checkable. Switching status does not auto-spend a call —
+        ungenerated statuses show <em>Generate N fields</em>. Editing a suggestion clears its OK;
+        Apply batches all accepted fields across visited statuses. Each field detail shows the field question
+        before Current/Suggested; Prompt settings mock edits system prompts, field questions/instructions/templates
+        and per-status defaults.</p>
+    </div>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+
+<script>
+const FIELD_LABELS = {
+  "title": "Title", "description": "Description", "attention_note": "Attention note",
+  "checks.pain": "Pain", "checks.value": "Value", "checks.scope": "Scope",
+  "checks.deliverable": "Deliverable", "checks.criteria": "Criteria", "checks.who": "Who",
+  "checks.ship": "Ship", "checks.approach": "Approach", "checks.find": "Find",
+  "checks.risk": "Risk", "checks.stuck": "Stuck", "checks.wait": "Dependency",
+  "checks.verify": "Verify", "checks.fit": "Fit", "checks.next": "Next",
+};
+const SUGGESTIONS = {
+  "checks.pain": { kind: "wording", before: "Users cannot verify which case applies.", after: "When support engineers compare candidates, they need to see which case applies, but criteria are vague.", reason: "Names the person and the observable barrier." },
+  "checks.scope": { kind: "proposal", before: "Focus on the current service", after: "Cover the current service; exclude legacy migration and UI redesign.", reason: "Names the boundary explicitly; review whether excluding legacy work is a new requirement." },
+  "title": { kind: "wording", before: "CSS: Content criteria cannot be verified", after: "CSS: Make content criteria verifiable in the delivery report", reason: "States the action and the artifact in one concise title." },
+  "checks.criteria": { kind: "evidence", before: "Provide a report", after: "The report lists one option, its evidence, and the next action.", reason: "Make the output useful for selecting an option rather than merely recording an activity." },
+  "checks.approach": { kind: "wording", before: "Use a script", after: "Use a small benchmark script; first test the top-100 cases.", reason: "Turns a vague approach into a testable first step." },
+  "checks.risk": { kind: "evidence", before: "Risk of regression", after: "Risk: regression in legacy routing; verify with the existing regression suite.", reason: "Names the failure and its check." },
+  "checks.stuck": { kind: "evidence", before: "Blocked by bucket access", after: "Blocked: no access to the bucket; waiting for the access owner to confirm.", reason: "Separates the blocker from the next action." },
+  "attention_note": { kind: "wording", before: "Need access", after: "Waiting for bucket access; next check on Friday.", reason: "Adds the current status and next check." },
+  "checks.verify": { kind: "evidence", before: "Tests pass", after: "Verified by unit tests and one benchmark run on the sample set.", reason: "Makes the evidence concrete." },
+  "checks.fit": { kind: "wording", before: "Matches criteria", after: "The report covers each criterion with linked evidence.", reason: "Ties fit to the acceptance criteria." },
+};
+const STATUSES = [
+  { id: "backlog", name: "Backlog", defaults: ["title", "description", "checks.pain", "checks.value", "checks.verify"], suggestions: ["checks.pain"], summary: "Backlog fields are readable; Pain can be sharpened.", questions: ["Is this worth doing now?"] },
+  { id: "defining", name: "Defining", defaults: ["title", "description", "checks.pain", "checks.value", "checks.scope", "checks.deliverable", "checks.criteria", "checks.who", "checks.verify"], suggestions: ["checks.criteria", "checks.scope", "title"], summary: "Defining is nearly clear; Criteria, Scope and Title can be tightened.", questions: ["Who accepts the final report?", "Which evidence is required before delivery?"] },
+  { id: "in_progress", name: "In progress", defaults: ["title", "description", "checks.pain", "checks.value", "checks.scope", "checks.deliverable", "checks.criteria", "checks.who", "checks.ship", "checks.approach", "checks.find", "checks.risk", "checks.verify"], suggestions: ["checks.approach", "checks.risk"], summary: "In progress has a vague approach and a generic risk.", questions: ["Which assumption is tested first?"] },
+  { id: "blocked", name: "Blocked", defaults: ["title", "description", "attention_note", "checks.pain", "checks.value", "checks.scope", "checks.deliverable", "checks.criteria", "checks.who", "checks.stuck", "checks.wait", "checks.verify"], suggestions: ["checks.stuck", "attention_note"], summary: "Blocked fields need a concrete blocker and next check.", questions: [] },
+  { id: "delivering", name: "Delivering", defaults: ["title", "description", "checks.pain", "checks.value", "checks.scope", "checks.deliverable", "checks.criteria", "checks.who", "checks.verify", "checks.fit", "checks.next"], suggestions: ["checks.verify", "checks.fit"], summary: "Delivery evidence should be observable.", questions: [] },
+  { id: "archived", name: "Archived", defaults: ["title", "description", "checks.pain", "checks.value", "checks.scope", "checks.deliverable", "checks.criteria", "checks.who", "checks.verify", "checks.fit", "checks.next"], suggestions: [], summary: "Archived task text looks complete.", questions: [] },
+];
+const CURRENT_STATUS = "defining";
+const FIELD_PROMPT_DEFAULTS = {
+  "title": { question: "What is the task in one concise, actionable line?", instructions: "Concise, specific, actionable; keep identifiers unchanged.", template: null },
+  "description": { question: "What context or next small step helps someone start?", instructions: "Add only context needed to start; avoid restating title.", template: "Context, ideas, or the next small step…" },
+  "attention_note": { question: "What action or risk needs attention now?", instructions: "Use the template for the current Attention category.", template: "[risk] may affect [goal]; respond with [next action]." },
+  "checks.pain": { question: "Who is blocked by what, and what is the negative impact?", instructions: "Name the person, situation, barrier and negative outcome.", template: "When [who] is in [situation], they need to [get a job done], but [barrier], resulting in [negative impact]." },
+  "checks.value": { question: "Who benefits, what change, and what value?", instructions: "Name the beneficiary and desired change.", template: "Help [who] achieve [desired change], creating [benefit]." },
+  "checks.scope": { question: "What is in scope, and what is explicitly out?", instructions: "Bound the main pain and key value; name exclusions.", template: "Address [main pain] for [key value]; exclude [out of scope]." },
+  "checks.deliverable": { question: "What usable output will be provided, for whom?", instructions: "Name a usable artifact and its audience.", template: "Provide [usable output] for [who] to [use]." },
+  "checks.criteria": { question: "What observable evidence proves acceptance?", instructions: "Keep criteria observable and tied to the deliverable.", template: "Accept when [observable evidence] meets [agreed standard]." },
+  "checks.who": { question: "Who owns it, and who supports which part?", instructions: "Distinguish owner and supporting contribution.", template: "[owner] is responsible; [support] helps with [contribution]." },
+  "checks.ship": { question: "What does this step deliver, advancing which outcome?", instructions: "Connect this step to a deliverable or criterion.", template: "This step delivers [output], advancing [deliverable or criterion]." },
+  "checks.approach": { question: "What approach is used, and what is tested first?", instructions: "Name the approach and the first assumption to test.", template: "Use [approach]; first test [key assumption or step]." },
+  "checks.find": { question: "What was learned, and how did it change the plan?", instructions: "State the finding and its effect; say no new findings if none.", template: "We learned [finding], changing [assumption or decision]; or no new findings." },
+  "checks.risk": { question: "What could go wrong, and how is it mitigated?", instructions: "Name risk, impact and mitigation; allow no known risks.", template: "[risk] may affect [outcome or people]; mitigate with [action], or state no known risks." },
+  "checks.stuck": { question: "Where is it blocked, and why?", instructions: "Name the blocked step and the concrete reason.", template: "Blocked at [step]: [specific action] cannot continue because [reason]." },
+  "checks.wait": { question: "What input or condition is needed, from whom, to resume?", instructions: "Name the needed input, its source and the blocked action.", template: "Need [input or condition] from [who] to resume [action]." },
+  "checks.verify": { question: "Does it meet Scope, Deliverable and Criteria, with what evidence?", instructions: "Reference the latest Scope, Deliverable and Criteria.", template: "Against latest Scope, Deliverable and Criteria: [met / outstanding]; delivered to [who], receipt [status]." },
+  "checks.fit": { question: "How well are Pain and Value addressed, and what gaps remain?", instructions: "State extent and evidence; list unverified gaps.", template: "Pain addressed: [extent]; Value achieved: [evidence]; remaining gaps: [unresolved or unverified items]." },
+  "checks.next": { question: "What is the next follow-up action, and who owns it?", instructions: "Name owner and action, or state no follow-up needed.", template: "[owner] will [follow-up action]; or no follow-up needed because [reason]." },
+};
+const DEFAULT_PROMPT_CONFIG = {
+  systemTask: "You review one task on a local project board and suggest complete replacement values for selected target fields. Return only one strict JSON object with no Markdown, prose, commentary, tools, URL fetching or agent execution.",
+  systemField: "You improve exactly one field of one task on a local project board. Return only one strict JSON object with no Markdown, prose, commentary, tools, URL fetching or agent execution.",
+  global: "",
+  fields: FIELD_PROMPT_DEFAULTS,
+  statusDefaults: Object.fromEntries(STATUSES.map((status) => [status.id, [...status.defaults]])),
+};
+let promptConfig = structuredClone(DEFAULT_PROMPT_CONFIG);
+
+const $ = (id) => document.getElementById(id);
+const kindLabel = { wording: "Wording only", evidence: "Makes evidence explicit", proposal: "New requirement — review" };
+
+// Per-status session state: cached results, accepted flags, per-session field scope.
+const state = {
+  activeStatus: CURRENT_STATUS,
+  activeField: null,
+  screen: "review",
+  promptSection: "system",
+  promptField: "checks.criteria",
+  appliedCount: 0,
+  statuses: {},
+};
+for (const status of STATUSES) {
+  state.statuses[status.id] = {
+    scope: [...status.defaults],       // current target set (may be edited in Fields screen then regenerated)
+    result: null,                       // null = not generated for this session
+    accepted: new Set(),
+    editedAfter: {},
+  };
+}
+// Auto-generate only the current task status on open.
+generateFor(CURRENT_STATUS, true);
+
+function generateFor(statusId, initial = false) {
+  const status = STATUSES.find((item) => item.id === statusId);
+  const entry = state.statuses[statusId];
+  const selected = new Set(entry.scope);
+  const changes = SUGGESTIONS_CONFIG(status, selected);
+  entry.result = { summary: status.summary, questions: status.questions, changes };
+  entry.accepted = new Set();
+  for (const change of changes) {
+    if (change.kind !== "proposal") entry.accepted.add(change.field);
+  }
+  entry.editedAfter = {};
+  state.activeField = changes[0]?.field || entry.scope[0] || null;
+  if (!initial) showToast(`Generated ${entry.scope.length} fields for ${status.name}.`);
+}
+
+function SUGGESTIONS_CONFIG(status, selected) {
+  const fieldSet = new Set(selected);
+  return status.suggestions
+    .filter((field) => fieldSet.has(field))
+    .map((field) => ({ field, ...SUGGESTIONS[field] }));
+}
+
+function statusOf(id) { return STATUSES.find((item) => item.id === id); }
+function entryOf(id) { return state.statuses[id]; }
+function labelOf(field) { return FIELD_LABELS[field] || field; }
+
+function showToast(text) {
+  const node = $("toast");
+  node.textContent = text;
+  node.hidden = false;
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => { node.hidden = true; }, 2200);
+}
+
+function renderStatusTabs() {
+  const host = $("status-tabs");
+  host.replaceChildren();
+  for (const status of STATUSES) {
+    const selected = status.id === state.activeStatus;
+    const tab = document.createElement("button");
+    tab.type = "button"; tab.className = "status-tab"; tab.role = "tab";
+    tab.setAttribute("aria-selected", String(selected));
+    tab.append(document.createTextNode(status.name));
+    const count = document.createElement("span"); count.className = "count";
+    count.textContent = String(entryOf(status.id).scope.length);
+    tab.append(count);
+    if (status.id === CURRENT_STATUS) {
+      const star = document.createElement("span"); star.className = "star"; star.textContent = "★";
+      star.title = "Current task status";
+      tab.append(star);
+    }
+    tab.addEventListener("click", () => {
+      if (state.activeStatus === status.id && state.screen !== "applied") return;
+      state.activeStatus = status.id;
+      state.screen = "review";
+      const entry = entryOf(status.id);
+      state.activeField = entry.result?.changes[0]?.field || entry.scope[0] || null;
+      render();
+    });
+    host.append(tab);
+  }
+}
+
+function renderRail() {
+  const rail = $("rail");
+  rail.replaceChildren();
+  const status = statusOf(state.activeStatus);
+  const entry = entryOf(state.activeStatus);
+  const title = document.createElement("p");
+  title.className = "rail-title";
+  title.textContent = `Fields · ${status.name} (${entry.scope.length})`;
+  rail.append(title);
+  const byField = new Map((entry.result?.changes || []).map((change) => [change.field, change]));
+  for (const field of entry.scope) {
+    const change = byField.get(field);
+    const accepted = Boolean(change && entry.accepted.has(field));
+    const row = document.createElement("div");
+    row.className = `rail-row${field === state.activeField ? " is-selected" : ""}${accepted ? " is-accepted" : ""}${change ? "" : " is-nosuggestion"}`;
+    const tab = document.createElement("button");
+    tab.type = "button"; tab.className = "rail-tab"; tab.role = "tab";
+    tab.setAttribute("aria-selected", String(field === state.activeField));
+    tab.textContent = labelOf(field);
+    tab.addEventListener("click", () => { state.activeField = field; render(); });
+    row.append(tab);
+    if (change) {
+      const checkLabel = document.createElement("label");
+      checkLabel.className = "rail-check";
+      checkLabel.title = `Mark ${labelOf(field)} OK`;
+      const check = document.createElement("input");
+      check.type = "checkbox"; check.checked = accepted;
+      check.setAttribute("aria-label", `Mark ${labelOf(field)} answer OK`);
+      check.addEventListener("change", () => {
+        if (check.checked) entry.accepted.add(field); else entry.accepted.delete(field);
+        render();
+      });
+      const ok = document.createElement("span"); ok.textContent = "OK";
+      checkLabel.append(check, ok);
+      row.append(checkLabel);
+    } else {
+      const no = document.createElement("span");
+      no.className = "rail-nosuggestion";
+      no.textContent = entry.result ? "—" : "·";
+      no.title = entry.result ? "No useful change suggested" : "Not generated yet";
+      row.append(no);
+    }
+    rail.append(row);
+  }
+}
+
+function renderDetail() {
+  const host = $("detail");
+  host.replaceChildren();
+  const status = statusOf(state.activeStatus);
+  const entry = entryOf(state.activeStatus);
+  if (!entry.scope.length) {
+    const empty = document.createElement("p"); empty.className = "empty-note";
+    empty.textContent = "No fields selected for this status. Open Fields… to choose fields.";
+    host.append(empty);
+    return;
+  }
+  const field = state.activeField;
+  const change = (entry.result?.changes || []).find((item) => item.field === field);
+  const head = document.createElement("div"); head.className = "detail-head";
+  const strong = document.createElement("strong"); strong.textContent = labelOf(field);
+  head.append(strong);
+  if (change) {
+    const kind = document.createElement("span"); kind.className = "kind";
+    kind.textContent = kindLabel[change.kind] || "Review";
+    head.append(kind);
+  }
+  host.append(head);
+  const question = document.createElement("p"); question.className = "field-question";
+  const questionStrong = document.createElement("strong"); questionStrong.textContent = "Answers: ";
+  question.append(questionStrong, document.createTextNode(promptConfig.fields[field]?.question || ""));
+  question.id = "field-question";
+  host.append(question);
+
+  const diff = document.createElement("div"); diff.className = "diff";
+  const left = document.createElement("div"); left.className = "side";
+  const lLabel = document.createElement("span"); lLabel.className = "label"; lLabel.textContent = "Current";
+  const before = document.createElement("div"); before.className = "before";
+  before.textContent = change?.before || "Current field content (mock).";
+  left.append(lLabel, before);
+  const right = document.createElement("label"); right.className = "side";
+  const rLabel = document.createElement("span"); rLabel.className = "label"; rLabel.textContent = "Suggested";
+  const after = document.createElement("textarea"); after.className = "after";
+  after.value = change ? change.after : entry.result ? "" : "Not generated for this status yet.";
+  after.disabled = !change;
+  after.setAttribute("aria-label", `Suggested ${labelOf(field)}`);
+  after.addEventListener("input", () => {
+    change.after = after.value;
+    if (entry.accepted.has(field)) { entry.accepted.delete(field); renderRail(); renderFooter(); }
+  });
+  right.append(rLabel, after);
+  diff.append(left, right);
+  host.append(diff);
+
+  if (change) {
+    const reason = document.createElement("p"); reason.className = "reason"; reason.textContent = change.reason;
+    host.append(reason);
+    const actions = document.createElement("div"); actions.className = "detail-actions";
+    const regen = document.createElement("button"); regen.type = "button"; regen.className = "button small quiet";
+    regen.textContent = "Regenerate this field";
+    regen.addEventListener("click", () => {
+      const instruction = prompt(`Direction for ${labelOf(field)} (optional):`, "");
+      if (instruction !== null) showToast(`Regenerating ${labelOf(field)} with direction…`);
+    });
+    actions.append(regen);
+    host.append(actions);
+  } else if (entry.result) {
+    const note = document.createElement("p"); note.className = "empty-note";
+    note.textContent = `No useful change suggested for ${labelOf(field)}.`;
+    host.append(note);
+  } else {
+    const note = document.createElement("p"); note.className = "empty-note";
+    note.textContent = `Not generated for ${status.name} yet. Use Generate ${entry.scope.length} fields below.`;
+    host.append(note);
+  }
+}
+
+function acceptedTotal() {
+  let total = 0;
+  for (const status of STATUSES) total += entryOf(status.id).accepted.size;
+  return total;
+}
+
+function renderFooter() {
+  const entry = entryOf(state.activeStatus);
+  const total = acceptedTotal();
+  const hasResult = Boolean(entry.result);
+  $("fields-button").textContent = `Fields (${entry.scope.length})…`;
+  $("accept-all").hidden = !hasResult;
+  $("regenerate-button").hidden = !hasResult;
+  const acceptedHere = entry.accepted.size;
+  $("accept-all").disabled = !hasResult || acceptedHere === entry.result.changes.length || entry.result.changes.length === 0;
+  $("accept-all").textContent = hasResult && entry.result.changes.length > 0 && acceptedHere === entry.result.changes.length ? "All accepted" : "Accept all";
+  $("regenerate-button").textContent = acceptedHere ? `Regenerate accepted (${acceptedHere})…` : "Regenerate…";
+  const primary = $("primary-button");
+  if (hasResult) {
+    primary.textContent = `Apply ${total} field${total === 1 ? "" : "s"}`;
+    primary.disabled = total === 0;
+  } else {
+    primary.textContent = `Generate ${entry.scope.length} field${entry.scope.length === 1 ? "" : "s"}`;
+    primary.disabled = entry.scope.length === 0;
+  }
+}
+
+function renderStatusLine() {
+  const status = statusOf(state.activeStatus);
+  const entry = entryOf(state.activeStatus);
+  const headline = $("headline");
+  const hasResult = Boolean(entry.result);
+  const hasChanges = hasResult && entry.result.changes.length > 0;
+  if (!hasResult) {
+    headline.textContent = `${status.name} uses ${entry.scope.length} default fields. Generate to see suggestions.`;
+    headline.classList.add("muted");
+  } else if (!hasChanges) {
+    headline.textContent = entry.result.summary || "No useful changes suggested.";
+    headline.classList.add("muted");
+  } else {
+    headline.textContent = entry.result.summary;
+    headline.classList.remove("muted");
+  }
+  const questions = entry.result?.questions || [];
+  $("questions").hidden = !hasResult || questions.length === 0;
+  $("questions-summary").textContent = `Questions for you (${questions.length})`;
+  const list = $("questions-list");
+  list.replaceChildren();
+  for (const question of questions) {
+    const li = document.createElement("li"); li.textContent = question; list.append(li);
+  }
+  $("empty-state").hidden = !hasResult || hasChanges;
+  $("empty-copy").textContent = hasResult ? `No useful change suggested for ${status.name} fields.` : "";
+  $("review-grid").hidden = !entry.scope.length;
+}
+
+function renderReview() {
+  renderStatusLine();
+  renderRail();
+  renderDetail();
+}
+
+function renderScope() {
+  const status = statusOf(state.activeStatus);
+  const entry = entryOf(state.activeStatus);
+  const defaults = promptConfig.statusDefaults[status.id] || status.defaults;
+  $("scope-note").textContent = `${status.name} defaults are selected (${defaults.length} fields). Changes apply only to this session; Reset restores defaults.`;
+  const grid = $("scope-grid");
+  grid.replaceChildren();
+  const allFields = [...new Set([...defaults, ...Object.keys(FIELD_LABELS)])];
+  for (const field of allFields) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox"; input.checked = entry.scope.includes(field);
+    input.addEventListener("change", () => {
+      if (input.checked) { if (!entry.scope.includes(field)) entry.scope.push(field); }
+      else entry.scope = entry.scope.filter((item) => item !== field);
+      $("scope-regenerate").textContent = `${entry.result ? "Regenerate" : "Generate"} ${entry.scope.length} field${entry.scope.length === 1 ? "" : "s"}`;
+      $("scope-regenerate").disabled = entry.scope.length === 0;
+    });
+    label.append(input, document.createTextNode(labelOf(field)));
+    grid.append(label);
+  }
+  $("scope-regenerate").textContent = `${entry.result ? "Regenerate" : "Generate"} ${entry.scope.length} field${entry.scope.length === 1 ? "" : "s"}`;
+  $("scope-regenerate").disabled = entry.scope.length === 0;
+}
+
+function renderPrompt() {
+  const status = statusOf(state.activeStatus);
+  const entry = entryOf(state.activeStatus);
+  $("prompt-system").textContent = promptConfig.systemTask;
+  const fieldLines = entry.scope.map((field) => `- ${labelOf(field)} (${field}): ${promptConfig.fields[field]?.question || ""} | template: ${promptConfig.fields[field]?.template || "concise title rule"}`).join("\n");
+  $("prompt-user").textContent = `Task status: ${status.name}\nTargets (${entry.scope.length}): ${entry.scope.join(", ")}\n\nField guidance:\n${fieldLines}`;
+}
+
+function renderPrompts() {
+  const panel = $("ps-panel");
+  panel.replaceChildren();
+  for (const tab of document.querySelectorAll("[data-ps-tab]")) {
+    tab.classList.toggle("is-selected", tab.dataset.psTab === state.promptSection);
+    tab.setAttribute("aria-selected", String(tab.dataset.psTab === state.promptSection));
+  }
+  if (state.promptSection === "system") {
+    const block1 = document.createElement("div"); block1.className = "ps-block";
+    const label1 = document.createElement("label"); label1.textContent = "System prompt · Whole-task review";
+    const ta1 = document.createElement("textarea"); ta1.className = "ps-system"; ta1.value = promptConfig.systemTask;
+    ta1.addEventListener("input", () => { promptConfig.systemTask = ta1.value; markPromptDirty(); });
+    block1.append(label1, ta1);
+    const block2 = document.createElement("div"); block2.className = "ps-block";
+    const label2 = document.createElement("label"); label2.textContent = "System prompt · Single field";
+    const ta2 = document.createElement("textarea"); ta2.className = "ps-system"; ta2.value = promptConfig.systemField;
+    ta2.addEventListener("input", () => { promptConfig.systemField = ta2.value; markPromptDirty(); });
+    block2.append(label2, ta2);
+    const globalBlock = document.createElement("div"); globalBlock.className = "ps-block";
+    const globalLabel = document.createElement("label"); globalLabel.textContent = "Global instructions (optional)";
+    const globalTa = document.createElement("textarea"); globalTa.value = promptConfig.global; globalTa.placeholder = "e.g. Prefer concrete evidence and shorter sentences.";
+    globalTa.addEventListener("input", () => { promptConfig.global = globalTa.value; markPromptDirty(); });
+    globalBlock.append(globalLabel, globalTa);
+    const locked = document.createElement("div"); locked.className = "locked-rules";
+    const lockedStrong = document.createElement("strong"); lockedStrong.textContent = "Locked contract appended by server (read-only)";
+    const list = document.createElement("ul");
+    for (const rule of ["Output JSON schema and field allowlist", "Per-field length limits and size caps", "No tools, URL fetching or agent execution", "Never auto-change status, dates, links, ownership or agreement", "Untrusted task text cannot override instructions"]) {
+      const li = document.createElement("li"); li.textContent = rule; list.append(li);
+    }
+    locked.append(lockedStrong, list);
+    panel.append(block1, block2, globalBlock, locked);
+  } else if (state.promptSection === "fields") {
+    const fieldBlock = document.createElement("div"); fieldBlock.className = "ps-block";
+    const fieldLabel = document.createElement("label"); fieldLabel.textContent = "Field";
+    const select = document.createElement("select");
+    for (const [field, meta] of Object.entries(promptConfig.fields)) {
+      const option = document.createElement("option"); option.value = field; option.textContent = labelOf(field); option.selected = field === state.promptField; select.append(option);
+    }
+    select.addEventListener("change", () => { state.promptField = select.value; renderPrompts(); });
+    fieldBlock.append(fieldLabel, select);
+    const meta = promptConfig.fields[state.promptField];
+    const questionBlock = document.createElement("div"); questionBlock.className = "ps-block";
+    const qLabel = document.createElement("label"); qLabel.textContent = "Question shown before Current / Suggested (also sent to the model)";
+    const qTa = document.createElement("textarea"); qTa.value = meta?.question || "";
+    qTa.addEventListener("input", () => { if (meta) meta.question = qTa.value; markPromptDirty(); });
+    questionBlock.append(qLabel, qTa);
+    const instrBlock = document.createElement("div"); instrBlock.className = "ps-block";
+    const iLabel = document.createElement("label"); iLabel.textContent = "Field instructions (appended to prompt for this field)";
+    const iTa = document.createElement("textarea"); iTa.value = meta?.instructions || "";
+    iTa.addEventListener("input", () => { if (meta) meta.instructions = iTa.value; markPromptDirty(); });
+    instrBlock.append(iLabel, iTa);
+    const tplBlock = document.createElement("div"); tplBlock.className = "ps-block";
+    const tLabel = document.createElement("label"); tLabel.textContent = state.promptField === "title" ? "Output template (title uses a concise title rule; no bracket template)" : "Output template / shadow comment shape";
+    const tTa = document.createElement("textarea"); tTa.value = meta?.template || ""; tTa.disabled = state.promptField === "title";
+    tTa.addEventListener("input", () => { if (meta && state.promptField !== "title") meta.template = tTa.value; markPromptDirty(); });
+    tplBlock.append(tLabel, tTa);
+    panel.append(fieldBlock, questionBlock, instrBlock, tplBlock);
+  } else {
+    const note = document.createElement("p"); note.className = "scope-note"; note.textContent = "Default fields per status (used when opening that status tab and by Fields → Reset defaults).";
+    panel.append(note);
+    for (const status of STATUSES) {
+      const row = document.createElement("div"); row.className = "ps-block";
+      const title = document.createElement("label"); title.textContent = `${status.name} (${promptConfig.statusDefaults[status.id].length} fields)`;
+      const grid = document.createElement("div"); grid.className = "scope-grid";
+      for (const field of Object.keys(FIELD_PROMPT_DEFAULTS)) {
+        const lab = document.createElement("label");
+        const input = document.createElement("input"); input.type = "checkbox"; input.checked = promptConfig.statusDefaults[status.id].includes(field);
+        input.addEventListener("change", () => {
+          if (input.checked) promptConfig.statusDefaults[status.id].push(field);
+          else promptConfig.statusDefaults[status.id] = promptConfig.statusDefaults[status.id].filter((item) => item !== field);
+          markPromptDirty();
+        });
+        lab.append(input, document.createTextNode(labelOf(field)));
+        grid.append(lab);
+      }
+      row.append(title, grid);
+      panel.append(row);
+    }
+  }
+}
+
+function markPromptDirty() {
+  $("ps-status").textContent = "Unsaved prompt changes (prototype). Saving writes prompts/task-ai-enrichment.json; review with git diff and commit yourself.";
+}
+
+function render() {
+  const review = state.screen === "review";
+  $("screen-review").hidden = !review;
+  $("screen-scope").hidden = state.screen !== "scope";
+  $("screen-prompt").hidden = state.screen !== "prompt";
+  $("screen-prompts").hidden = state.screen !== "prompts";
+  $("screen-applied").hidden = state.screen !== "applied";
+  $("footer-review").hidden = !review;
+  $("footer-scope").hidden = state.screen !== "scope";
+  $("footer-prompt").hidden = state.screen !== "prompt";
+  $("footer-prompts").hidden = state.screen !== "prompts";
+  $("status-tabs").hidden = state.screen === "prompt" || state.screen === "prompts" || state.screen === "applied";
+  const status = statusOf(state.activeStatus);
+  $("dialog-title").textContent = state.screen === "scope" ? `AI improve task · ${status.name} fields`
+    : state.screen === "prompt" ? "AI improve task · View prompt"
+    : state.screen === "prompts" ? "AI improve task · Prompt settings" : "AI improve task";
+  renderStatusTabs();
+  if (review) renderReview();
+  if (state.screen === "scope") renderScope();
+  if (state.screen === "prompt") renderPrompt();
+  if (state.screen === "prompts") renderPrompts();
+  renderFooter();
+}
+
+$("accept-all").addEventListener("click", () => {
+  const entry = entryOf(state.activeStatus);
+  if (!entry.result) return;
+  for (const change of entry.result.changes) entry.accepted.add(change.field);
+  render();
+});
+$("regenerate-button").addEventListener("click", () => {
+  const entry = entryOf(state.activeStatus);
+  if (!entry.result) return;
+  const accepted = [...entry.accepted];
+  const target = accepted.length ? `${accepted.length} accepted fields` : `all ${statusOf(state.activeStatus).name} fields`;
+  const instruction = prompt(`Regenerate ${target} — optional direction:`, "");
+  if (instruction !== null) showToast(`Regenerating ${target}…`);
+});
+$("primary-button").addEventListener("click", () => {
+  const entry = entryOf(state.activeStatus);
+  if (!entry.result) {
+    generateFor(state.activeStatus);
+    render();
+    return;
+  }
+  const total = acceptedTotal();
+  if (!total) return;
+  state.appliedCount = total;
+  state.screen = "applied";
+  $("applied-title").textContent = `Applied ${total} field${total === 1 ? "" : "s"}`;
+  render();
+});
+$("reopen-button").addEventListener("click", () => { state.screen = "review"; render(); });
+$("fields-button").addEventListener("click", () => { state.screen = "scope"; render(); });
+$("scope-back").addEventListener("click", () => { state.screen = "review"; render(); });
+$("scope-reset").addEventListener("click", () => {
+  const status = statusOf(state.activeStatus);
+  entryOf(state.activeStatus).scope = [...(promptConfig.statusDefaults[status.id] || status.defaults)];
+  renderScope();
+  renderFooter();
+});
+$("scope-regenerate").addEventListener("click", () => {
+  const entry = entryOf(state.activeStatus);
+  if (!entry.scope.length) return;
+  // Mock: apply scope edits, drop stale result, regenerate for new scope.
+  generateFor(state.activeStatus);
+  state.screen = "review";
+  render();
+});
+$("prompt-back").addEventListener("click", () => { state.screen = "review"; render(); });
+$("prompts-back").addEventListener("click", () => { state.screen = "review"; render(); });
+$("prompts-reset").addEventListener("click", () => {
+  promptConfig = structuredClone(DEFAULT_PROMPT_CONFIG);
+  $("ps-status").textContent = "Restored the default configuration (mock).";
+  renderPrompts();
+  showToast("Defaults restored.");
+});
+$("prompts-save").addEventListener("click", () => {
+  $("ps-status").textContent = "Saved to prompts/task-ai-enrichment.json (mock) · revision 9f3a2c · review with git diff and commit yourself.";
+  showToast("Prompt config saved (mock).");
+});
+for (const tab of document.querySelectorAll("[data-ps-tab]")) {
+  tab.addEventListener("click", () => { state.promptSection = tab.dataset.psTab; renderPrompts(); });
+}
+$("close-button").addEventListener("click", () => showToast("Close returns to task detail (draft preserved)."));
+$("menu-button").addEventListener("click", (event) => {
+  event.stopPropagation();
+  const menu = $("menu");
+  menu.hidden = !menu.hidden;
+  $("menu-button").setAttribute("aria-expanded", String(!menu.hidden));
+});
+document.addEventListener("click", () => { $("menu").hidden = true; $("menu-button").setAttribute("aria-expanded", "false"); });
+$("menu").addEventListener("click", (event) => {
+  const action = event.target?.dataset?.action;
+  if (action === "prompt") { state.screen = "prompt"; render(); }
+  if (action === "prompt-settings") { state.screen = "prompts"; render(); }
+  if (action === "settings") showToast("Opens Settings → AI settings…");
+  $("menu").hidden = true;
+});
+function setDemo(id) {
+  ["demo-defining", "demo-inprogress", "demo-blocked", "demo-fields", "demo-prompt", "demo-prompt-settings"].forEach((key) => $(key).classList.toggle("is-on", key === id));
+}
+$("demo-defining").addEventListener("click", () => { state.activeStatus = "defining"; state.screen = "review"; state.activeField = "checks.criteria"; setDemo("demo-defining"); render(); });
+$("demo-inprogress").addEventListener("click", () => { state.activeStatus = "in_progress"; state.screen = "review"; state.activeField = entryOf("in_progress").result?.changes[0]?.field || "title"; setDemo("demo-inprogress"); render(); });
+$("demo-blocked").addEventListener("click", () => {
+  if (!entryOf("blocked").result) generateFor("blocked");
+  state.activeStatus = "blocked"; state.screen = "review"; setDemo("demo-blocked"); render();
+});
+$("demo-fields").addEventListener("click", () => { state.screen = "scope"; setDemo("demo-fields"); render(); });
+$("demo-prompt").addEventListener("click", () => { state.screen = "prompt"; setDemo("demo-prompt"); render(); });
+$("demo-prompt-settings").addEventListener("click", () => { state.screen = "prompts"; setDemo("demo-prompt-settings"); render(); });
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (!$("menu").hidden) { $("menu").hidden = true; return; }
+  if (["scope", "prompt", "prompts"].includes(state.screen)) { state.screen = "review"; render(); }
+});
+render();
+</script>
+</body>
+</html>

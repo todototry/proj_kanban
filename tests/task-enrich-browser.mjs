@@ -8,7 +8,7 @@ const FIELDS = [
   ["checks.ship", "Ship", 4000], ["checks.approach", "Approach", 4000], ["checks.find", "Find", 4000],
   ["checks.risk", "Risk", 4000], ["checks.stuck", "Stuck", 4000], ["checks.wait", "Dependency", 4000],
   ["checks.verify", "Verify", 4000], ["checks.fit", "Fit", 4000], ["checks.next", "Next", 4000],
-].map(([id, label, limit]) => ({ id, label, limit }));
+].map(([id, label, limit]) => ({ id, label, limit, question: `Question for ${id}?` }));
 
 const BASE = {
   backlog: ["title", "description", "checks.pain", "checks.value"],
@@ -19,6 +19,12 @@ const BASE = {
   archived: ["title", "description", "checks.pain", "checks.value", "checks.scope", "checks.deliverable", "checks.criteria", "checks.who", "checks.verify", "checks.fit", "checks.next"],
 };
 const STAGE_DEFAULTS = Object.fromEntries(Object.entries(BASE).map(([stage, fields]) => [stage, fields.includes("checks.verify") ? fields : [...fields, "checks.verify"]]));
+const QUESTION_OVERRIDES = {
+  "checks.criteria": "What observable evidence proves acceptance?",
+  "checks.scope": "What is in scope, and what is explicitly out?",
+  "title": "What is the task in one concise, actionable line?",
+};
+const contractWithQuestions = () => FIELDS.map((item) => ({ ...item, question: QUESTION_OVERRIDES[item.id] || item.question }));
 
 const projection = (overrides = {}) => ({
   configured: true,
@@ -32,11 +38,24 @@ const projection = (overrides = {}) => ({
   auth_configured: false,
   auth_env: "KANBAN_AI_API_KEY",
   config_error: null,
-  field_contract: FIELDS,
+  field_contract: contractWithQuestions(),
   stage_defaults: STAGE_DEFAULTS,
   prompt_version: "task-enrich-v2",
+  prompt_config: { path: "prompts/task-ai-enrichment.json", revision: "rev-1", error: null, is_default: true },
   ...overrides,
 });
+
+const DEFAULT_PROMPT_2 = {
+  schema_version: 2,
+  system_prompts: { task: "Default task system prompt", field: "Default field system prompt" },
+  global_instructions: "",
+  fields: Object.fromEntries(FIELDS.map(({ id }) => [id, {
+    question: QUESTION_OVERRIDES[id] || `Question for ${id}?`,
+    instructions: `Instructions for ${id}.`,
+    template: id === "title" ? null : id === "attention_note" ? { clarify: "Clarify [question]." } : `Template [${id}].`,
+  }])),
+  status_defaults: structuredClone(STAGE_DEFAULTS),
+};
 
 export function registerTaskEnrichTests(test, assert, equal, { detail, store, initial, pause, aiTest }) {
   const $ = (id) => document.getElementById(id);
@@ -49,6 +68,14 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     const deadline = Date.now() + 3000;
     while (!predicate()) { assert(Date.now() < deadline, `Timed out waiting for ${message}`); await pause(15); }
   };
+  const fieldValue = (task, field) => field === "title" ? String(task.title ?? "")
+    : field === "description" ? String(task.description ?? "")
+    : field === "attention_note" ? String(task.attention_note ?? "")
+    : field.startsWith("checks.") ? String(task.checks?.[field.slice(7)] ?? "") : "";
+  const labelOf = (id) => FIELDS.find((item) => item.id === id)?.label || id;
+  const changeFor = (payload, field, kind = "wording", after = `Improved ${labelOf(field)}`, reason = `Reason for ${labelOf(field)}`) => ({
+    field, before: fieldValue(payload.task, field), after, reason, kind,
+  });
   const resetStore = () => {
     store.state = { projects: [structuredClone(initial)] };
     store.state.projects[0].tasks[1].checks = { class: "decided", criteria: "Provide a report", who: "Owner is responsible", scope: "Focused scope", deliverable: "A report" };
@@ -57,12 +84,13 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     aiTest.projection = next;
     aiTest.loadSettings = null;
     aiTest.generator = null;
+    aiTest.planGenerator = null;
     aiTest.aliasGenerator = null;
     aiTest.previewPrompt = async (kind, request) => ({
       schema_version: 1, kind, prompt_version: "task-enrich-v2", prompt_revision: "test-rev",
       system_prompt: "SYSTEM PREVIEW PROMPT", user_prompt: "USER PREVIEW PROMPT",
       endpoint: { protocol: "anthropic", base_url: "http://127.0.0.1:15721/v1", model: "fictional-model" },
-      content_language: "English", target_fields: request?.field ? [request.field] : [],
+      content_language: "English", target_fields: request?.field ? [request.field] : (request?.targets || []),
       warnings: [], prompt_path: "prompts/task-ai-enrichment.json",
     });
     aiTest.openSettingsCalls = 0;
@@ -72,25 +100,439 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     await detail.open(id);
     await wait(() => $("task-detail").open && form().querySelector('[data-ai-field="title"]'), "task detail and AI entry");
   };
-  const noPrivacyCopy = () => {
-    const text = popup().textContent;
-    assert(!text.includes("Sends the current task context"), "Popup has no proxy/destination explanation");
-    assert(!text.includes("local proxy may forward"), "Popup has no privacy boilerplate");
-    equal($("task-enrich-destination"), null, "Destination node is removed from the popup");
-  };
   const submitRefine = async (instruction) => {
     await wait(() => refineDialog().open, "refine prompt");
     setInput($("task-enrich-refine-text"), instruction);
     $("task-enrich-refine-form").requestSubmit();
     await wait(() => !refineDialog().open, "refine prompt closes");
   };
-  const questionsAboveBody = () => {
-    const questions = $("task-enrich-questions"), target = $("task-enrich-targets"), preview = $("task-enrich-preview");
-    const next = target.hidden ? preview : target;
-    return Boolean(questions.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const noPrivacyCopy = () => {
+    const text = popup().textContent;
+    assert(!text.includes("Sends the current task context"), "Popup has no proxy/destination explanation");
+    assert(!text.includes("local proxy may forward"), "Popup has no privacy boilerplate");
+  };
+  const railRow = (field) => $("task-enrich-rail").querySelector(`[data-field-row="${field}"]`);
+  const statusTab = (status) => $("task-enrich-status-tabs").querySelector(`[data-status-tab="${status}"]`);
+  const openTaskPopup = async () => {
+    form().querySelector(".detail-ai-button").click();
+    await wait(() => popup().open, "task popup opens");
   };
 
-  test("Title field popup auto-generates, stacks Current/Suggested, shows questions at top and uses prompt-box Regenerate", async () => {
+  test("Status tabs open the current status, auto-generate defaults, cache per status and offer Generate for ungenerated statuses", async () => {
+    resetStore(); resetAi();
+    const calls = [];
+    aiTest.generator = async (payload) => {
+      calls.push(structuredClone(payload));
+      if (calls.length === 1) {
+        return {
+          schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+          prompt_version: "task-enrich-v2", summary: "Defining can be clearer.",
+          changes: [
+            changeFor(payload, "checks.criteria", "wording", "Owner confirms the CSV.", "Make acceptance observable."),
+            changeFor(payload, "checks.scope", "proposal", "Only CSV export; no PDF.", "Adds an explicit exclusion."),
+            changeFor(payload, "title", "evidence", "Prepare a reviewable change", "Names the action."),
+          ],
+          questions: ["Who accepts the report?"], warnings: [],
+        };
+      }
+      return {
+        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+        prompt_version: "task-enrich-v2", summary: "Backlog pain is sharper.",
+        changes: [changeFor(payload, "checks.pain", "wording", "Reviewers cannot compare options.", "Names the barrier.")],
+        questions: ["Is this worth doing now?"], warnings: [],
+      };
+    };
+    try {
+      await open();
+      await openTaskPopup();
+      await wait(() => calls.length === 1 && !$("task-enrich-screen-review").hidden && $("task-enrich-summary").textContent.includes("Defining"), "initial defining generation");
+      equal(calls[0].targets, STAGE_DEFAULTS.defining, "Opening generates the current status defaults");
+      equal(calls[0].task.title, "Another task");
+      equal($("task-enrich-title").textContent, "AI improve task");
+      const tabs = [...$("task-enrich-status-tabs").querySelectorAll('[role="tab"]')];
+      equal(tabs.map((tab) => tab.dataset.statusTab), ["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]);
+      equal(tabs.map((tab) => tab.querySelector(".ai-count").textContent), ["5", "9", "13", "12", "11", "11"]);
+      equal(statusTab("defining").getAttribute("aria-selected"), "true");
+      assert(statusTab("defining").querySelector(".ai-star"), "Current task status carries a star");
+      assert(tabs[0].querySelector(".ai-count").textContent, "Counts sit on the status tabs");
+      equal($("task-enrich-rail").querySelector(".ai-rail-title").textContent, "Fields · Defining (9)");
+      equal($("task-enrich-rail").querySelectorAll("[data-field-row]").length, 9, "Rail lists every configured field, not only suggestions");
+      assert(railRow("checks.criteria").querySelector('input[type="checkbox"]').checked, "wording is accepted by default");
+      assert(railRow("title").querySelector('input[type="checkbox"]').checked, "evidence is accepted by default");
+      assert(!railRow("checks.scope").querySelector('input[type="checkbox"]').checked, "proposal is not accepted by default");
+      assert(railRow("checks.pain").classList.contains("is-nosuggestion"), "No-suggestion fields are muted");
+      equal(railRow("checks.pain").querySelector('input[type="checkbox"]'), null, "No-suggestion fields have no OK checkbox");
+      assert($("task-enrich-questions").textContent.includes("Who accepts the report?"), "Questions are available in the status result");
+      assert($("task-enrich-questions").open, "Questions for you is expanded by default");
+      noPrivacyCopy();
+
+      statusTab("backlog").click();
+      await wait(() => statusTab("backlog").getAttribute("aria-selected") === "true", "backlog tab switch");
+      equal(calls.length, 1, "Switching status does not auto-generate");
+      assert($("task-enrich-summary").textContent.includes("Backlog uses 5 default fields"), "Ungenerated status shows its empty state");
+      equal($("task-enrich-apply").textContent, "Generate 5 fields");
+      equal(statusTab("backlog").getAttribute("aria-selected"), "true");
+      assert(railRow("title").classList.contains("is-nosuggestion"), "Ungenerated fields stay muted");
+      assert(!railRow("title").querySelector('input[type="checkbox"]'), "No OK checkbox before generation");
+      assert($("task-enrich-field-note").textContent.includes("Not generated for Backlog yet"), "Current field explains the ungenerated status");
+      assert($("task-enrich-before").textContent.includes("Another task"), "Current value is still shown for an ungenerated status");
+      assert($("task-enrich-field-question").textContent.includes("What is the task in one concise, actionable line?"), "Question is shown before Current/Suggested even before generation");
+      assert($("task-enrich-after").disabled, "Ungenerated status Suggested stays disabled");
+
+      $("task-enrich-apply").click();
+      await wait(() => calls.length === 2 && $("task-enrich-summary").textContent.includes("Backlog pain is sharper"), "backlog generation");
+      equal(calls[1].targets, STAGE_DEFAULTS.backlog, "Generate uses that status default fields");
+      assert(railRow("checks.pain").querySelector('input[type="checkbox"]').checked, "Generated backlog pain is accepted by default");
+
+      statusTab("defining").click();
+      await wait(() => statusTab("defining").getAttribute("aria-selected") === "true", "back to defining");
+      equal(calls.length, 2, "Returning to a cached status does not regenerate");
+      assert($("task-enrich-summary").textContent.includes("Defining can be clearer"), "Cached summary returns");
+      assert(railRow("checks.criteria").querySelector('input[type="checkbox"]').checked, "Cached accepted state returns");
+      assert(!railRow("checks.scope").querySelector('input[type="checkbox"]').checked, "Proposal acceptance stays unchanged");
+      assert(railRow("checks.pain").classList.contains("is-nosuggestion"), "Defining no-suggestion state is independent of Backlog");
+      statusTab("defining").focus();
+      statusTab("defining").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      await wait(() => statusTab("in_progress").getAttribute("aria-selected") === "true", "status tab arrow navigation");
+      equal(calls.length, 2, "Keyboard status switching also uses the session cache");
+      assert(document.activeElement === statusTab("in_progress"), "Arrow navigation focuses the selected status tab");
+      statusTab("in_progress").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+      await wait(() => statusTab("defining").getAttribute("aria-selected") === "true", "status tab arrow returns");
+    } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+  });
+
+  test("Opening the whole-task popup auto-selects the task's current status and requests its defaults immediately", async () => {
+    resetStore();
+    store.state.projects[0].tasks[1].status = "in_progress";
+    resetAi();
+    const calls = [];
+    aiTest.generator = async (payload) => {
+      calls.push(structuredClone(payload));
+      return {
+        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+        prompt_version: "task-enrich-v2", summary: "In progress defaults reviewed.",
+        changes: [changeFor(payload, "checks.approach", "wording", "Use a benchmark first.")], questions: [], warnings: [],
+      };
+    };
+    try {
+      await open();
+      await openTaskPopup();
+      await wait(() => calls.length === 1 && $("task-enrich-summary").textContent.includes("In progress defaults reviewed"), "current status auto generation");
+      equal(calls[0].targets, STAGE_DEFAULTS.in_progress, "Auto-request uses the current status default fields");
+      equal(statusTab("in_progress").getAttribute("aria-selected"), "true", "Current status tab is selected on open");
+      assert(statusTab("in_progress").querySelector(".ai-star"), "Current status tab carries the star");
+      assert(!statusTab("defining").querySelector(".ai-star"), "Only the task's current status is starred");
+      equal($("task-enrich-rail").querySelector(".ai-rail-title").textContent, "Fields · In progress (13)");
+      assert(railRow("checks.approach").querySelector('input[type="checkbox"]').checked, "Generated suggestion is reviewable immediately");
+    } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+  });
+
+  test("Subtask requests carry parent and sibling context while parent tasks carry key child context", async () => {
+    resetStore(); resetAi();
+    store.state.projects[0].tasks = [
+      {
+        id: "parent", title: "Parent task", status: "defining", description: "Parent description",
+        checks: {
+          pain: "Parent pain", value: "Parent value", scope: "Parent scope",
+          deliverable: "Parent deliverable", criteria: "Parent criteria", who: "Parent owner",
+        },
+      },
+      {
+        id: "b", title: "Another task", status: "defining", parent_id: "parent", description: "Subtask description",
+        checks: { class: "decided", criteria: "Provide a report", deliverable: "A report" },
+      },
+      {
+        id: "sib", title: "Sibling task", status: "backlog", parent_id: "parent", description: "Sibling description",
+        checks: { deliverable: "Sibling output", criteria: "Sibling criteria" },
+      },
+    ];
+    const calls = [];
+    aiTest.generator = async (payload) => {
+      calls.push(structuredClone(payload));
+      if (calls.length === 1) {
+        return {
+          schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+          prompt_version: "task-enrich-v2", summary: "Subtask reviewed.", changes: [], questions: [], warnings: [],
+        };
+      }
+      return {
+        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+        field: "title", before: "Another task", after: "Updated subtask title",
+        questions: [], prompt_version: "task-enrich-v2", warnings: [],
+      };
+    };
+    try {
+      await open("b");
+      await openTaskPopup();
+      await wait(() => calls.length === 1 && $("task-enrich-summary").textContent.includes("Subtask reviewed"), "subtask context generation");
+      const related = calls[0].context.related;
+      equal(related.map((item) => item.relation), ["parent", "sibling"], "Subtask context includes parent then sibling summaries");
+      equal(related[0], {
+        title: "Parent task", status: "defining", relation: "parent", description: "Parent description",
+        checks: {
+          pain: "Parent pain", value: "Parent value", scope: "Parent scope",
+          deliverable: "Parent deliverable", criteria: "Parent criteria", who: "Parent owner",
+        },
+      });
+      equal(related[1], {
+        title: "Sibling task", status: "backlog", relation: "sibling", description: "Sibling description",
+        checks: { deliverable: "Sibling output", criteria: "Sibling criteria" },
+      });
+      $("task-enrich-done").click();
+      await wait(() => !popup().open, "close subtask review");
+
+      form().querySelector('[data-ai-field="title"]').click();
+      await wait(() => calls.length === 2 && $("task-enrich-after").value === "Updated subtask title", "subtask field request");
+      equal(calls[1].field, "title");
+      equal(calls[1].context.related, related, "Single-field subtask request reuses the same parent/sibling context");
+      $("task-enrich-done").click();
+      await wait(() => !popup().open, "close subtask field popup");
+    } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+
+    resetStore(); resetAi();
+    store.state.projects[0].tasks = [
+      { id: "a", title: "Parent task", status: "in_progress", description: "", checks: {} },
+      {
+        id: "b", title: "Child first", status: "defining", parent_id: "a", description: "Child first description",
+        checks: { deliverable: "Child first output", criteria: "Child first criteria" },
+      },
+      {
+        id: "c", title: "Child second", status: "backlog", parent_id: "a", description: "Child second description",
+        checks: { deliverable: "Child second output" },
+      },
+    ];
+    const parentCalls = [];
+    aiTest.generator = async (payload) => {
+      parentCalls.push(structuredClone(payload));
+      return {
+        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+        prompt_version: "task-enrich-v2", summary: "Parent reviewed.", changes: [], questions: [], warnings: [],
+      };
+    };
+    try {
+      await open("a");
+      await openTaskPopup();
+      await wait(() => parentCalls.length === 1 && $("task-enrich-summary").textContent.includes("Parent reviewed"), "parent task context generation");
+      equal(parentCalls[0].context.related, [
+        {
+          title: "Child first", status: "defining", relation: "child", description: "Child first description",
+          checks: { deliverable: "Child first output", criteria: "Child first criteria" },
+        },
+        {
+          title: "Child second", status: "backlog", relation: "child", description: "Child second description",
+          checks: { deliverable: "Child second output" },
+        },
+      ], "Top-level task requests carry key direct child info");
+    } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+  });
+
+  test("Field detail puts the field question before Current/Suggested, editing clears OK and per-field Regenerate updates only that field", async () => {
+    resetStore(); resetAi();
+    const calls = [];
+    aiTest.generator = async (payload) => {
+      calls.push(structuredClone(payload));
+      if (calls.length === 1) {
+        return {
+          schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+          prompt_version: "task-enrich-v2", summary: "Criteria and scope need clarity.",
+          changes: [
+            changeFor(payload, "checks.criteria", "wording", "Owner checks the CSV.", "Make acceptance observable."),
+            changeFor(payload, "checks.scope", "proposal", "Focus only on CSV export.", "Adds explicit exclusion."),
+          ],
+          questions: [], warnings: [],
+        };
+      }
+      return {
+        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+        prompt_version: "task-enrich-v2", summary: "Criteria regenerated.",
+        changes: [changeFor(payload, "checks.criteria", "evidence", "Owner confirms the CSV and records the decision.", "Shorter and observable.")],
+        questions: ["Which CSV columns are required?"], warnings: [],
+      };
+    };
+    try {
+      await open();
+      await openTaskPopup();
+      await wait(() => calls.length === 1 && !$("task-enrich-screen-review").hidden, "defining result");
+      railRow("checks.criteria").querySelector("[data-field-tab]").click();
+      await wait(() => $("task-enrich-field-label").textContent === "Criteria", "criteria detail");
+      const question = $("task-enrich-field-question"), diff = $("task-enrich-diff");
+      const reason = $("task-enrich-reason"), regenerate = $("task-enrich-regenerate-field");
+      equal(question.textContent, "Answers: What observable evidence proves acceptance?");
+      assert(question.compareDocumentPosition(diff) & Node.DOCUMENT_POSITION_FOLLOWING, "Field question renders before Current/Suggested");
+      assert(diff.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING, "Reason renders after Current/Suggested");
+      assert(reason.compareDocumentPosition(regenerate) & Node.DOCUMENT_POSITION_FOLLOWING, "Regenerate this field renders after reason");
+      equal($("task-enrich-kind").textContent, "Wording only");
+      equal($("task-enrich-before").textContent, "Provide a report");
+      equal($("task-enrich-after").value, "Owner checks the CSV.");
+      assert(reason.textContent.includes("Make acceptance observable."));
+      assert(!regenerate.hidden && regenerate.textContent === "Regenerate this field");
+      assert(getComputedStyle(diff).gridTemplateColumns.split(" ").length === 2, "Current and Suggested sit side by side");
+      railRow("checks.criteria").querySelector("[data-field-tab]").focus();
+      railRow("checks.criteria").querySelector("[data-field-tab]").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      await wait(() => $("task-enrich-field-label").textContent === "Who", "field rail arrow navigation");
+      railRow("checks.who").querySelector("[data-field-tab]").dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+      await wait(() => $("task-enrich-field-label").textContent === "Title", "field rail Home navigation");
+      railRow("title").querySelector("[data-field-tab]").click();
+      railRow("checks.criteria").querySelector("[data-field-tab]").click();
+      await wait(() => $("task-enrich-field-label").textContent === "Criteria", "criteria detail restored");
+
+      assert(railRow("checks.criteria").querySelector('input[type="checkbox"]').checked, "Editing starts accepted for wording");
+      setInput($("task-enrich-after"), "Owner checks the CSV evidence.");
+      await wait(() => !railRow("checks.criteria").querySelector('input[type="checkbox"]').checked, "editing clears OK");
+      assert($("task-enrich-apply").textContent === "Apply 0 fields", "Cleared field no longer counts as accepted");
+      railRow("checks.criteria").querySelector('input[type="checkbox"]').click();
+      await wait(() => $("task-enrich-apply").textContent === "Apply 1 field", "re-checking restores acceptance");
+
+      regenerate.click();
+      await wait(() => refineDialog().open && $("task-enrich-refine-title").textContent === "Regenerate Criteria", "field refine dialog");
+      assert($("task-enrich-refine-dialog").textContent.includes("only Criteria"));
+      await submitRefine("Keep it observable and shorter.");
+      await wait(() => calls.length === 2 && $("task-enrich-after").value.includes("Owner confirms the CSV"), "criteria regeneration");
+      equal(calls[1].targets, ["checks.criteria"], "Regenerate this field targets only that field");
+      equal(calls[1].previous_changes.length, 1);
+      equal(calls[1].previous_changes[0].after, "Owner checks the CSV evidence.", "Regeneration starts from the edited suggestion");
+      equal(calls[1].refinement, "Keep it observable and shorter.");
+      assert(railRow("checks.scope").querySelector('input[type="checkbox"]'), "Other field suggestions remain visible");
+      assert(!railRow("checks.scope").querySelector('input[type="checkbox"]').checked, "Other proposal remains unchecked");
+      assert(railRow("checks.criteria").querySelector('input[type="checkbox"]').checked, "Regenerated non-proposal is accepted by default");
+      equal($("task-enrich-status").textContent, "Regenerated Criteria.");
+    } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+  });
+
+  test("Apply batches accepted fields across visited statuses, preserves edited values and rejects conflicts", async () => {
+    resetStore(); resetAi();
+    const calls = [];
+    aiTest.generator = async (payload) => {
+      calls.push(structuredClone(payload));
+      if (payload.targets.includes("checks.criteria")) {
+        return {
+          schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+          prompt_version: "task-enrich-v2", summary: "Defining result.",
+          changes: [changeFor(payload, "checks.criteria", "wording", "Owner checks the CSV.")], questions: [], warnings: [],
+        };
+      }
+      return {
+        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+        prompt_version: "task-enrich-v2", summary: "Backlog result.",
+        changes: [changeFor(payload, "checks.pain", "evidence", "Reviewers cannot compare options.")], questions: [], warnings: [],
+      };
+    };
+    try {
+      await open();
+      await openTaskPopup();
+      await wait(() => calls.length === 1 && !$("task-enrich-screen-review").hidden, "defining result");
+      railRow("checks.criteria").querySelector("[data-field-tab]").click();
+      setInput($("task-enrich-after"), "Owner checks the CSV evidence.");
+      railRow("checks.criteria").querySelector('input[type="checkbox"]').click();
+      await wait(() => railRow("checks.criteria").classList.contains("is-accepted"), "edited criteria re-accepted");
+
+      statusTab("backlog").click();
+      $("task-enrich-apply").click();
+      await wait(() => calls.length === 2 && $("task-enrich-summary").textContent.includes("Backlog result"), "backlog result");
+      await wait(() => $("task-enrich-apply").textContent === "Apply 2 fields", "accepted count across statuses");
+      const writesBefore = aiTest.getWrites().length;
+      $("task-enrich-apply").click();
+      await wait(() => !popup().open, "batch apply closes popup");
+      equal(store.task("b").checks.criteria, "Owner checks the CSV evidence.");
+      equal(store.task("b").checks.pain, "Reviewers cannot compare options.");
+      equal(store.task("b").checks.deliverable, "A report", "Unrelated field stays unchanged");
+      equal(store.task("b").status, "defining");
+      equal(aiTest.getWrites().length, writesBefore + 1, "Batch apply saves once");
+    } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+
+    resetStore(); resetAi();
+    let conflictWrites = 0;
+    aiTest.generator = async (payload) => ({
+      schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+      prompt_version: "task-enrich-v2", summary: "Conflict setup.",
+      changes: [changeFor(payload, "checks.criteria", "wording", "Owner checks the CSV.")], questions: [], warnings: [],
+    });
+    try {
+      await open();
+      await openTaskPopup();
+      await wait(() => popup().open && $("task-enrich-apply").textContent === "Apply 1 field", "criteria accepted");
+      setInput(checkInput("criteria"), "Changed after generation");
+      $("task-enrich-apply").click();
+      await wait(() => $("task-enrich-error").textContent.includes("changed after generation"), "conflict rejection");
+      assert(popup().open, "Conflict keeps the review open");
+      equal(store.task("b").checks.criteria, "Provide a report", "Conflict does not write the task");
+      equal(aiTest.getWrites().filter((write) => write.checks?.criteria === "Owner checks the CSV.").length, 0, "No write for conflict");
+    } finally { if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+  });
+
+  test("Fields screen scopes one status, discards on Back, resets defaults and requires fresh regeneration", async () => {
+    resetStore(); resetAi();
+    const calls = [];
+    let releaseSecond;
+    aiTest.generator = async (payload) => {
+      calls.push(structuredClone(payload));
+      if (calls.length === 1) {
+        return {
+          schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+          prompt_version: "task-enrich-v2", summary: "Initial defining result.",
+          changes: [changeFor(payload, "checks.criteria", "wording", "Owner checks the CSV.")], questions: [], warnings: [],
+        };
+      }
+      await new Promise((resolve) => { releaseSecond = resolve; });
+      return {
+        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+        prompt_version: "task-enrich-v2", summary: "Regenerated with custom fields.",
+        changes: [changeFor(payload, "checks.risk", "wording", "Risk: regression; verify with tests.")], questions: [], warnings: [],
+      };
+    };
+    try {
+      await open();
+      await openTaskPopup();
+      await wait(() => calls.length === 1 && $("task-enrich-apply").textContent === "Apply 1 field", "initial result");
+      $("task-enrich-fields-button").click();
+      await wait(() => !$("task-enrich-screen-fields").hidden, "fields screen");
+      assert($("task-enrich-title").textContent.includes("Defining fields"));
+      assert($("task-enrich-status-tabs").hidden, "Status tabs hide on the Fields screen");
+      const grid = $("task-enrich-fields-grid");
+      equal(grid.querySelectorAll('input[type="checkbox"]').length, FIELDS.length, "All allowlisted fields are editable");
+      assert(grid.querySelector('input[value="checks.verify"]').checked, "Defining defaults include Verify");
+      assert(grid.querySelector('input[value="checks.risk"]').checked === false, "Risk is not a Defining default");
+      grid.querySelector('input[value="checks.risk"]').click();
+      await wait(() => $("task-enrich-fields-regenerate").textContent.includes("10 fields"), "pending selection count");
+      $("task-enrich-fields-back").click();
+      await wait(() => !$("task-enrich-screen-review").hidden, "Back returns to review");
+      equal(calls.length, 1, "Back does not regenerate");
+      assert(railRow("checks.criteria").querySelector('input[type="checkbox"]'), "Old result stays after Back");
+      assert(!railRow("checks.risk"), "Back does not apply scope edits");
+      equal($("task-enrich-apply").textContent, "Apply 1 field");
+
+      $("task-enrich-fields-button").click();
+      await wait(() => !$("task-enrich-screen-fields").hidden, "fields screen reopened");
+      assert(!$("task-enrich-fields-grid").querySelector('input[value="checks.risk"]').checked, "Fields screen starts from session scope");
+      $("task-enrich-fields-grid").querySelector('input[value="checks.risk"]').click();
+      $("task-enrich-fields-reset").click();
+      await wait(() => !$("task-enrich-fields-grid").querySelector('input[value="checks.risk"]').checked, "Reset defaults restores configured defaults");
+      assert($("task-enrich-fields-grid").querySelector('input[value="checks.pain"]').checked, "Default fields restored after reset");
+      $("task-enrich-fields-grid").querySelector('input[value="checks.pain"]').click();
+      $("task-enrich-fields-grid").querySelector('input[value="checks.risk"]').click();
+      await wait(() => $("task-enrich-fields-regenerate").textContent === "Regenerate 9 fields", "custom scope count");
+      $("task-enrich-fields-regenerate").click();
+      await wait(() => calls.length === 2, "regeneration starts");
+      assert(!$("task-enrich-screen-review").hidden, "Review is active while regenerating");
+      equal($("task-enrich-apply").textContent, "Generate 9 fields", "Old apply count is cleared while regenerating");
+      assert($("task-enrich-apply").disabled, "Apply is disabled while regenerating");
+      await wait(() => releaseSecond, "pending second generation");
+      equal(calls[1].targets.includes("checks.risk"), true, "Regenerate uses the edited scope");
+      equal(calls[1].targets.includes("checks.pain"), false, "Removed default field is excluded");
+      assert(!railRow("checks.criteria").querySelector('input[type="checkbox"]'), "Old result was invalidated before regeneration");
+      releaseSecond();
+      await wait(() => $("task-enrich-summary").textContent.includes("Regenerated with custom fields"), "regenerated result");
+      assert(railRow("checks.risk").querySelector('input[type="checkbox"]').checked, "New suggestion appears for added field");
+      assert(!railRow("checks.criteria").querySelector('input[type="checkbox"]'), "Old criteria suggestion is gone from the rail");
+
+      statusTab("backlog").click();
+      $("task-enrich-fields-button").click();
+      await wait(() => !$("task-enrich-screen-fields").hidden, "backlog fields screen");
+      equal($("task-enrich-fields-grid").querySelectorAll('input[type="checkbox"]:checked').length, 5, "Fields screen edits only the current status defaults");
+    } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+  });
+
+  test("Single-field popup reuses the field detail with question, Current/Suggested and Regenerate, without tabs", async () => {
     resetStore(); resetAi();
     const calls = [];
     aiTest.generator = async (payload) => {
@@ -105,31 +547,29 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     };
     try {
       await open();
-      assert(form().querySelector(".detail-ai-button"), "Whole-task AI improve entry is kept");
       setInput(form().elements.title, "Draft title before AI");
       setInput(form().elements.description, "Context notes");
       form().querySelector('[data-ai-field="title"]').click();
-      await wait(() => popup().open && calls.length === 1 && !$("task-enrich-preview").hidden, "title preview");
+      await wait(() => popup().open && calls.length === 1 && $("task-enrich-after").value === "Concise specific title", "title preview");
       const first = calls[0];
       equal(first.field, "title");
       assert(!("target_fields" in first), "Field request has no target field list");
       equal(first.task.title, "Draft title before AI");
       equal(first.task.description, "Context notes");
       equal(first.task.checks.class, "decided");
-      equal(first.task.checks.deliverable, "A report");
       equal($("task-enrich-title").textContent, "Improve Title");
-      assert(!popup().querySelector('input[type="checkbox"], .ai-change-row, .ai-kind'), "Field popup has no multi-field review");
-      assert($("task-enrich-summary").hidden, "Field popup hides task summary");
-      assert($("task-enrich-targets").hidden, "Field popup hides field selection");
+      assert($("task-enrich-status-tabs").hidden, "Single-field popup has no status tabs");
+      assert($("task-enrich-rail").hidden, "Single-field popup has no field rail");
+      assert(!popup().querySelector("input[type=checkbox]"), "Single-field popup has no OK checkboxes");
+      equal($("task-enrich-field-label").textContent, "Title");
+      assert($("task-enrich-field-question").textContent.includes("What is the task in one concise, actionable line?"));
+      assert($("task-enrich-field-question").compareDocumentPosition($("task-enrich-diff")) & Node.DOCUMENT_POSITION_FOLLOWING, "Question renders before the diff");
       equal($("task-enrich-before").textContent, "Draft title before AI");
       equal($("task-enrich-after").value, "Concise specific title");
-      const diffStyle = getComputedStyle($("task-enrich-single"));
-      equal(diffStyle.display, "grid", "Current and Suggested use a left/right comparison grid");
-      equal(diffStyle.gridTemplateColumns.split(" ").length, 2, "Current and Suggested sit side by side");
-      assert(popup().getBoundingClientRect().width >= 1000, "AI popup is wide enough for side-by-side comparison");
-      assert($("task-enrich-questions").textContent.includes("Questions for you"), "Field questions are displayed");
-      assert($("task-enrich-questions").textContent.includes("Who accepts the title?"), "Field question is shown");
-      assert(questionsAboveBody(), "Questions for you sits at the top of the popup body");
+      assert(getComputedStyle($("task-enrich-diff")).display === "grid");
+      assert(getComputedStyle($("task-enrich-diff")).gridTemplateColumns.split(" ").length === 2, "Current and Suggested sit side by side");
+      assert($("task-enrich-questions").textContent.includes("Questions for you"));
+      assert($("task-enrich-questions").textContent.includes("Who accepts the title?"));
       noPrivacyCopy();
 
       $("task-enrich-regenerate").click();
@@ -146,144 +586,13 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
-  test("Specific field apply updates only itself and preserves other checks", async () => {
-    resetStore(); resetAi();
-    let captured = null;
-    aiTest.generator = async (payload) => {
-      captured = structuredClone(payload);
-      return {
-        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
-        field: payload.field, before: "A report", after: "A CSV export reviewed by the owner",
-        questions: [], prompt_version: "task-enrich-v2", warnings: [],
-      };
-    };
-    try {
-      await open();
-      form().querySelector('[data-ai-field="checks.deliverable"]').click();
-      await wait(() => popup().open && captured && !$("task-enrich-preview").hidden, "deliverable preview");
-      equal(captured.field, "checks.deliverable");
-      equal(captured.task.checks.criteria, "Provide a report");
-      equal($("task-enrich-title").textContent, "Improve Deliverable");
-      equal($("task-enrich-before").textContent, "A report");
-      equal($("task-enrich-after").value, "A CSV export reviewed by the owner");
-      const beforeWrites = aiTest.getWrites().length;
-      $("task-enrich-apply").click();
-      await wait(() => !popup().open, "apply closes popup");
-      equal(checkInput("deliverable").value, "A CSV export reviewed by the owner");
-      equal(checkInput("criteria").value, "Provide a report");
-      equal(aiTest.getWrites().length, beforeWrites + 1);
-    } finally { if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
-  });
-
-  test("Whole-task popup shows field checkboxes with Verify default, direct per-row Apply/Regenerate and refine prompt", async () => {
-    resetStore(); resetAi();
-    const calls = [];
-    aiTest.generator = async (payload) => {
-      calls.push(structuredClone(payload));
-      if (calls.length === 1) {
-        return {
-          schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
-          prompt_version: "task-enrich-v2", summary: "Criteria can be more observable.",
-          changes: [
-            { before: "Provide a report", field: "checks.criteria", after: "CSV reviewed and accepted by the owner.", reason: "Make acceptance observable.", kind: "wording" },
-            { before: "Another task", field: "title", after: "Proposed title", reason: "Sharpen the title.", kind: "proposal" },
-          ],
-          questions: ["Who accepts the output?"], warnings: [],
-        };
-      }
-      if (calls.length === 2) {
-        return {
-          schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
-          prompt_version: "task-enrich-v2", summary: "Shortened criteria.",
-          changes: [
-            { before: "Provide a report", field: "checks.criteria", after: "Owner checks the CSV.", reason: "Shorter and observable.", kind: "wording" },
-          ],
-          questions: ["Which CSV columns are required?"], warnings: [],
-        };
-      }
-      return {
-        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
-        prompt_version: "task-enrich-v2", summary: "Selected fields refreshed.",
-        changes: [
-          { before: "Provide a report", field: "checks.criteria", after: "Owner verifies the CSV.", reason: "Observable.", kind: "wording" },
-        ],
-        questions: [], warnings: [],
-      };
-    };
-    try {
-      await open();
-      setInput(form().elements.description, "Unrelated notes keep");
-      setInput(checkInput("criteria"), "Provide a report");
-      form().querySelector(".detail-ai-button").click();
-      await wait(() => popup().open && calls.length === 1 && !$("task-enrich-preview").hidden, "whole-task preview");
-      const first = calls[0];
-      equal(first.targets, STAGE_DEFAULTS.defining, "Default important fields are selected and include Verify");
-      equal(first.task.checks.class, "decided");
-      equal($("task-enrich-title").textContent, "AI improve task");
-      assert(!$("task-enrich-targets").hidden, "Global popup shows field checkboxes");
-      const targetBoxes = [...$("task-enrich-target-grid").querySelectorAll('input[type="checkbox"]')];
-      equal(targetBoxes.length, FIELDS.length, "All improvable fields are listed");
-      assert(targetBoxes.find((box) => box.value === "title").checked, "Default title is checked");
-      assert(targetBoxes.find((box) => box.value === "checks.deliverable").checked, "Default Deliverable is checked");
-      assert(targetBoxes.find((box) => box.value === "checks.verify").checked, "Verify is checked by default");
-      assert(!targetBoxes.find((box) => box.value === "checks.stuck").checked, "Non-default field is unchecked");
-      assert(questionsAboveBody(), "Questions for you is placed at the top of the popup");
-
-      const rows = [...$("task-enrich-rows").querySelectorAll(".ai-change-row")];
-      equal(rows.length, 2);
-      assert(!popup().querySelector('.ai-change-row input[type="checkbox"]'), "Result rows have no checkboxes");
-      assert(rows.every((row) => row.querySelector(".ai-suggested-head .ai-row-apply")), "Each suggestion has a direct Apply button");
-      assert(rows.every((row) => row.querySelector(".ai-suggested-head .ai-row-regenerate")), "Each suggestion has a Regenerate button");
-      assert(rows.every((row) => getComputedStyle(row.querySelector(".ai-diff")).display === "grid"), "Global Current/Suggested use side-by-side grid");
-      assert(rows.every((row) => getComputedStyle(row.querySelector(".ai-before")).height === getComputedStyle(row.querySelector("textarea")).height), "Current and Suggested boxes align in height");
-      assert($("task-enrich-questions").textContent.includes("Questions for you"), "Questions for you heading is shown");
-      assert($("task-enrich-questions").textContent.includes("Who accepts the output?"), "Question is displayed");
-      assert($("task-enrich-apply").hidden, "Whole-task mode has no footer Apply");
-      noPrivacyCopy();
-
-      const criteriaRow = rows.find((row) => row.dataset.aiField === "checks.criteria");
-      criteriaRow.querySelector(".ai-row-regenerate").click();
-      await wait(() => refineDialog().open && $("task-enrich-refine-title").textContent === "Regenerate Criteria", "per-row refine prompt");
-      equal($("task-enrich-refine-dialog").textContent.includes("only Criteria"), true, "Refine prompt scopes only this field");
-      await submitRefine("Make criteria shorter and keep the owner.");
-      await wait(() => calls.length === 2 && $("task-enrich-rows").textContent.includes("Owner checks the CSV."), "per-row regeneration");
-      equal(calls[1].targets, ["checks.criteria"], "Per-row Regenerate targets only that field");
-      equal(calls[1].previous_changes.length, 1, "Per-row Regenerate sends only that field's previous suggestion");
-      equal(calls[1].previous_changes[0].field, "checks.criteria");
-      equal(calls[1].refinement, "Make criteria shorter and keep the owner.");
-      assert($("task-enrich-rows").textContent.includes("Proposed title"), "Other field suggestions stay visible");
-      assert($("task-enrich-questions").textContent.includes("Which CSV columns are required?"), "Updated questions appear");
-
-      const updatedCriteria = $("task-enrich-rows").querySelector('[data-ai-field="checks.criteria"]');
-      const beforeWrites = aiTest.getWrites().length;
-      updatedCriteria.querySelector(".ai-row-apply").click();
-      await wait(() => updatedCriteria.querySelector(".ai-row-apply").textContent === "Applied", "direct row apply");
-      equal(checkInput("criteria").value, "Owner checks the CSV.");
-      equal(store.task("b").checks.criteria, "Owner checks the CSV.");
-      equal(form().elements.title.value, "Another task", "Unapplied title stays unchanged");
-      equal(form().elements.description.value, "Unrelated notes keep");
-      equal(aiTest.getWrites().length, beforeWrites + 1);
-      assert(popup().open, "Direct row apply keeps the popup open for other fields");
-
-      $("task-enrich-target-grid").querySelector('input[value="title"]').click();
-      $("task-enrich-regenerate").click();
-      await wait(() => refineDialog().open && $("task-enrich-refine-title").textContent === "Regenerate selected fields", "global refine prompt");
-      await submitRefine("Tighten the remaining selected fields.");
-      await wait(() => calls.length === 3, "selected-fields regeneration");
-      assert(!calls[2].targets.includes("title"), "Regenerate selected uses updated field checkboxes");
-      assert(calls[2].targets.includes("checks.verify"), "Verify remains selected by default");
-      assert(calls[2].previous_changes.every((item) => item.field !== "title"), "Previous comparison excludes deselected fields");
-      equal(calls[2].refinement, "Tighten the remaining selected fields.");
-    } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
-  });
-
-  test("Unconfigured field entry opens settings directly, keeps the draft and resumes after configuration", async () => {
+  test("Unconfigured entry opens settings, keeps the draft and resumes generation after configuration", async () => {
     resetStore(); resetAi(projection({ configured: false, default_endpoint_id: null, endpoints: [], model_aliases: {} }));
     try {
       await open();
       setInput(form().elements.title, "Unsaved draft title");
-      form().querySelector('[data-ai-field="title"]').click();
-      await wait(() => popup().open && $("task-enrich-setup").textContent.includes("not configured"), "unconfigured setup");
+      await openTaskPopup();
+      await wait(() => $("task-enrich-setup").textContent.includes("not configured"), "unconfigured setup");
       assert(!$("task-enrich-open-settings").hidden, "Setup offers AI settings");
       equal(form().elements.title.value, "Unsaved draft title");
       equal(aiTest.openSettingsCalls, 1);
@@ -294,41 +603,18 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
         captured = structuredClone(payload);
         return {
           schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
-          field: payload.field, before: "Unsaved draft title", after: "Improved unsaved title",
-          questions: [], prompt_version: "task-enrich-v2", warnings: [],
+          prompt_version: "task-enrich-v2", summary: "Resumed.",
+          changes: [changeFor(payload, "checks.criteria", "wording", "Resumed criteria.")], questions: [], warnings: [],
         };
       };
       await detail.refreshAi();
-      await wait(() => captured && $("task-enrich-after").value === "Improved unsaved title", "automatic generation after configuration");
-      equal(captured.field, "title");
+      await wait(() => captured && $("task-enrich-summary").textContent.includes("Resumed"), "automatic generation after configuration");
+      equal(captured.targets, STAGE_DEFAULTS.defining);
       equal(captured.task.title, "Unsaved draft title");
     } finally { if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
-  test("Configured endpoint generates immediately even when it was never tested", async () => {
-    resetStore(); resetAi(projection({
-      endpoints: [{ ...projection().endpoints[0], last_test: null }],
-    }));
-    let generated = false;
-    aiTest.generator = async (payload) => {
-      generated = true;
-      return {
-        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
-        field: payload.field, before: payload.task.title, after: "Untested endpoint still works",
-        questions: [], prompt_version: "task-enrich-v2", warnings: [],
-      };
-    };
-    try {
-      await open();
-      setInput(form().elements.title, "Keep this draft");
-      form().querySelector('[data-ai-field="title"]').click();
-      await wait(() => popup().open && $("task-enrich-after").value === "Untested endpoint still works", "automatic generation without verification");
-      assert(generated, "Untested endpoint sends the request");
-      equal(aiTest.openSettingsCalls, 0, "Configured endpoint never forces AI settings open");
-    } finally { if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
-  });
-
-  test("Closing the popup cancels generation and a failed apply keeps the draft for retry", async () => {
+  test("Closing during generation aborts the request and a failed apply keeps the draft for retry", async () => {
     resetStore(); resetAi();
     let aborted = false;
     aiTest.generator = (_payload, { signal }) => new Promise((_resolve, reject) => {
@@ -339,7 +625,7 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     });
     try {
       await open();
-      form().querySelector('[data-ai-field="title"]').click();
+      await openTaskPopup();
       await wait(() => popup().open && $("task-enrich-status").textContent.includes("Generating"), "generating state");
       $("task-enrich-close").click();
       await wait(() => aborted && !popup().open, "cancelled request and closed popup");
@@ -349,11 +635,11 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       resetAi();
       aiTest.generator = async (payload) => ({
         schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
-        field: payload.field, before: "Provide a report", after: "Observable acceptance evidence.",
-        questions: [], prompt_version: "task-enrich-v2", warnings: [],
+        prompt_version: "task-enrich-v2", summary: "Criteria result.",
+        changes: [changeFor(payload, "checks.criteria", "wording", "Observable acceptance evidence.")], questions: [], warnings: [],
       });
-      form().querySelector('[data-ai-field="checks.criteria"]').click();
-      await wait(() => popup().open && !$("task-enrich-preview").hidden && $("task-enrich-after").value === "Observable acceptance evidence.", "criteria preview");
+      await openTaskPopup();
+      await wait(() => popup().open && $("task-enrich-apply").textContent === "Apply 1 field", "criteria preview");
       aiTest.setFailSave(true);
       $("task-enrich-apply").click();
       await wait(() => popup().open && $("task-enrich-error").textContent.includes("saving failed"), "failed save state");
@@ -368,114 +654,84 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     } finally { aiTest.setFailSave?.(false); if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
-  test("Background alias generation survives closing the detail and saves with history", async () => {
+  test("Header menu opens View prompt for current status targets with revision and Prompt settings", async () => {
     resetStore(); resetAi();
-    let captured = null, release;
-    aiTest.aliasGenerator = (payload) => {
-      captured = structuredClone(payload);
-      return new Promise((resolve) => { release = () => resolve({ schema_version: 1, request_id: payload.request_id, task_id: payload.task_id, alias: "task/generated-alias", prompt_version: "task-enrich-v2" }); });
-    };
-    try {
-      await open();
-      await wait(() => captured, "background alias request starts");
-      equal(captured.title, "Another task");
-      equal(captured.task_id, "b");
-      await detail.close();
-      assert(captured, "Alias request is already running when detail closes");
-      release();
-      await wait(() => store.task("b").alias === "task/generated-alias", "alias persisted after detail closed");
-      const write = aiTest.getWrites().find((body) => body.alias === "task/generated-alias");
-      assert(write && write.record_log === true, "Background alias save requests a history record");
-    } finally { if (popup().open) popup().close(); if ($("task-detail").open) await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
-
-    resetStore(); resetAi(); resetStore();
-    store.task("b").alias = "task/manual-alias";
-    let called = false;
-    aiTest.aliasGenerator = async () => { called = true; return { alias: "task/should-not-use" }; };
-    try {
-      await open();
-      await pause(30);
-      assert(!called, "Existing alias skips automatic generation");
-      equal(form().elements.alias.value, "task/manual-alias");
-    } finally { if (popup().open) popup().close(); if ($("task-detail").open) await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
-
-    resetStore(); resetAi(); resetStore();
-    store.task("b").alias = "";
-    let releaseManual;
-    aiTest.aliasGenerator = () => new Promise((resolve) => { releaseManual = () => resolve({ alias: "task/generated-later" }); });
-    try {
-      await open();
-      setInput(form().elements.alias, "my-manual");
-      releaseManual();
-      await pause(30);
-      equal(form().elements.alias.value, "my-manual");
-      equal(store.task("b").alias, "", "Manual in-progress alias is not overwritten by a late background result");
-    } finally { if (popup().open) popup().close(); if ($("task-detail").open) await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
-  });
-
-  test("View prompt is collapsed by default and loads the rendered prompt only when opened", async () => {
-    resetStore(); resetAi();
+    const calls = [];
     const previewCalls = [];
+    aiTest.generator = async (payload) => {
+      calls.push(structuredClone(payload));
+      return {
+        schema_version: 1, request_id: payload.request_id, task_id: payload.task_id,
+        prompt_version: "task-enrich-v2", summary: "Prompt preview setup.",
+        changes: [changeFor(payload, "checks.criteria", "wording", "Owner checks the CSV.")], questions: [], warnings: [],
+      };
+    };
     aiTest.previewPrompt = async (kind, request) => {
       previewCalls.push({ kind, request: structuredClone(request) });
       return {
-        schema_version: 1, kind, prompt_version: "task-enrich-v2", prompt_revision: "rev-preview",
-        system_prompt: "SYSTEM PROMPT WITH RULES", user_prompt: "USER PROMPT WITH DESCRIPTION",
-        endpoint: { protocol: "anthropic", base_url: "http://127.0.0.1:15721/v1", model: "fictional-model" },
-        content_language: "English", target_fields: [request.field], warnings: [],
+        schema_version: 1, kind, prompt_version: "task-enrich-v2", prompt_revision: "rev-preview-2",
+        system_prompt: "SYSTEM PROMPT WITH QUESTION AND LOCKED CONTRACT", user_prompt: "USER PROMPT WITH TARGETS AND QUESTION",
+        endpoint: null, content_language: "English", target_fields: request.targets || [], warnings: [],
         prompt_path: "prompts/task-ai-enrichment.json",
       };
     };
-    aiTest.generator = async (payload) => ({
-      schema_version: 1, request_id: payload.request_id, task_id: payload.task_id, prompt_version: "task-enrich-v2", prompt_revision: "rev-preview",
-      field: payload.field, before: payload.task.description, after: "Improved description", questions: [], warnings: [],
-    });
-    const details = $("task-enrich-prompt-details");
     try {
       await open();
-      setInput(form().elements.description, "Existing notes");
-      form().querySelector('[data-ai-field="description"]').click();
-      await wait(() => popup().open && !$("task-enrich-preview").hidden && $("task-enrich-after").value === "Improved description", "description preview");
-      assert(!details.open, "Prompt details start collapsed");
-      equal(previewCalls.length, 0, "Prompt preview is not requested while collapsed");
-      details.querySelector("summary").click();
-      await wait(() => details.open && previewCalls.length === 1 && $("task-enrich-prompt-system").textContent.includes("SYSTEM PROMPT"), "prompt preview loads on open");
-      equal(previewCalls[0].kind, "field");
-      equal(previewCalls[0].request.field, "description");
-      assert($("task-enrich-prompt-user").textContent.includes("USER PROMPT"), "User prompt is shown");
-      assert(!$("task-enrich-prompt-meta"), "Technical metadata row is removed");
-      equal($("task-enrich-prompt-status").textContent, "", "Successful preview does not show config-path metadata");
-      for (const metadata of ["task-enrich-v2", "rev-preview", "fictional-model", "http://127.0.0.1:15721/v1", "prompts/task-ai-enrichment.json"]) {
-        assert(!details.textContent.includes(metadata), "View prompt contains prompt text, not technical metadata");
-      }
-      assert(!$("task-enrich-prompt-copy").disabled, "Loaded prompt can be copied");
+      await openTaskPopup();
+      await wait(() => calls.length === 1 && !$("task-enrich-screen-review").hidden, "popup result");
+      $("task-enrich-menu-button").click();
+      await wait(() => !$("task-enrich-menu").hidden, "menu open");
+      [...$("task-enrich-menu").querySelectorAll('[role="menuitem"]')].find((item) => item.dataset.enrichAction === "prompt-settings").click();
+      equal(aiTest.promptSettingsCalls, 1, "Prompt settings opens from the header menu");
+      $("task-enrich-menu-button").click();
+      [...$("task-enrich-menu").querySelectorAll('[role="menuitem"]')].find((item) => item.dataset.enrichAction === "ai-settings").click();
+      equal(aiTest.openSettingsCalls, 1, "AI settings opens from the header menu");
+
+      $("task-enrich-menu-button").click();
+      [...$("task-enrich-menu").querySelectorAll('[role="menuitem"]')].find((item) => item.dataset.enrichAction === "prompt").click();
+      await wait(() => !$("task-enrich-screen-prompt").hidden && previewCalls.length === 1, "View prompt screen");
+      equal(previewCalls[0].kind, "task");
+      equal(previewCalls[0].request.targets, STAGE_DEFAULTS.defining, "View prompt uses current status targets");
+      assert($("task-enrich-prompt-system").textContent.includes("SYSTEM PROMPT"));
+      assert($("task-enrich-prompt-user").textContent.includes("USER PROMPT"));
+      assert($("task-enrich-prompt-revision").textContent.includes("rev-preview-2"), "View prompt shows revision");
+      assert($("task-enrich-status-tabs").hidden, "Secondary screen hides status tabs");
       $("task-enrich-prompt-settings").click();
-      equal(aiTest.promptSettingsCalls, 1, "Prompt settings entry opens from the prompt panel");
-    } finally { if (details.open) details.open = false; if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+      equal(aiTest.promptSettingsCalls, 2, "Prompt settings also opens from View prompt");
+      $("task-enrich-prompt-back").click();
+      await wait(() => !$("task-enrich-screen-review").hidden, "Back returns to review");
+      // Esc on a secondary screen returns to review before closing the dialog.
+      $("task-enrich-fields-button").click();
+      await wait(() => !$("task-enrich-screen-fields").hidden, "fields screen");
+      popup().dispatchEvent(new Event("cancel", { cancelable: true }));
+      await wait(() => !$("task-enrich-screen-review").hidden && popup().open, "Esc returns to review");
+      popup().dispatchEvent(new Event("cancel", { cancelable: true }));
+      await wait(() => !popup().open, "second Esc closes");
+    } finally { if (refineDialog().open) refineDialog().close(); if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
   });
 
-  test("Prompt settings dialog edits Git-tracked instructions and field templates", async () => {
-    const base = projection().field_contract || FIELDS;
+  test("Prompt settings dialog edits system prompts, field guides and status defaults with reset and failure retention", async () => {
+    const defaults = structuredClone(DEFAULT_PROMPT_2);
     const state = {
-      config: {
-        schema_version: 1,
-        global_instructions: "",
-        field_instructions: {},
-        field_templates: {},
-      },
+      config: structuredClone(defaults),
+      defaults: structuredClone(defaults),
+      is_default: true,
       revision: "rev-1",
       path: "prompts/task-ai-enrichment.json",
       error: null,
-      field_contract: base,
-      locked_rules: ["JSON output schema and validation", "No tool use"],
+      field_contract: contractWithQuestions(),
+      locked_rules: ["JSON output schema and validation", "No tool use, URL fetching, file access or agent execution"],
     };
     const saves = [];
+    let failNext = false;
     const request = {
       async load() { return structuredClone(state); },
       async save(payload) {
+        if (failNext) throw new Error("Disk is unavailable");
         saves.push(structuredClone(payload));
         state.config = structuredClone(payload);
-        state.revision = "rev-2";
+        state.is_default = JSON.stringify(payload) === JSON.stringify(state.defaults);
+        state.revision = `rev-${saves.length + 1}`;
         return structuredClone(state);
       },
     };
@@ -486,31 +742,84 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       await ui.open();
       assert(dialog.open, "Prompt settings dialog opens");
       equal($("ai-prompts-path").textContent, "prompts/task-ai-enrichment.json");
-      assert($("ai-prompts-locked").textContent.includes("JSON output schema"), "Locked rules are shown separately");
-      setInput($("ai-prompts-global"), "Prefer concrete evidence.");
-      $("ai-prompts-field").value = "description";
-      $("ai-prompts-field").dispatchEvent(new Event("change", { bubbles: true }));
-      setInput($("ai-prompts-field-instructions"), "Keep the next small step explicit.");
-      setInput($("ai-prompts-field-template"), "Context: [what]; next: [step].");
-      promptForm.requestSubmit();
-      await wait(() => saves.length === 1 && !ui.busy, "prompt settings save");
-      equal(saves[0], {
-        schema_version: 1,
-        global_instructions: "Prefer concrete evidence.",
-        field_instructions: { description: "Keep the next small step explicit." },
-        field_templates: { description: "Context: [what]; next: [step]." },
-      });
-      assert($("ai-prompts-status").textContent.includes("commit"), "Status reminds that Git commit is manual");
-      equal(changes, ["rev-2"]);
+      assert($("ai-prompts-status").textContent.includes("rev-1"));
+      assert($("ai-prompts-locked").textContent.includes("JSON output schema"), "Locked rules are shown read-only");
+      assert(!$("ai-prompts-locked").querySelector("input, textarea, button"), "Locked rules have no editable controls");
+      equal($("ai-prompts-system-task").value, "Default task system prompt");
+      equal($("ai-prompts-system-field").value, "Default field system prompt");
+      equal($("ai-prompts-panel-system").hidden, false);
+      equal($("ai-prompts-panel-fields").hidden, true);
 
+      setInput($("ai-prompts-system-task"), "Custom task system prompt.");
+      setInput($("ai-prompts-system-field"), "Custom field system prompt.");
+      setInput($("ai-prompts-global"), "Prefer concrete evidence.");
+      $("ai-prompts-system-task-reset").click();
+      equal($("ai-prompts-system-task").value, "Default task system prompt");
+      setInput($("ai-prompts-system-task"), "Custom task system prompt.");
+
+      dialog.querySelector('[data-ai-prompts-tab="fields"]').click();
+      await wait(() => $("ai-prompts-panel-fields").hidden === false, "fields panel");
       $("ai-prompts-field").value = "title";
       $("ai-prompts-field").dispatchEvent(new Event("change", { bubbles: true }));
-      assert($("ai-prompts-field-template").disabled, "Title template is locked as code-owned");
+      assert($("ai-prompts-field-template").disabled, "Title has no editable bracket template");
+      assert($("ai-prompts-template-hint").textContent.includes("no bracket template"));
+      $("ai-prompts-field").value = "attention_note";
+      $("ai-prompts-field").dispatchEvent(new Event("change", { bubbles: true }));
+      assert($("ai-prompts-field-template").disabled, "Attention note templates stay category-based");
+      assert($("ai-prompts-template-hint").textContent.includes("category"));
+      $("ai-prompts-field").value = "description";
+      $("ai-prompts-field").dispatchEvent(new Event("change", { bubbles: true }));
+      setInput($("ai-prompts-field-question"), "Temporary question?");
       $("ai-prompts-field-reset").click();
+      equal($("ai-prompts-field-question").value, "Question for description?", "Per-field reset restores default question");
+      $("ai-prompts-field").value = "checks.criteria";
+      $("ai-prompts-field").dispatchEvent(new Event("change", { bubbles: true }));
+      setInput($("ai-prompts-field-question"), "What evidence proves acceptance now?");
+      setInput($("ai-prompts-field-instructions"), "Keep criteria observable and tied to the deliverable.");
+      setInput($("ai-prompts-field-template"), "Accept when [evidence] meets [standard].");
+
+      dialog.querySelector('[data-ai-prompts-tab="statuses"]').click();
+      await wait(() => $("ai-prompts-panel-statuses").hidden === false, "statuses panel");
+      const backlogRisk = $("ai-prompts-status-defaults").querySelector('input[data-status="backlog"][data-status-field="checks.risk"]');
+      backlogRisk.click();
+      await wait(() => $("ai-prompts-status-defaults").querySelector('[data-status-count="backlog"]').textContent.includes("6 fields"), "status default count updates");
+
       promptForm.requestSubmit();
-      await wait(() => saves.length === 2 && !ui.busy, "field reset save");
-      assert(!("title" in saves[1].field_instructions), "Clearing a field removes its override");
-      assert("description" in saves[1].field_instructions, "Other field overrides stay");
+      await wait(() => saves.length === 1 && !ui.busy, "prompt settings save");
+      const saved = saves[0];
+      equal(saved.schema_version, 2);
+      equal(saved.system_prompts.task, "Custom task system prompt.");
+      equal(saved.system_prompts.field, "Custom field system prompt.");
+      equal(saved.global_instructions, "Prefer concrete evidence.");
+      equal(saved.fields["checks.criteria"].question, "What evidence proves acceptance now?");
+      equal(saved.fields["checks.criteria"].instructions, "Keep criteria observable and tied to the deliverable.");
+      equal(saved.fields["checks.criteria"].template, "Accept when [evidence] meets [standard].");
+      equal(saved.fields.description.question, "Question for description?", "Reset field keeps default in payload");
+      equal(saved.fields.title.template, null);
+      equal(saved.fields.attention_note.template, { clarify: "Clarify [question]." }, "Attention category templates are preserved");
+      equal(Object.keys(saved.fields).length, FIELDS.length);
+      assert(saved.status_defaults.backlog.includes("checks.risk"), "Status defaults persist the toggled field");
+      assert($("ai-prompts-status").textContent.includes("Saved to") && $("ai-prompts-status").textContent.includes("rev-2"), "Success shows path and revision");
+      assert($("ai-prompts-status").textContent.includes("commit"), "Status reminds that Git commit is manual");
+      equal(changes, ["rev-2"]);
+      assert(!ui.dirty, "Save clears dirty state");
+
+      failNext = true;
+      setInput($("ai-prompts-global"), "Keep this text when saving fails.");
+      promptForm.requestSubmit();
+      await wait(() => $("ai-prompts-error").textContent.includes("Disk is unavailable") && !ui.busy, "save failure error");
+      equal($("ai-prompts-global").value, "Keep this text when saving fails.", "Failed save preserves input");
+      assert(ui.dirty, "Failed save remains dirty");
+      assert($("ai-prompts-status").textContent.includes("Save failed"));
+      failNext = false;
+
+      $("ai-prompts-reset").click();
+      await wait(() => $("ai-prompts-global").value === "", "Reset defaults restores config");
+      equal($("ai-prompts-system-task").value, "Default task system prompt");
+      assert($("ai-prompts-status").textContent.includes("Restored the default configuration"));
+      promptForm.requestSubmit();
+      await wait(() => saves.length === 2 && !ui.busy, "reset save");
+      equal(saves[1], defaults, "Reset defaults saves the complete repository default config");
     } finally { if (dialog.open) dialog.close(); }
   });
 

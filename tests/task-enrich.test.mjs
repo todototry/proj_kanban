@@ -72,3 +72,72 @@ test("whole-task request carries context, optional previous changes and refineme
   assert.deepEqual(payload.context, { project_title: "Project", related: [{ title: "Child", status: "backlog", relation: "child" }] });
   assert.deepEqual(payload.targets, ["title", "checks.criteria"]);
 });
+
+import { TASK_ENRICH_STATUSES, resolveStatusDefaults, defaultAcceptedFields, questionForField } from "../static/js/task-enrich.mjs";
+
+test("status tabs cover the six workflow stages and resolve configured default targets in contract order", () => {
+  assert.deepEqual(TASK_ENRICH_STATUSES, ["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]);
+  const contract = ["title", "description", "attention_note", "checks.pain", "checks.value", "checks.scope", "checks.deliverable", "checks.criteria", "checks.who", "checks.verify"];
+  assert.deepEqual(resolveStatusDefaults({ backlog: ["checks.value", "title", "checks.class"] }, "backlog", contract), ["title", "checks.value"]);
+  assert.deepEqual(resolveStatusDefaults({}, "backlog", contract), ["title", "description", "checks.pain", "checks.value", "checks.verify"]);
+  assert.deepEqual(resolveStatusDefaults({ blocked: [] }, "blocked", contract), [
+    "title", "description", "attention_note", "checks.pain", "checks.value", "checks.scope", "checks.deliverable", "checks.criteria", "checks.who", "checks.verify",
+  ]);
+});
+
+test("default acceptance marks wording and evidence OK while proposals stay unchecked", () => {
+  const changes = [
+    { field: "title", kind: "wording" },
+    { field: "checks.criteria", kind: "evidence" },
+    { field: "checks.scope", kind: "proposal" },
+    { field: "description" },
+  ];
+  assert.deepEqual(defaultAcceptedFields(changes), ["title", "checks.criteria", "description"]);
+  assert.deepEqual(defaultAcceptedFields(null), []);
+});
+
+test("field questions come from the field contract projection with safe fallbacks", () => {
+  const contract = [{ id: "checks.criteria", question: "What observable evidence proves acceptance?" }, { id: "title", question: "  " }];
+  assert.equal(questionForField("checks.criteria", contract), "What observable evidence proves acceptance?");
+  assert.ok(questionForField("title", contract).includes("concise"));
+  assert.ok(questionForField("checks.pain", contract).includes("blocked"));
+  assert.equal(questionForField("checks.criteria", null), "What observable evidence proves acceptance?");
+});
+
+import { relatedContextPayload } from "../static/js/task-enrich.mjs";
+
+test("related context payload carries parent, sibling and child details while keeping compact legacy entries unchanged", () => {
+  const related = [
+    {
+      title: "Parent task", status: "defining", relation: "parent",
+      description: "Parent description",
+      checks: { scope: "Parent scope", deliverable: "Parent deliverable", criteria: "Parent criteria" },
+    },
+    { title: "Sibling task", status: "backlog", relation: "sibling", description: "Sibling description", checks: { deliverable: "Sibling output" } },
+    { title: "Compact child", status: "in_progress", relation: "child", description: "", checks: {} },
+  ];
+  assert.deepEqual(relatedContextPayload(related), [
+    {
+      title: "Parent task", status: "defining", relation: "parent", description: "Parent description",
+      checks: { scope: "Parent scope", deliverable: "Parent deliverable", criteria: "Parent criteria" },
+    },
+    {
+      title: "Sibling task", status: "backlog", relation: "sibling", description: "Sibling description",
+      checks: { deliverable: "Sibling output" },
+    },
+    { title: "Compact child", status: "in_progress", relation: "child" },
+  ]);
+  const taskPayload = buildTaskImproveRequest({
+    requestId: "req-related", taskId: "task-1",
+    taskContext: { status: "defining", title: "Subtask", description: "", attention_action: "none", attention_note: "", checks: {} },
+    related,
+  });
+  assert.deepEqual(taskPayload.context.related, relatedContextPayload(related));
+  const fieldPayload = buildFieldImproveRequest({
+    requestId: "req-related-field", taskId: "task-1", field: "title",
+    taskContext: { status: "defining", title: "Subtask", description: "", attention_action: "none", attention_note: "", checks: {} },
+    related,
+  });
+  assert.deepEqual(fieldPayload.context.related, relatedContextPayload(related));
+  assert.deepEqual(relatedContextPayload([{ title: "Legacy", status: "backlog", relation: "child" }]), [{ title: "Legacy", status: "backlog", relation: "child" }]);
+});

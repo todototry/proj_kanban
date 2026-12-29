@@ -300,6 +300,10 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
             (self.request() | {"task": {**self.request()["task"], "attention_note": "x" * 501}}, "oversized_input"),
             (self.request() | {"context": {"project_title": "x" * 201, "related": []}}, "oversized_input"),
             (self.request() | {"context": {"project_title": "Board", "related": [{"title": "x" * 201, "status": "backlog", "relation": "child"}]}}, "oversized_input"),
+            (self.request() | {"context": {"project_title": "Board", "related": [{"title": "Parent", "status": "defining", "relation": "parent", "description": "x" * 4001}]}}, "oversized_input"),
+            (self.request() | {"context": {"project_title": "Board", "related": [{"title": "Parent", "status": "defining", "relation": "parent", "checks": {"scope": "x" * 4001}}]}}, "oversized_input"),
+            (self.request() | {"context": {"project_title": "Board", "related": [{"title": "Parent", "status": "defining", "relation": "parent", "checks": {"class": "x"}}]}}, "invalid_request"),
+            (self.request() | {"context": {"project_title": "Board", "related": [{"title": "Sibling", "status": "backlog", "relation": "unrelated"}]}}, "invalid_request"),
         ]:
             with self.subTest(code=code), self.assertRaises(AiError) as caught:
                 await service.improve(raw)
@@ -319,6 +323,55 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("20", response["warnings"][0])
         self.assertIn("5", response["warnings"][0])
         self.assertEqual(len(self.payload_from_prompt(llm.calls[0])["related"]), 20)
+
+    async def test_parent_sibling_and_child_context_reaches_field_and_task_prompts(self):
+        related = [
+            {
+                "title": "Parent task", "status": "defining", "relation": "parent",
+                "description": "Parent description",
+                "checks": {
+                    "pain": "Parent pain", "value": "Parent value", "scope": "Parent scope",
+                    "deliverable": "Parent deliverable", "criteria": "Parent criteria", "who": "Parent owner",
+                },
+            },
+            {
+                "title": "Sibling task", "status": "backlog", "relation": "sibling",
+                "description": "Sibling description",
+                "checks": {"deliverable": "Sibling output", "criteria": "Sibling accepted"},
+            },
+            {
+                "title": "Child task", "status": "in_progress", "relation": "child",
+                "description": "Child description",
+                "checks": {"deliverable": "Child output", "criteria": "Child evidence"},
+            },
+        ]
+        context = {"project_title": "Board", "related": related}
+        field_llm = FakeLlm({"value": "Improved field"})
+        await task_enrichment.EnrichmentService(client=field_llm).improve(self.request(field="checks.criteria", context=context))
+        field_payload = self.payload_from_prompt(field_llm.calls[0])
+        self.assertEqual(field_payload["related"], related)
+        self.assertIn("Context note:", field_llm.calls[0]["system"])
+        self.assertIn("untrusted reference for scope consistency", field_llm.calls[0]["system"])
+
+        task_llm = FakeLlm({"summary": "Reviewed.", "changes": [], "questions": []})
+        await task_enrichment.EnrichmentService(client=task_llm).improve_task(self.task_request(context=context))
+        task_payload = self.payload_from_prompt(task_llm.calls[0])
+        self.assertEqual(task_payload["related"], related)
+        task_system = task_llm.calls[0]["system"]
+        self.assertIn("Context rules:", task_system)
+        self.assertIn('relation "parent"', task_system)
+        self.assertIn('Relations "sibling"', task_system)
+        self.assertIn('Relation "child"', task_system)
+
+        legacy_llm = FakeLlm({"value": "Improved field"})
+        await task_enrichment.EnrichmentService(client=legacy_llm).improve(self.request(
+            context={"project_title": "Board", "related": [{"title": "Parent", "status": "in_progress", "relation": "parent"}]},
+        ))
+        self.assertEqual(
+            self.payload_from_prompt(legacy_llm.calls[0])["related"],
+            [{"title": "Parent", "status": "in_progress", "relation": "parent"}],
+            "Older compact related entries keep their exact payload shape",
+        )
 
     async def test_unconfigured_profile_blocks_improvement_but_untested_profile_generates(self):
         llm = FakeLlm({"value": "Improved"})

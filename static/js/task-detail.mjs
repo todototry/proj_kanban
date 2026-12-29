@@ -560,15 +560,38 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
       }
       return values;
     };
+    const clipRelated = (value, max) => {
+      const text = String(value ?? "").trim();
+      return text.length > max ? text.slice(0, max).trimEnd() : text;
+    };
+    const relatedSummary = (task, relation) => {
+      const entry = { title: task.title, status: task.status, relation };
+      const description = clipRelated(task.description, relation === "parent" ? 1000 : 400);
+      if (description) entry.description = description;
+      const keys = relation === "parent"
+        ? ["pain", "value", "scope", "deliverable", "criteria", "who"]
+        : ["deliverable", "criteria"];
+      const max = relation === "parent" ? 1000 : 400;
+      const checks = {};
+      for (const key of keys) {
+        const value = clipRelated(task.checks?.[key], max);
+        if (value) checks[key] = value;
+      }
+      if (Object.keys(checks).length) entry.checks = checks;
+      return entry;
+    };
     const getRelated = () => {
       const related = [];
       const currentTask = store.task(id);
       if (currentTask?.parent_id) {
         const parent = store.task(currentTask.parent_id);
-        if (parent) related.push({ title: parent.title, status: parent.status, relation: "parent" });
+        if (parent) related.push(relatedSummary(parent, "parent"));
+        for (const candidate of planningProject?.tasks || []) {
+          if (candidate.parent_id === currentTask.parent_id && candidate.id !== id) related.push(relatedSummary(candidate, "sibling"));
+        }
       }
       for (const candidate of planningProject?.tasks || []) {
-        if (candidate.parent_id === id) related.push({ title: candidate.title, status: candidate.status, relation: "child" });
+        if (candidate.parent_id === id) related.push(relatedSummary(candidate, "child"));
       }
       return related;
     };

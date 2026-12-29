@@ -1,5 +1,5 @@
 import { loadAiSettings, planSubtasks } from "./ai-api.mjs";
-import { taskPayloadFields } from "./task-enrich.mjs";
+import { taskPayloadFields, relatedContextPayload } from "./task-enrich.mjs";
 import { el } from "./ui.mjs";
 import { stageName } from "./workflow.mjs";
 
@@ -48,7 +48,7 @@ export function buildSubtaskPlanRequest({ requestId, taskId, taskContext, projec
     task: taskPayloadFields(taskContext),
     context: {
       project_title: String(projectTitle ?? ""),
-      related: (related || []).map((item) => ({ title: String(item.title ?? ""), status: item.status, relation: item.relation })),
+      related: relatedContextPayload(related),
     },
   };
 }

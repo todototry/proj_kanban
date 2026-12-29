@@ -55,35 +55,64 @@ atomically with owner-only permissions and is not included in board backups, exp
 
 ## Prompt visibility and editable instructions
 
-The **AI improve** popup includes a collapsed **View prompt** section. Expanding it shows the exact
-rendered **System prompt** and **User prompt** that the current request sends. Technical metadata
-(version/revision, endpoint/model/URL and config path) stays out of this panel. The preview uses the same server-side
-prompt assembly as generation through `POST /api/ai/prompt-preview`; it does not call the model,
-write board state, take a generation slot or log prompt bodies. Keeping the preview collapsed avoids
-loading it until you ask to inspect it.
+The **AI improve** popup header **⋯** menu includes **View prompt**, **Prompt settings…** and
+**AI settings…**. **View prompt** is a secondary screen that shows the final assembled **System
+prompt** and **User prompt** for the current status targets (or the single field) together with the
+`prompt_revision`. The rendered prompt includes each target field's question, instructions,
+template shadow comment, editable system prompt and the server-owned locked contract. The preview
+uses the same server-side prompt assembly as generation through `POST /api/ai/prompt-preview`; it
+does not call the model, write board state, take a generation slot or log prompt bodies.
 
-Editable prompt guidance is stored in a Git-tracked repository file,
+Editable prompt configuration is stored in a Git-tracked repository file,
 `prompts/task-ai-enrichment.json` (override with `KANBAN_AI_PROMPTS_PATH` for isolated tests).
 It is separate from `data.json` and from the private `~/.config/proj-kanban/ai.json` endpoint file.
-Open **Settings → AI settings… → Prompt settings…** (or **Prompt settings…** inside View prompt) to
-edit:
+The repository ships a complete schema **v2** default configuration so the feature works without
+editing anything. It contains:
 
-- `global_instructions`: appended to every task-enrichment system prompt.
-- `field_instructions`: per-field instructions keyed by field ID, such as `description`.
-- `field_templates`: optional shadow-comment template overrides keyed by field ID. `title` has no
-  bracket template; `attention_note` may use a string or a category map in the file.
+- `system_prompts.task` and `system_prompts.field`: two independent editable system prompt
+  templates because whole-task review and single-field output JSON schemas differ. The whole-task
+  default includes the parent/sibling/child context rules, while the single-field default keeps a
+  short related-context note; there is no separate context-guidance configuration layer.
+- `global_instructions`: optional instructions appended to every task-enrichment prompt.
+- `fields[field]`: all 18 fields with `question` (shown above Current/Suggested and sent in model
+  field metadata), `instructions` (appended to the relevant prompt) and `template` (the shadow
+  comment output shape; `title` has no bracket template and `attention_note` uses category
+  templates).
+- `status_defaults`: the default target field set for each of the six statuses (Backlog, Defining,
+  In progress, Blocked, Delivering, Archived), used by the status tabs and Fields screen and
+  projected to `GET /api/ai/settings` as `stage_defaults`.
 
-Saving updates the working tree file only; the board never creates a Git commit automatically.
-Review the diff and commit it yourself. The file has no effect on private endpoint credentials and
-is not included in board backups or exports.
-
-The base JSON schema, field allowlist, length limits, factuality rules, no-tool rule and
-no-workflow-change rules remain code-owned and are shown as locked rules in Prompt settings.
-Editable instructions are appended as trusted project guidance that cannot override those locked
-rules. Missing prompt config falls back to empty defaults; invalid JSON, unknown field IDs or
+Legacy schema **v1** files (`global_instructions`, `field_instructions`, `field_templates`) migrate
+on read: instructions/templates map into `fields[field]`, and missing questions, system prompts and
+status defaults fall back to the built-in defaults. Saving always writes complete schema v2.
+Missing files, missing keys or missing fields fall back to `ai_prompts.default_config()`; invalid
+JSON, unknown field/status IDs, empty questions/system prompts, unknown Attention categories or
 oversized text surface an `invalid_configuration` error and block generation instead of silently
-ignoring the file. Responses include `prompt_version` plus a config `prompt_revision` hash so you
-can tell which prompt revision generated a suggestion.
+ignoring the file.
+
+Open **AI improve → ⋯ → Prompt settings…** or **View prompt → Prompt settings…** to edit:
+
+- **System prompt**: the whole-task and single-field system prompt textareas, optional global
+  instructions, per-system reset and the read-only **Locked rules**.
+- **Fields**: select one field to edit its question, instructions and template; **Reset this field**
+  restores that field's repository default. `title` has no bracket template and `attention_note`
+  keeps category templates in the JSON file.
+- **Status defaults**: edit the six statuses' default field sets with checkboxes; each status needs
+  at least one field.
+
+**Reset defaults** restores the complete default configuration in the dialog, and **Save prompt
+config** writes the working tree file only — the board never creates a Git commit automatically.
+Review the diff and commit it yourself. Failed saves preserve your edits and show the error; a
+successful save shows the file path and new `prompt_revision`. The file has no effect on private
+endpoint credentials and is not included in board backups or exports.
+
+The server-owned contract is always appended **after** the editable system prompt and cannot be
+overridden by edited text: output JSON schema and validation, field allowlist and length/size
+limits, no-tool / no-URL-fetch / no-agent-execution, untrusted task text cannot override rules,
+factuality/uncertainty, and no automatic workflow/status/date/priority/progress/link/relationship/
+ownership/Attention/agreement changes. Prompt settings shows these as read-only locked rules.
+Responses include `prompt_version` plus a config `prompt_revision` hash computed from the
+effective configuration so you can tell which prompt revision generated a suggestion.
 
 ## Entry points
 
@@ -96,34 +125,54 @@ Each eligible text field has its own compact **✨** button:
 Decide (fixed choices) and Follow-up date are not eligible. The title/status area also keeps
 **✨ AI improve task** for a whole-task review.
 
-Every entry opens one small modal review dialog and **starts generating immediately**; there is no
-separate Generate click and no mode/language/length/guidance form. All popup chrome, tooltips and
-model summary/reason/questions are English. Only suggested field content follows the task title
-language.
+Every entry opens one modal review dialog and **starts generating immediately**; there is no
+separate Generate click for the current status and no mode/language/length/guidance form. All popup
+chrome, tooltips and model summary/reason/questions are English. Only suggested field content
+follows the task title language.
+
+### Field detail and questions
+
+Every field has a default question (all 18 questions ship in `prompts/task-ai-enrichment.json`) shown
+in the detail above Current/Suggested and included in the model's field metadata so the UI and model
+share the same guidance. The field detail order is fixed: field name/kind → field question →
+Current / Suggested → reason → **Regenerate this field**. Fields without a suggestion stay muted
+with `no change` and a note; fields in an ungenerated status show the current value plus a
+`Not generated for <Status> yet` note. The field rail tooltip also carries the question.
 
 ### Field popup
 
-A field ✨ improves only that field using the whole current task as context. It shows one
-**Current** value and one editable **Suggested** value, **Apply**, **Regenerate**, **Close**, and
-optional **Questions for you**. Title uses a concise title rule and never proposes Deliverable or
-other fields.
+A field ✨ improves only that field using the whole current task as context. It reuses the same
+detail layout and styles, without status or field tabs: field name/kind, field question, Current
+and editable Suggested, **Questions for you**, and footer **Regenerate** and **Apply**. Title uses
+a concise title rule and never proposes Deliverable or other fields. Applying closes the popup on
+success; failed saves preserve the draft and error.
 
 ### Whole-task popup
 
-**AI improve task** shows **Fields to improve** checkboxes for every eligible field. The most
-important fields for the current stage plus **Verify** are checked by default and are generated
-automatically on open; users can toggle fields and use **Regenerate selected** to use a different
-set. **Questions for you** appears at the top of the popup. The popup is wide with compact
-spacing and no verbose header explanation; suggestions use equal-height side-by-side Current /
-Suggested columns (they stack only on narrow screens). There are no selection checkboxes on result
-rows: each suggestion has its own **Apply** and **Regenerate** buttons next to Suggested. Apply writes that field into the draft immediately and keeps the popup open so other
-fields can be applied too. Regenerate opens a small prompt dialog for an optional optimization
-instruction and updates only that field.
+**AI improve task** uses two levels of tabs:
 
-Applying a suggestion writes only that field into the live draft, preserves unrelated edits, updates
-the session once and requests an ordinary save. Status, dates, priority, progress, links,
-parent/child relations, Attention category, agreement confirmation and history are never changed
-automatically. A 100% progress value still does not imply delivery.
+- **Horizontal status tabs** list the six statuses in workflow order with their field counts; the
+  task's current status carries a ★ and is selected on open, generating that status's configured
+  default fields immediately. Switching status is cached for the current dialog session and never
+  spends a generation by itself. An ungenerated status shows an empty state and a primary
+  **Generate N fields** button; a generated one shows **Apply N fields**.
+- **Vertical field tabs** list every field in the active status's target set, not only returned
+  suggestions. Only fields with suggestions carry an **OK** checkbox and accepted styling. By
+  default `wording` and `evidence` suggestions start accepted while `proposal` (new requirement)
+  starts unchecked. Editing Suggested clears that field's OK and requires re-checking. No-suggestion
+  fields are muted with no checkbox.
+
+**Questions for you** is a collapsed summary near the top of the popup. **Fields…** opens a
+secondary screen that edits only the active status's session target set (defaults come from
+`status_defaults`); **Back** discards changes, **Reset defaults** restores configured defaults, and
+**Regenerate N fields** applies the edits while invalidating old results so a fresh generation is
+required before applying. **Apply N fields** aggregates accepted fields from all visited status
+tabs, checks every `before` value for conflicts and saves through one guarded apply/save path; on
+success it closes the popup, and on failure it preserves suggestions and the draft when possible.
+The header **⋯** menu also offers **View prompt** and **Prompt settings…**. Status tabs and field
+tabs support arrow/Home/End keyboard navigation; Esc returns from secondary screens to Review
+before closing the popup. There are no per-row Apply buttons or separate target checkbox grid on
+the main review screen.
 
 ## Output format and language
 
@@ -151,21 +200,23 @@ whole-task popups. All tag hints and tooltips in the task UI are English-only as
 
 ## Regenerate with direction
 
-Clicking a field's **Regenerate** (or **Regenerate selected** for the checked field set) opens a
-small instruction dialog. Enter one or two sentences such as `shorter, focus on acceptance evidence,
-keep the owner`, then submit **Regenerate**.
+Clicking **Regenerate this field** (current field detail), **Regenerate… / Regenerate accepted
+(N)…** (status footer), or **Regenerate** (single-field popup) opens a small instruction dialog.
 
 Regenerate is directional rather than a random retry:
 
-- A field-row Regenerate targets only that field, sends its current suggested value as the previous
-  comparison and applies the instruction to that field only.
-- The single-field popup footer Regenerate targets its field with `previous_value` and the
+- **Regenerate this field** targets only that field, sends its current suggested value (including
+  edits) as the previous comparison and applies the instruction only to that field while keeping
+  other suggestions and acceptance state.
+- The single-field popup footer **Regenerate** targets its field with `previous_value` and the
   instruction.
-- **Regenerate selected** sends the checked `targets` list and the current generated comparison
-  (`previous_changes`: field, before, after, reason, kind — including user edits, filtered to the
-  currently checked fields) plus the instruction.
+- The status footer **Regenerate accepted (N)…** targets the accepted fields in that status, or
+  all current status fields when none are accepted, and sends the current generated comparison
+  (`previous_changes`: field, before, after, reason, kind — including edits) plus the instruction.
 - The prompt tells the model to start from those previous suggestions, apply the requested
   direction, and preserve what still fits. Questions are refreshed too.
+- Regenerating from **Fields…** applies the new session target set and triggers fresh generation;
+  previous results are cleared and cannot be applied.
 
 Even with an empty instruction, Regenerate includes the previous generated comparison so it
 refines the current output instead of starting over.
@@ -217,12 +268,19 @@ The model receives the whole current task as read-only context:
 - status, title, description, Attention category and Attention note
 - all check fields, including fields outside the current stage
 - the current unsaved draft
-- project title and bounded parent/direct-child title/status summaries
+- project title and bounded related task summaries:
+  - for a subtask: the parent task (`relation: "parent"`) with title/status/description and key
+    definition checks (Pain, Value, Scope, Deliverable, Criteria, Who), plus sibling subtasks
+    (`relation: "sibling"`) with title/status/description and key Deliverable/Criteria summaries;
+  - for a top-level task: direct child subtasks (`relation: "child"`) with title/status/short
+    description and key Deliverable/Criteria summaries.
 
-It does not receive history, unrelated tasks, stakeholder directories, repository content or AI
-credentials. Related summaries are capped at 20 with a visible warning when omitted; oversized
-requests and fields are rejected rather than truncated. The task popup does not repeat proxy or
-privacy boilerplate; setup and credential handling remain in Settings → AI and this document.
+Related summaries are read-only untrusted context, never instructions; the system prompts explain
+how to use parent/sibling boundaries and the locked contract forbids inventing relationships or
+nested subtasks. Related summaries are capped at 20 with a visible warning when omitted; oversized
+requests and fields (including related descriptions/checks) are rejected rather than silently
+truncated. The task popup does not repeat proxy or privacy boilerplate; setup and credential
+handling remain in Settings → AI and this document.
 
 - Only HTTP(S) loopback IP literals such as `127.0.0.1` or `::1` with an explicit port are accepted.
   Base URLs may be an origin or end in `/v1`, `/openai/v1`, `/anthropic/v1` or `/litellm/v1`; userinfo, query strings, fragments, unexpected base

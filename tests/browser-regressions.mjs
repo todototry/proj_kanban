@@ -62,12 +62,12 @@ test("Relationship history renders frozen names, moved children and explicit top
     { field_name: "parent_id", origin_state: "older-parent-id", new_state: "" },
   ]);
   const table = historyTable(rows);
-  equal(table.querySelectorAll("thead th").length, 4);
+  equal(table.querySelectorAll("thead th").length, 5);
   equal(table.querySelectorAll("tbody tr").length, 3);
   const cells = [...table.querySelectorAll("tbody tr")].map(tr => [...tr.children].map(td => td.textContent));
-  equal(cells.find(row => row[1] === "Parent" && row[2] !== "older-parent-id").slice(2), ["Original parent (a)", "Top-level task"]);
+  equal(cells.find(row => row[1] === "Parent" && row[3] !== "older-parent-id").slice(3), ["Original parent (a)", "Top-level task"]);
   assert(cells.find(row => row[1].startsWith("Subtask moved out"))[1].includes("Child <script>never execute</script> (c)"), "Parent history names the child at the time");
-  equal(cells.find(row => row[2] === "older-parent-id").slice(2), ["older-parent-id", "Top-level task"]);
+  equal(cells.find(row => row[3] === "older-parent-id").slice(3), ["older-parent-id", "Top-level task"]);
   assert(!table.querySelector("script"), "Titles are rendered as literal text, not markup");
 });
 test("Every stage uses label-only card checks while preserving full previews and states", () => {
