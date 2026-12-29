@@ -32,7 +32,6 @@ ALIASES = {"todo": "defining", "doing": "in_progress", "done": "delivering"}
 STATUSES = {"backlog", "defining", "in_progress", "blocked", "delivering", "archived"}
 COMPLETE = {"delivering", "archived"}
 ACTIVE_RUNS = {"reserved", "worktree_created", "launched", "unknown"}
-MODES = set(agent_workflow.PHASES)
 AGREEMENT = ("class", "who", "scope", "deliverable", "criteria")
 NAME_LIMIT = 48
 NAME_PATTERN = r"[a-z0-9]+(?:[-/][a-z0-9]+)*"
@@ -219,25 +218,18 @@ def select_target(config, project_id, task_id, key=None, task=None):
     return target, binding, override
 
 
-def readiness(task, mode):
-    if mode not in MODES:
-        return ["Unknown launch phase"]
-    if task["status"] in COMPLETE:
-        return ["Execution is complete; review delivery rather than dispatch implementation"]
-    if mode in {"investigate", "enrich"}:
-        return []
-    errors = []
-    if task["status"] == "blocked":
-        errors.append("Blocked: clarify the external dependency or prepare a read-only investigation")
-    if task["status"] == "backlog":
-        errors.append("Backlog: clarify decided work before implementation")
-    checks = task.get("checks", {})
+def task_hints(task):
+    """Non-blocking hints: incomplete or complete task metadata never gates a launch."""
+    hints = []
+    if task.get("status") in COMPLETE:
+        hints.append("Task is already delivered or archived; launching is allowed but does not change its status.")
+    checks = task.get("checks") if isinstance(task.get("checks"), dict) else {}
     missing = [key for key in AGREEMENT if not isinstance(checks.get(key), str) or not checks[key].strip()]
     if missing:
-        errors.append("Missing work agreement: " + ", ".join(missing))
-    if checks.get("class") != "decided":
-        errors.append("Work is not marked as decided")
-    return errors
+        hints.append("Task information is incomplete (missing: " + ", ".join(missing) + "). This is only a note, not a gate.")
+    elif checks.get("class") != "decided":
+        hints.append("Work is not marked as decided; this is only a note, not a gate.")
+    return hints
 
 
 def task_context(state, project_id, task_id):
@@ -337,67 +329,6 @@ def agent_choice(binding, runner, agents=None):
     if binding.get("effort") and not binding.get("model"):
         raise Refusal("Agent effort requires an explicit model")
     return {"id": matches[0]["id"], "model": binding.get("model"), "effort": binding.get("effort")}
-
-
-def investigation_scope(mode, read_sources=None, brief=""):
-    if mode != "investigate":
-        if read_sources or brief:
-            raise Refusal("Read sources and investigation brief require investigate mode")
-        return None
-    read_sources = [] if read_sources is None else read_sources
-    if not isinstance(read_sources, list) or len(read_sources) > 20:
-        raise Refusal("Read sources must be a list of at most 20 explicit local paths")
-    if not isinstance(brief, str) or len(brief.encode("utf-8")) > 16_384 or "\0" in brief:
-        raise Refusal("Investigation brief must be UTF-8 text of at most 16 KiB")
-    sources = []
-    for value in read_sources:
-        if not isinstance(value, str) or not value or any(ord(char) < 32 for char in value):
-            raise Refusal("Invalid read source path")
-        path = Path(value)
-        if not path.is_absolute() or ".." in path.parts:
-            raise Refusal("Read source must be an explicit absolute local path")
-        if path == Path(path.anchor) or path == Path.home() or any(
-                part in {".git", ".ssh", ".aws"} or part.startswith(".env") for part in path.parts):
-            raise Refusal("Read source must be scoped and cannot target credential or Git-internal directories")
-        try:
-            if path.resolve(strict=True) != path or not (path.is_dir() or path.is_file()):
-                raise Refusal("Read source must exist and must not be redirected by symlinks")
-        except (OSError, RuntimeError) as exc:
-            raise Refusal(f"Cannot validate read source: {value}") from exc
-        if value not in sources:
-            sources.append(value)
-    return {"read_sources": sources, "brief": brief}
-
-
-def workflow_or_refusal():
-    try:
-        return agent_workflow.load_workflow()
-    except ValueError as exc:
-        raise Refusal(str(exc)) from exc
-
-
-def workflow_digest_or_refusal(workflow=None):
-    try:
-        return agent_workflow.workflow_digest(workflow)
-    except ValueError as exc:
-        raise Refusal(str(exc)) from exc
-
-
-def build_prompt(context, target, mode, investigation=None, extra_instructions="", workflow=None):
-    try:
-        return agent_workflow.build_prompt(context, target, mode, investigation, extra_instructions, workflow)
-    except ValueError as exc:
-        raise Refusal(str(exc)) from exc
-
-
-def recommended_phase(task, workflow):
-    readiness_by_phase = {phase: readiness(task, phase) for phase in agent_workflow.PHASES}
-    mapped = workflow.get("status_defaults", {}).get(task.get("status"))
-    order = []
-    for phase in (mapped, "investigate", "enrich", "implement"):
-        if phase and phase not in order:
-            order.append(phase)
-    return next((phase for phase in order if not readiness_by_phase[phase]), None), readiness_by_phase, mapped
 
 
 def plan_name(title, name=None):
@@ -659,14 +590,17 @@ def options_for_task(state, local_config, directory, task_id, runner):
             suggested_name = plan_name(task.get("title", ""))
         except Refusal:
             suggested_name = "task"
-    workflow = workflow_or_refusal()
-    recommended_mode, readiness_by_phase, mapped_phase = recommended_phase(task, workflow)
-    phases = [
-        {"id": phase_id, "label": workflow["phases"][phase_id]["label"],
-         "purpose": workflow["phases"][phase_id]["purpose"],
-         "action": agent_workflow.PHASE_ACTIONS[phase_id]}
-        for phase_id in agent_workflow.PHASES
-    ]
+    context = task_context(state, project["id"], task_id)
+    try:
+        template_config = agent_workflow.load_config()
+        templates = [dict(item) for item in template_config["templates"]]
+        templates_error = None
+        footer = template_config["footer"]
+    except ValueError as exc:
+        templates = []
+        templates_error = str(exc)
+        footer = agent_workflow.DEFAULT_FOOTER
+    default_prompt = agent_workflow.compose_prompt(agent_workflow.render_launch_prompt(context, None), footer)
     agents, orca_error = [], None
     try:
         agents = installed_agents(runner)
@@ -691,12 +625,15 @@ def options_for_task(state, local_config, directory, task_id, runner):
         "task": {"id": task["id"], "title": task.get("title", ""), "status": task.get("status"),
                  "project_id": project["id"], "project_name": project.get("name", project["id"])},
         "in_today": task_id in today_entries(project),
-        "readiness": readiness_by_phase,
-        "recommended_phase": recommended_mode,
-        "recommended_mode": recommended_mode,
-        "mapped_phase": mapped_phase,
-        "phases": phases,
-        "status_defaults": dict(workflow["status_defaults"]),
+        "task_hints": task_hints(task),
+        "templates": templates,
+        "templates_error": templates_error,
+        "task_snapshot": agent_workflow.render_task_snapshot(context),
+        "prompt_footer": footer,
+        "default_prompt": default_prompt,
+        "result_schema": agent_workflow.RESULT_SCHEMA,
+        "fields": list(agent_workflow.TARGET_FIELDS),
+        "field_guidance": dict(agent_results.FIELD_GUIDANCE),
         "targets": targets,
         "selected_target": selected_target,
         "target_selection": target_selection,
@@ -709,8 +646,6 @@ def options_for_task(state, local_config, directory, task_id, runner):
         "orca_error": orca_error,
         "warnings": warnings,
         "active_runs": active_runs,
-        "focus_fields": agent_results.focus_fields(task),
-        "field_guidance": dict(agent_results.FIELD_GUIDANCE),
     }
 
 
@@ -720,26 +655,41 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
         raise Refusal("Move this task to Today Focus before launching an agent")
     config = effective_config(state, local_config)
     context = task_context(state, project["id"], task_id)
-    add_continuation(context, task, request.get("source_run_id"), request.get("round_goal", ""))
-    workflow = workflow_or_refusal()
-    name = plan_name(context["task"]["title"], request.get("name"))
-    target, binding, _override = select_target(config, project["id"], task_id, request.get("repo"), task=context["task"])
-    default_phase, readiness_by_phase, _mapped = recommended_phase(context["task"], workflow)
-    mode = request.get("mode") or default_phase
-    if mode not in MODES:
-        if context["task"]["status"] in COMPLETE:
-            raise Refusal("Execution is complete; review delivery rather than dispatch implementation")
-        raise Refusal("No launch phase is available for this task")
-    issues = readiness_by_phase.get(mode) if mode in readiness_by_phase else None
-    if issues is None:
-        issues = readiness(context["task"], mode)
-    if issues:
-        raise Refusal("; ".join(issues))
-    investigation = investigation_scope(mode, request.get("read_sources") or [], request.get("investigation_brief") or "")
+
+    template = None
+    template_id = request.get("template_id")
+    template_label = None
     try:
-        additional_instructions = agent_workflow.validate_extra_instructions(request.get("additional_instructions") or "")
+        template_config = agent_workflow.load_config()
+        if template_id not in (None, ""):
+            template = agent_workflow.template_by_id(template_id, template_config)
+            template_id = template["id"]
+            template_label = template["label"]
+        else:
+            template_id = None
+        configured_footer = template_config["footer"]
     except ValueError as exc:
         raise Refusal(str(exc)) from exc
+
+    raw_prompt = request.get("prompt")
+    if raw_prompt is None:
+        raw_prompt = request.get("prompt_body")
+    requested_footer = request.get("footer")
+    try:
+        if requested_footer is not None:
+            footer = agent_workflow.validate_footer(requested_footer)
+        else:
+            footer = configured_footer
+        if raw_prompt is None:
+            rendered = agent_workflow.render_launch_prompt(context, template)
+            prompt = agent_workflow.compose_prompt(rendered, configured_footer)
+        else:
+            prompt = agent_workflow.validate_launch_prompt(raw_prompt)
+    except ValueError as exc:
+        raise Refusal(str(exc)) from exc
+
+    name = plan_name(context["task"]["title"], request.get("name"))
+    target, binding, _override = select_target(config, project["id"], task_id, request.get("repo"), task=context["task"])
     require_git_root(target["path"], runner)
     matches = [r for r in repositories(runner) if Path(r.get("path") or "").resolve() == Path(target["path"])]
     if len(matches) != 1:
@@ -772,35 +722,20 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
     plan = {"version": 1, "id": plan_id, "name": name, "title": context["task"]["title"],
             "created_at": timestamp(), "project_id": project["id"], "task_id": task_id,
             "context": context, "context_hash": digest(context), "config_hash": digest(config),
-            "workflow_hash": workflow_digest_or_refusal(workflow),
-            "source": "board", "target": target, "mode": mode, "phase": mode, "agent": agent,
+            "source": "board", "target": target, "agent": agent,
+            "template_id": template_id, "template_label": template_label,
+            "template_target_field": template.get("target_field") if template else None,
             "branch": branch, "worktree_name": worktree_name, "worktree_state": worktree_state,
             "worktree_path": worktree_path, "worktree_backend": "git",
-            "base_ref": base_ref, "base_commit": base_commit, "language": "zh-CN"}
+            "base_ref": base_ref, "base_commit": base_commit, "language": "zh-CN",
+            "result_schema": agent_workflow.RESULT_SCHEMA,
+            "prompt_body": prompt, "prompt_footer": footer, "prompt": prompt}
     if warnings:
         plan["warnings"] = warnings
-    if additional_instructions:
-        plan["additional_instructions"] = additional_instructions
-    if investigation is not None:
-        plan["investigation"] = investigation
-    custom = request.get("prompt_body")
-    if custom is not None and mode != "investigate":
-        raise Refusal("Custom prompt body is supported for Investigate only")
-    try:
-        if mode == "investigate":
-            plan["focus_fields"] = agent_results.focus_fields(task, request.get("focus_fields"))
-        elif request.get("focus_fields") is not None:
-            raise ValueError("Focus fields are supported for Investigate only")
-        plan.update(agent_workflow.prompt_parts(context, target, mode, investigation,
-                                               additional_instructions, plan_id, custom, workflow, plan.get("focus_fields")))
-    except ValueError as exc:
-        raise Refusal(str(exc)) from exc
-    plan["dispatch_core"] = 2
+    plan["dispatch_core"] = 3
     plan["board_source"] = request.get("board_source", "api")
     plan["prompt_hash"] = digest(plan["prompt"])
     plan["input_hash"] = digest(request)
-    if len(plan["prompt"].encode("utf-8")) > 100_000:
-        raise Refusal("Prompt exceeds 100 KB")
     envelope = {"hash": digest(plan), "plan": plan}
     atomic_json(Path(directory) / "plans" / (plan_id + ".json"), envelope)
     return plan
@@ -849,40 +784,19 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
         raise Refusal("Prepared plan was modified; prepare again")
     config = effective_config(state, local_config)
     current_context = task_context(state, plan["project_id"], plan["task_id"])
-    if plan.get("context", {}).get("continuation"):
-        _, current_task = find_task(state, plan["task_id"])
-        previous = plan["context"]["continuation"]
-        add_continuation(current_context, current_task, previous["run_id"], previous["round_goal"])
     if plan.get("source") == "board" and not current_context.get("today"):
         raise Refusal("Move this task to Today Focus before launching an agent")
     if plan.get("config_hash") != digest(config) or plan.get("context_hash") != digest(current_context):
         raise Refusal("Approved plan is stale; prepare and approve a new plan")
+    if plan.get("dispatch_core") != 3:
+        raise Refusal("Prepared plan format is outdated; prepare a new plan")
     context = plan["context"]
-    workflow = None
-    if "workflow_hash" in plan:
-        workflow = workflow_or_refusal()
-        if plan.get("workflow_hash") != workflow_digest_or_refusal(workflow):
-            raise Refusal("Agent workflow config changed; prepare and approve a new plan")
-    if plan.get("dispatch_core") == 2:
-        validated = investigation_scope(plan["mode"], (plan.get("investigation") or {}).get("read_sources", []),
-                                        (plan.get("investigation") or {}).get("brief", ""))
-        try:
-            expected = agent_workflow.prompt_parts(context, plan["target"], plan["mode"], validated,
-                plan.get("additional_instructions", ""), plan_id,
-                plan["prompt_body"] if plan.get("prompt_mode") == "custom" else None, workflow, plan.get("focus_fields"))
-        except ValueError as exc:
-            raise Refusal(str(exc)) from exc
-        if any(plan.get(key) != value for key, value in expected.items()) or plan.get("prompt_hash") != digest(plan["prompt"]):
-            raise Refusal("Approved prompt changed; prepare again")
-    elif "investigation" in plan:
-        approved = plan["investigation"]
-        if plan.get("mode") != "investigate" or not isinstance(approved, dict):
-            raise Refusal("Invalid approved investigation scope")
-        validated = investigation_scope(plan["mode"], approved.get("read_sources"), approved.get("brief"))
-        expected = build_prompt(context, plan["target"], plan["mode"], validated,
-                                plan.get("additional_instructions", ""), workflow)
-        if validated != approved or plan["prompt"] != expected:
-            raise Refusal("Approved investigation scope/prompt changed; prepare again")
+    try:
+        expected_prompt = agent_workflow.validate_launch_prompt(plan.get("prompt", ""))
+    except ValueError as exc:
+        raise Refusal(str(exc)) from exc
+    if (expected_prompt != plan.get("prompt_body") or plan.get("prompt_hash") != digest(plan.get("prompt"))):
+        raise Refusal("Approved prompt changed; prepare again")
     family_ids = {context["task"]["id"], *[t["id"] for t in context["family"]]}
     target = plan["target"]
     require_git_root(target["path"], runner)
@@ -936,19 +850,15 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
                     raise Refusal("An agent for this task or a related parent/child is still working; wait for it to finish before launching another run")
         run = {"id": "run-" + uuid.uuid4().hex[:16], "plan_id": plan["id"], "project_id": plan["project_id"],
                "plan_name": plan.get("name"), "task_title": context["task"]["title"],
-               "task_id": plan["task_id"], "mode": plan.get("mode"), "agent": plan["agent"]["id"],
+               "task_id": plan["task_id"], "agent": plan["agent"]["id"],
+               "agent_model": plan["agent"].get("model"), "agent_effort": plan["agent"].get("effort"),
                "state": "reserved", "created_at": timestamp(), "updated_at": timestamp(), "target": target,
-                "context_hash": plan["context_hash"], "receipts": []}
-        for key in ("prompt", "prompt_body", "prompt_mode", "prompt_hash", "input_hash", "phase"):
-            if key in plan:
+               "context_hash": plan["context_hash"], "receipts": []}
+        for key in ("prompt", "prompt_body", "prompt_footer", "prompt_hash", "input_hash", "template_id", "template_label",
+                    "template_target_field", "base_ref", "base_commit", "result_schema"):
+            if plan.get(key) is not None:
                 run[key] = plan[key]
-        run["operation_type"] = agent_workflow.PHASE_ACTIONS[plan["mode"]]
-        run["task_stage"] = context["task"]["status"]
-        if plan.get("context", {}).get("continuation"):
-            run["source_run_id"] = plan["context"]["continuation"]["run_id"]
-            run["round_goal"] = plan["context"]["continuation"]["round_goal"]
-        if plan.get("focus_fields"):
-            run["focus_fields"] = plan["focus_fields"]
+        run["dispatch_core"] = plan.get("dispatch_core")
         ledger["runs"].append(run)
 
         def save():
@@ -1042,10 +952,15 @@ def public_run(run):
     keys = ("id", "plan_id", "project_id", "plan_name", "task_id", "task_title", "mode", "agent",
             "state", "created_at", "updated_at", "worktree_id", "worktree_path", "branch",
             "agent_handle", "agent_kind", "prompt_outcome", "error", "final_message",
-            "final_state", "result_collected_at", "phase", "prompt", "prompt_body", "prompt_mode", "prompt_hash", "input_hash",
-            "operation_type", "source_run_id", "round_goal", "focus_fields", "task_stage")
+            "final_state", "result_collected_at", "phase", "prompt", "prompt_body", "prompt_footer", "prompt_mode", "prompt_hash", "input_hash",
+            "operation_type", "source_run_id", "round_goal", "focus_fields", "task_stage",
+            "template_id", "template_label", "template_target_field", "agent_model", "agent_effort",
+            "base_ref", "base_commit", "decision", "result_schema", "dispatch_core")
     result = {key: run.get(key) for key in keys if run.get(key) is not None}
     result["state"] = run.get("state", "unknown")
+    for key in ("agent_model", "agent_effort", "template_id", "template_label",
+                "template_target_field", "base_ref", "base_commit", "prompt_footer"):
+        result.setdefault(key, run.get(key))
     return result
 
 
@@ -1210,12 +1125,22 @@ def get_run_detail(directory, run_id, runner):
     detail["live"] = live
     detail["active"] = (run.get("state") in {"reserved", "worktree_created", "unknown"}
                         or (run.get("state") == "launched" and live.get("state") == "working"))
-    result, issue = final_result(directory, run, detail.get("final_message"),
-                                 live.get("state") if live["available"] else run.get("final_state"))
-    detail.update(structured_result=result, result_issue=issue, result_hash=digest(result) if result else None)
-    if result:
-        plan = read_json(Path(directory) / "plans" / (run["plan_id"] + ".json"))["plan"]
-        detail["field_assessments"] = agent_results.field_assessments(result, plan["context"]["task"], plan.get("focus_fields"))
+    state = live.get("state") if live["available"] and live.get("state") is not None else run.get("final_state")
+    result, issue = parse_run_result(directory, run, detail.get("final_message"), state)
+    detail["structured_result"] = result
+    detail["result_issue"] = issue
+    detail["result_hash"] = agent_results.result_digest(result) if result else None
+    detail["result_parsed"] = result is not None
+    decision = run.get("decision") if isinstance(run.get("decision"), dict) else None
+    detail["decision"] = decision
+    detail["decision_status"] = (decision or {}).get("status") or "pending"
+    detail["adopted_fields"] = [(decision or {}).get("field")] if detail["decision_status"] == "adopted" and (decision or {}).get("field") else []
+    detail["result_adoptable"] = result is not None and detail["decision_status"] == "pending"
+    detail["legacy"] = run.get("dispatch_core") != 3
+    changes = run_changes(directory, run, runner)
+    detail["changes"] = changes
+    detail["changed_files"] = changes.get("files", [])
+    detail["commits"] = changes.get("commits", [])
     return detail
 
 
@@ -1232,6 +1157,14 @@ def frozen_run_metadata(directory, run):
         if not isinstance(plan, dict) or envelope.get("hash") != digest(plan):
             return {}
         values = {"task_stage": plan.get("context", {}).get("task", {}).get("status")}
+        for key in ("template_id", "template_label", "template_target_field", "base_ref", "base_commit", "result_schema", "prompt_footer"):
+            if plan.get(key) is not None:
+                values[key] = plan.get(key)
+        agent = plan.get("agent") if isinstance(plan.get("agent"), dict) else {}
+        if agent.get("model") is not None:
+            values["agent_model"] = agent["model"]
+        if agent.get("effort") is not None:
+            values["agent_effort"] = agent["effort"]
         continuation = plan.get("context", {}).get("continuation")
         if continuation:
             values.update(source_run_id=continuation.get("run_id"), round_goal=continuation.get("round_goal"))
@@ -1240,34 +1173,80 @@ def frozen_run_metadata(directory, run):
         return {}
 
 
-def add_continuation(context, task, run_id, goal):
-    if not run_id:
-        return
-    review = task.get("agent_review")
-    if not isinstance(review, dict) or review.get("run_id") != run_id or review.get("status") != "reviewed":
-        raise Refusal("Review this result explicitly before preparing a continuation")
-    if not isinstance(goal, str) or not goal.strip() or len(goal) > 4000:
-        raise Refusal("Provide this round's goal before continuing")
-    context["continuation"] = copy.deepcopy(review) | {"round_goal": goal}
-
-
-def final_result(directory, run, message=None, state=None):
-    if run.get("mode") != "investigate":
-        return None, "Structured adoption is available for Investigate results only."
+def _load_plan(directory, run):
     if not valid_plan_id(run.get("plan_id")):
-        return None, "Legacy run has no matching frozen plan. Start a new Investigate run."
+        return None, "Legacy run has no matching frozen plan; the report remains readable but cannot be adopted."
     path = Path(directory) / "plans" / (run["plan_id"] + ".json")
     if not path.is_file():
-        return None, "Frozen plan unavailable; report remains readable, but cannot be adopted."
+        return None, "Frozen plan unavailable; the report remains readable but cannot be adopted."
     try:
         envelope = read_json(path)
     except Refusal:
         return None, "Frozen plan is unreadable; saved report remains available but cannot be adopted."
     plan = envelope.get("plan")
     if not isinstance(plan, dict) or envelope.get("hash") != digest(plan):
-        return None, "Frozen plan integrity failed; cannot adopt this result."
-    return agent_results.parse_final(message if message is not None else run.get("final_message"),
-                                     state if state is not None else run.get("final_state"), plan)
+        return None, "Frozen plan integrity failed; the report cannot be adopted."
+    return plan, None
+
+
+def parse_run_result(directory, run, message=None, state=None):
+    """Parse the run's final kanban.result.v1 and add launch-time before text."""
+    if run.get("dispatch_core", 0) != 3:
+        return None, "Legacy run output is read-only and not adoptable. Start a new run for kanban.result.v1 adoption."
+    plan, plan_issue = _load_plan(directory, run)
+    if plan_issue:
+        return None, plan_issue
+    message = message if message is not None else run.get("final_message")
+    state = state if state is not None else run.get("final_state")
+    result, issue = agent_results.parse_result(message, state)
+    if result is None:
+        return None, issue
+    launch_task = (plan or {}).get("context", {}).get("task") or {}
+    result = {**result, "before": agent_results.field_value(launch_task, result["target_field"])}
+    return result, None
+
+
+def run_changes(directory, run, runner):
+    """Read-only branch/worktree summary for run detail; failures are shown, not fatal."""
+    base = run.get("base_commit")
+    path = run.get("worktree_path")
+    summary = {"files": [], "commits": []}
+    if not isinstance(path, str) or not path or not Path(path).is_dir():
+        return summary
+    try:
+        if isinstance(base, str) and re.fullmatch(r"[0-9a-f]{40,64}", base):
+            code, out, _ = runner.git(path, "diff", "--numstat", base, "--")
+            if code == 0:
+                for line in out.splitlines():
+                    parts = line.split("\t")
+                    if len(parts) == 3:
+                        added, removed, name = parts
+                        summary["files"].append({"status": "M", "path": name,
+                                                 "additions": int(added) if added.isdigit() else None,
+                                                 "deletions": int(removed) if removed.isdigit() else None})
+            code, log, _ = runner.git(path, "log", "--format=%H%x09%h%x09%s", base + "..HEAD")
+            if code == 0:
+                for line in log.splitlines():
+                    parts = line.split("\t", 2)
+                    if len(parts) == 3:
+                        summary["commits"].append({"sha": parts[0], "short": parts[1], "subject": parts[2]})
+        code, status, _ = runner.git(path, "status", "--porcelain=v1")
+        if code == 0:
+            listed = {item["path"] for item in summary["files"]}
+            for line in status.splitlines():
+                if len(line) < 4:
+                    continue
+                name = line[3:].strip()
+                if " -> " in name:
+                    name = name.split(" -> ", 1)[1]
+                if name in listed:
+                    continue
+                code_letter = line[:2].strip() or "?"
+                summary["files"].append({"status": code_letter, "path": name, "additions": None, "deletions": None})
+    except Exception as exc:  # read-only summary must never hide saved output
+        summary["error"] = str(exc)
+    return summary
+
 
 def activate_run(directory, run_id, runner):
     """Ask Orca's window to reveal the run's terminal tab or worktree workspace.

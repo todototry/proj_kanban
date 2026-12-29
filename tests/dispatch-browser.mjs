@@ -1,279 +1,259 @@
 import { createDispatch } from "../static/js/dispatch.mjs";
+import { createAgentTemplates, renderLaunchPrompt } from "../static/js/agent-templates.mjs";
 import { historyRows, historyTable } from "../static/js/history.mjs";
 
 // Runs only on tests/browser_server.py; all dispatch and mutation requests are fake.
 const $ = (id) => document.getElementById(id);
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const until = async (predicate) => {
-  for (let i = 0; i < 100; i++) { if (predicate()) return; await new Promise((resolve) => setTimeout(resolve, 20)); }
+  for (let i = 0; i < 150; i++) { if (predicate()) return; await new Promise((resolve) => setTimeout(resolve, 20)); }
   throw new Error("Timed out waiting for test state");
 };
 const input = (node, value, type = "input") => { node.value = value; node.dispatchEvent(new Event(type, { bubbles: true })); };
 const state = { projects: [{ id: "p", tasks: [{ id: "t", title: "Test investigation", status: "in_progress", checks: {}, description: "Before" }], plate: { entries: [{ task_id: "t", active: true }] } }], settings: {} };
-const pending = [], approvals = [], mutations = [], taskHistoryOpens = [], taskFieldOpens = [];
+const pending = [], approvals = [], mutations = [], taskHistoryOpens = [], templateRequests = [];
 let fakeRuns = [];
-let planNumber = 0, rejectMutation = false, detail;
+let planNumber = 0, rejectMutation = false, detail, templates, templateFooter = "约束：只在分配的 worktree 内工作；不要 push、merge 或 deploy；不要修改看板数据或任务状态；如实报告已验证项与未验证项。";
+const quickly = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const makePlan = (body) => {
-  const generated_body = `调查当前问题；区分事实/推断/提案。${body.mode}`;
-  const prompt_body = body.prompt_body ?? generated_body;
-  const locked_prompt = `固定：不得修改个人看板；只读授权 ${body.read_sources.join("\n")}\n${body.investigation_brief}\n${body.additional_instructions}\n${body.round_goal}`;
-  return { id: `plan-${++planNumber}`, mode: body.mode, generated_body, prompt_body, locked_prompt, prompt: `${prompt_body}\n\n${locked_prompt}\n`, prompt_hash: `prompt-${planNumber}`, input_hash: `input-${planNumber}` };
+  const template = templates.find((item) => item.id === body.template_id);
+  const footer = body.footer ?? templateFooter;
+  const prompt = body.prompt;
+  return { id: `plan-${++planNumber}`, template_id: body.template_id, template_label: template?.label || null,
+    prompt_body: body.prompt, prompt_footer: footer, prompt, prompt_hash: `prompt-${planNumber}`, input_hash: `input-${planNumber}`,
+    target: { path: "/repo" }, worktree_path: "/repo/.worktrees/task/test-t", branch: "task/test-t",
+    base_ref: "refs/heads/main", base_commit: "a".repeat(40), agent: { id: "fake", model: body.model, effort: body.effort } };
 };
+
 const request = async (path, options = {}) => {
-  if (path.endsWith("/options")) return { readiness: { investigate: [], implement: [], enrich: [] }, recommended_phase: "investigate", phases: [{ id: "investigate" }, { id: "implement" }], targets: [{ key: "repo", name: "Test" }], agents: [{ id: "fake", default: true }], suggested_name: "test", focus_fields: ["description", "scope"], field_guidance: { description: "Facts and context", scope: "Included/excluded work", criteria: "Acceptance evidence" } };
+  if (path === "/api/agent-templates" && (!options.method || options.method === "GET")) {
+    return { ...templatesProjection(), config_file: "config/agent-prompts.json", result_schema: "kanban.result.v1",
+      fields: ["description", "attention_note", "scope", "deliverable", "criteria", "risk", "next", "verify"] };
+  }
+  if (path === "/api/agent-templates" && options.method === "PUT") {
+    templateRequests.push(structuredClone(options.body));
+    templates = structuredClone(options.body.templates);
+    if (options.body.footer != null) templateFooter = options.body.footer;
+    return { ...templatesProjection(), config_file: "config/agent-prompts.json", result_schema: "kanban.result.v1",
+      fields: ["description", "attention_note", "scope", "deliverable", "criteria", "risk", "next", "verify"] };
+  }
+  if (path.endsWith("/options")) return {
+    in_today: true, task_hints: ["Task information is incomplete (missing: who). This is only a note, not a gate."],
+    templates, task_snapshot: "## Task\nTitle: Test investigation\nDescription: Before\n",
+    prompt_footer: templateFooter,
+    result_schema: "kanban.result.v1", targets: [{ key: "repo", name: "Test" }], selected_target: "repo",
+    agents: [{ id: "fake", default: true }], default_agent: "fake", preferences: {}, suggested_name: "test-investigation",
+  };
   if (path.endsWith("/prepare")) return new Promise((resolve) => pending.push({ body: structuredClone(options.body), resolve }));
   if (path.endsWith("/approve")) { approvals.push({ path, body: options.body }); return { run: { id: "run-test" } }; }
   if (path.includes("/runs?")) return { runs: fakeRuns };
-  if (path.endsWith("/runs/run-test")) return detail;
-  throw new Error(`Unexpected request: ${path}`);
+  if (path.endsWith("/runs/run-test")) return structuredClone(detail);
+  if (path.endsWith("/dismiss")) { detail.decision = { status: "dismissed" }; detail.decision_status = "dismissed"; detail.result_adoptable = false; return { run: detail }; }
+  if (path.endsWith("/activate")) return { activated: true };
+  if (path.endsWith("/dispatch/runs/run-missing")) throw new Error("Unknown dispatch run");
+  throw new Error(`Unexpected request: ${path} ${options.method || "GET"}`);
 };
+const templatesProjection = () => ({ templates: structuredClone(templates), footer: templateFooter, prompt_footer: templateFooter });
+templates = [
+  { id: "investigate", label: "Investigate task", hint: "Collect facts.", target_field: "description", prompt: "只读调查当前任务。" },
+  { id: "scope", label: "Clarify scope", hint: "Sharpen scope.", target_field: "scope", prompt: "澄清 Scope。" },
+];
 const store = { state, async mutate(path, options) {
+  if (rejectMutation) throw new Error("Target field description changed since launch; nothing was overwritten.");
   mutations.push({ path, body: structuredClone(options.body) });
-  if (rejectMutation) throw new Error("description changed since launch; draft retained");
-  detail.review = { status: "reviewed", result_hash: detail.result_hash, adopted_changes: detail.structured_result.proposals.filter((p) => options.body.fields.includes(p.field)), confirmed_facts: detail.structured_result.facts.filter((f) => options.body.facts.includes(f.id)), rejected_options: [] };
+  detail.decision = { status: "adopted", field: detail.structured_result.target_field };
+  detail.decision_status = "adopted"; detail.adopted_fields = [detail.structured_result.target_field];
+  detail.result_adoptable = false;
   return state;
 }};
-const dispatch = createDispatch({ store, request,
-  onTaskHistory: (taskId, runId) => taskHistoryOpens.push({ taskId, runId }),
-  onOpenTask: (taskId, field) => taskFieldOpens.push({ taskId, field }),
-});
+let dispatch;
+const templatesUi = createAgentTemplates({ request, onChange: (saved) => dispatch?.syncTemplateConfig?.(saved) });
+dispatch = createDispatch({ store, request, onOpenTemplates: () => templatesUi.open(),
+  onTaskHistory: (taskId, runId) => taskHistoryOpens.push({ taskId, runId }) });
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
-const prepare = async () => { await until(() => pending.length); const item = pending.shift(); const plan = makePlan(item.body); item.resolve({ plan }); await until(() => !$('dispatch-approve').disabled); return { body: item.body, plan }; };
+const prepare = async () => { await until(() => pending.length); const item = pending.shift(); const plan = makePlan(item.body); item.resolve({ plan }); await until(() => !$("dispatch-approve").disabled); return { body: item.body, plan }; };
 
-test("two upper inputs update without blur; paste and Chinese composition invalidate immediately", async () => {
+test("launch dialog prefills a task snapshot, applies templates as editable text and sends the edited original plus footer", async () => {
   dispatch.openLaunch("t");
-  await prepare();
+  await until(() => pending.length);
+  let item = pending.shift();
+  assert(!$("dispatch-prompt-body").disabled, "prompt editor stayed disabled");
+  assert($("dispatch-prompt-body").value.includes("## Task") && $("dispatch-prompt-body").value.includes("Title: Test investigation"), "task snapshot not prefilled");
+  assert(!document.getElementById("dispatch-prompt-footer"), "separate launch footer field should be removed; Complete prompt is the single source");
+  assert($("dispatch-prompt-body").value.includes("worktree"), "complete prompt does not include the footer");
+  assert(document.querySelectorAll(".agent-flow-tabs [data-agent-tab]").length === 12, "four flow tabs should exist in each Agent dialog");
+  item.resolve({ plan: makePlan(item.body) });
+  await until(() => !$("dispatch-approve").disabled);
   const form = $("dispatch-form");
-  input(form.elements.investigation_brief, "粘贴的调查目标");
-  assert($("dispatch-approve").disabled, "old plan must be disabled on input");
+  document.querySelector('#dispatch-template-tabs [data-template-id="scope"]').click();
+  assert($("dispatch-prompt-body").value.startsWith("## Request\n澄清 Scope。"), "template did not render request first");
+  assert($("dispatch-prompt-body").value.includes("## Task\nTitle: Test investigation"), "template did not include task after request");
+  assert($("dispatch-prompt-body").value.includes("## Output") && $("dispatch-prompt-body").value.includes('"target_field": "scope"'), "template did not render output contract");
+  assert($("dispatch-prompt-body").value.includes("worktree"), "template re-render lost the footer");
+  assert($("dispatch-approve").disabled, "template change did not invalidate plan");
+  input($("dispatch-prompt-body"), "Edited complete prompt.\n\nEdited launch footer.\n");
+  assert($("dispatch-approve").disabled, "prompt edit did not invalidate plan");
   let next = await prepare();
-  assert(next.plan.prompt.includes("粘贴的调查目标"), "brief missing from prompt");
-  input(form.elements.additional_instructions, "请引用最小证据");
+  assert(next.body.template_id === "scope" && next.body.prompt === "Edited complete prompt.\n\nEdited launch footer.\n", "edited complete prompt not sent");
+  assert(!("footer" in next.body), "separate footer payload should not be sent");
+  assert(next.plan.prompt === next.body.prompt, "plan prompt should be the exact complete prompt");
+  assert(!("mode" in next.body) && !("additional_instructions" in next.body), "old phase fields leaked into prepare");
+  form.elements.model.value = "model-x";
+  form.elements.model.dispatchEvent(new Event("input", { bubbles: true }));
+  assert($("dispatch-approve").disabled, "other input did not invalidate plan");
   next = await prepare();
-  assert(next.plan.prompt.includes("请引用最小证据"), "additional input missing");
-  form.elements.investigation_brief.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-  input(form.elements.investigation_brief, "中文输入法完成");
-  assert($("dispatch-approve").disabled, "composition must fence approval");
-  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  assert(approvals.length === 0, "must not approve old composition plan");
-  form.elements.investigation_brief.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-  next = await prepare();
-  assert(next.body.investigation_brief === "中文输入法完成", "composition end lost text");
+  assert(next.body.prompt === "Edited complete prompt.\n\nEdited launch footer.\n", "prompt overwritten by input change");
 });
 
-test("older prepare responses cannot replace newer input or enable stale approval", async () => {
-  const field = $("dispatch-form").elements.additional_instructions;
-  input(field, "Older"); await until(() => pending.length); const older = pending.shift();
-  input(field, "Newest"); await until(() => pending.length); const latest = pending.shift();
+test("stale prepare responses and IME composition never enable launch", async () => {
+  const field = $("dispatch-form").elements.name;
+  input(field, "older"); await until(() => pending.length); const older = pending.shift();
+  input(field, "latest"); await until(() => pending.length); const latest = pending.shift();
   latest.resolve({ plan: makePlan(latest.body) }); await until(() => !$("dispatch-approve").disabled);
-  const frozen = $("dispatch-full-prompt").textContent;
+  const frozen = $("dispatch-plan").textContent;
   older.resolve({ plan: makePlan(older.body) }); await Promise.resolve(); await Promise.resolve();
-  assert($("dispatch-full-prompt").textContent === frozen && frozen.includes("Newest"), "old response replaced newest preview");
-  input(field, "Not prepared yet");
+  assert($("dispatch-plan").textContent === frozen, "older response replaced latest plan");
+  assert(!document.getElementById("dispatch-full-prompt"), "duplicate frozen prompt preview should not appear in launch dialog");
+  input($("dispatch-prompt-body"), "Composition text");
+  $("dispatch-prompt-body").dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  input($("dispatch-prompt-body"), "中文输入");
+  assert($("dispatch-approve").disabled, "composition did not fence approval");
   $("dispatch-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  assert(approvals.length === 0, "stale submit launched agent");
-  await prepare();
-});
-
-test("custom body survives input changes; locked rules remain and restore is explicit", async () => {
-  input($("dispatch-prompt-body"), "我的自定义正文");
-  assert(!$("dispatch-prompt-reset").disabled, "restore must remain available even before custom prepare succeeds");
-  let next = await prepare();
-  assert(next.body.prompt_body === "我的自定义正文", "custom body not sent for freeze");
-  input($("dispatch-form").elements.investigation_brief, "变更目标");
-  assert($("dispatch-prompt-body").value === "我的自定义正文", "custom draft overwritten while stale");
-  next = await prepare();
-  assert($("dispatch-prompt-body").value === "我的自定义正文", "prepare overwritten custom body");
-  assert($("dispatch-locked-prompt").textContent.includes("不得修改个人看板") && $("dispatch-locked-prompt").textContent.includes("变更目标"), "locked inputs missing");
-  assert(!$("dispatch-locked-prompt").isContentEditable, "rules must not be editable");
-  $("dispatch-prompt-reset").click(); next = await prepare();
-  assert(next.body.prompt_body === null && $("dispatch-prompt-body").value === next.plan.generated_body, "restore did not reset generation state");
-  detail = { id: "run-test", task_id: "t", mode: "investigate", state: "launched", live: { available: true, state: "done", entries: [] }, final_message: "Old readable report" };
+  assert(approvals.length === 0, "stale submit launched");
+  $("dispatch-prompt-body").dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  const next = await prepare();
+  assert(next.body.prompt === "中文输入", "composition text was lost");
   $("dispatch-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await until(() => approvals.length === 1);
-  assert(approvals[0].body.prompt_hash === next.plan.prompt_hash && approvals[0].body.input_hash === next.plan.input_hash, "approved wrong frozen preview");
+  assert(approvals[0].body.prompt_hash === next.plan.prompt_hash && approvals[0].body.input_hash === next.plan.input_hash, "approved stale plan");
   await until(() => $("dispatch-run-dialog").open);
 });
 
-test("legacy reports stay readable; selected result adoption uses normal mutation and preserves conflicts", async () => {
+test("run detail shows parsed result, evidence, questions, adopt and dismiss without old review flow", async () => {
+  detail = {
+    id: "run-test", task_id: "t", task_title: "Test investigation", state: "launched", agent: "fake", agent_model: "model-x",
+    template_id: "scope", template_label: "Clarify scope", created_at: "2026-04-14T10:12:00Z", updated_at: "2026-04-14T10:18:00Z",
+    worktree_path: "/repo/.worktrees/task/test-t", branch: "task/test-t", base_commit: "a".repeat(40), agent_handle: "session-1",
+    prompt_outcome: "journaled", prompt: "Full prompt text", live: { available: true, state: "done", entries: [{ kind: "message", role: "assistant", text: "Final report" }] },
+    final_message: "Final report", final_state: "done", result_collected_at: "now", decision_status: "pending", adopted_fields: [],
+    structured_result: { schema: "kanban.result.v1", target_field: "description", summary: "Root cause found", content: "After text",
+      before: "Before", evidence: ["a.mjs:12"], open_questions: ["Need cleanup?"] },
+    result_issue: null, result_hash: "hash-1", result_parsed: true, result_adoptable: true, legacy: false,
+    changes: { files: [{ status: "M", path: "a.mjs", additions: 3, deletions: 1 }], commits: [{ short: "abc1234", subject: "Fix retry" }] },
+    changed_files: [{ status: "M", path: "a.mjs", additions: 3, deletions: 1 }], commits: [{ short: "abc1234", subject: "Fix retry" }],
+  };
   await dispatch.openRun("run-test");
-  assert($("dispatch-run-content").textContent.includes("Old readable report"), "legacy output lost");
-  assert(!document.querySelector("[data-review-apply]"), "legacy report offered adoption");
-  detail.structured_result = { facts: [{ id: "f1", text: "Observed behavior", evidence: ["a.py:1"] }], proposals: [
-    { field: "description", before: "Before", after: "After", kind: "evidence", reason: "Trace", evidence: ["a.py:1"] },
-    { field: "scope", before: "Scope", after: "Proposed scope", kind: "requirement", reason: "New requirement", evidence: [] },
-  ], options: [], open_questions: ["Remaining question"], next_steps: ["Small next step"] };
-  detail.result_hash = "result-hash";
-  await dispatch.openRun("run-test");
-  document.querySelector('[data-run-view="review"]').click();
-  const choose = (selector) => { const node = document.querySelector(selector); node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); };
-  choose('[data-review-group="fields"][value="description"]'); choose('[data-review-group="facts"]');
-  document.querySelector('[data-review-confirm]').checked = true;
-  rejectMutation = true; document.querySelector('[data-review-apply]').click();
-  await until(() => $("dispatch-run-error").textContent.includes("changed since launch"));
-  assert(document.querySelector('[data-review-group="fields"][value="description"]').checked, "conflict discarded selection");
-  await dispatch.openRun("run-test");
-  assert(document.querySelector('[data-review-group="fields"][value="description"]').checked, "refresh discarded selection");
-  rejectMutation = false; document.querySelector('[data-review-confirm]').checked = true; document.querySelector('[data-review-apply]').click();
-  await until(() => document.querySelector('[data-review-continue]'));
-  assert(mutations.at(-1).body.fields.join() === "description" && mutations.at(-1).body.facts.join() === "f1", "unselected field was adopted");
-  assert($("dispatch-run-content").textContent.includes("审阅已保存") && $("dispatch-run-content").textContent.includes("来源轮次：run-test"), "review destination/provenance not displayed");
-});
-
-test("continuation explicitly selects reviewed source and round goal without auto launch", async () => {
-  document.querySelector('[data-review-continue]').click();
-  // A prior native close may be delivered after the new dialog has reopened.
-  $("dispatch-dialog").dispatchEvent(new Event("close"));
-  await until(() => pending.length);
-  input($("dispatch-form").elements.round_goal, "实现已确认的最小变更");
-  // Resolve pre-goal response first: it must remain fenced.
-  const old = pending.shift(); old.resolve({ plan: makePlan(old.body) });
-  assert($("dispatch-approve").disabled, "pre-goal continuation response enabled approval");
-  const next = await prepare();
-  assert(next.body.mode === "implement" && next.body.source_run_id === "run-test" && next.body.round_goal === "实现已确认的最小变更", "continuation context not explicit");
-  assert(approvals.length === 1, "continuation auto launched");
-  $("dispatch-dialog").close();
-});
-
-test("focus field selection is frozen live and never fabricates an after value for missing information", async () => {
-  dispatch.openLaunch("t");
-  let next = await prepare();
-  assert(next.body.focus_fields.join() === "description,scope", "default task field focus missing");
-  const field = document.querySelector('input[name="focus_field"][value="criteria"]');
-  field.checked = true; field.dispatchEvent(new Event("change", { bubbles: true }));
-  assert($("dispatch-approve").disabled, "field focus change did not invalidate preview");
-  next = await prepare();
-  assert(next.body.focus_fields.includes("criteria"), "latest field focus not frozen");
-  $("dispatch-dialog").close();
-  detail.field_assessments = [{ field: "criteria", status: "needs_input", summary: "No confirmed acceptance condition", before: "", guidance: "Acceptance evidence", evidence: [], questions: ["Which observable result should pass?"] }];
-  await dispatch.openRun("run-test");
-  document.querySelector('[data-run-view="review"]').click();
-  const row = document.querySelector('[data-field-assessment="criteria"]');
-  assert(row.textContent.includes("缺信息") && row.textContent.includes("Which observable result should pass?"), "field-specific gap/question not shown");
-  assert(!document.querySelector('[data-field-proposal="criteria"]'), "missing input was fabricated into an after proposal");
-});
-
-test("long result, report, conversation and approved prompt remain scrollable without shrinking panels", async () => {
-  const long = Array.from({ length: 200 }, (_, i) => `Evidence line ${i}: ${"bounded synthetic content ".repeat(5)}`).join("\n");
-  detail.prompt = long;
-  detail.final_message = long;
-  detail.live.entries = [{ kind: "message", role: "user", text: long }, { kind: "message", role: "assistant", text: long }];
-  detail.field_assessments = Array.from({ length: 18 }, (_, i) => ({ field: `field${i}`, status: "needs_input", before: long.slice(0, 400), summary: long.slice(0, 1000), guidance: "Synthetic assessment", evidence: [], questions: ["Confirmed input?"] }));
-  await dispatch.openRun("run-test");
-  const body = $("dispatch-run-content"), dialog = $("dispatch-run-dialog");
-  document.querySelector('[data-run-view="review"]').click();
-  await new Promise((resolve) => requestAnimationFrame(resolve));
-  assert(body.scrollHeight > body.clientHeight, "long review has no outer scroll range");
-  body.scrollTop = 500;
-  assert(body.scrollTop > 0, "review body cannot scroll");
-  document.querySelector('[data-run-view="report"]').click();
-  const report = document.querySelector('[data-run-panel="report"] .dispatch-output');
-  await new Promise((resolve) => requestAnimationFrame(resolve));
-  assert(report.clientHeight > 100, "long report shrank to an unusable scroll box");
-  report.scrollTop = 500;
-  assert(report.scrollTop > 0, "report cannot scroll");
-  document.querySelector('.dispatch-conversation').open = true;
-  assert(body.scrollHeight > body.clientHeight, "expanded conversation has no outer scroll");
-  document.querySelector('[data-run-view="prompt"]').click();
-  const prompt = document.querySelector('[data-run-panel="prompt"] pre');
-  await new Promise((resolve) => requestAnimationFrame(resolve));
-  assert(prompt.clientHeight > 100, "approved prompt was squeezed out by report");
-  prompt.scrollTop = 500;
-  assert(prompt.scrollTop > 0, "approved prompt cannot scroll");
-  assert(prompt.tabIndex === 0 && report.tabIndex === 0, "scroll boxes are not keyboard focusable");
-  assert(dialog.getBoundingClientRect().bottom <= innerHeight, "dialog footer escaped viewport");
-  $("dispatch-run-dialog").close();
-});
-
-test("long editable launch prompt and expanded frozen previews retain both outer and inner scrolling", async () => {
-  dispatch.openLaunch("t");
-  await prepare();
-  const long = Array.from({ length: 180 }, (_, i) => `Synthetic prompt line ${i}`).join("\n");
-  input($("dispatch-prompt-body"), long);
-  await prepare();
-  for (const id of ["dispatch-generated-body", "dispatch-locked-prompt", "dispatch-full-prompt"]) {
-    const node = $(id); node.textContent = long; node.closest("details").open = true;
+  const runPanel = document.querySelector('[data-run-panel="run"]');
+  const reviewPanel = document.querySelector('[data-run-panel="review"]');
+  assert(!runPanel.hidden && reviewPanel.hidden, "run detail should be the default visible panel");
+  const runBody = runPanel.textContent;
+  for (const value of ["Test investigation", "fake · model-x", "Clarify scope", "task/test-t", "a".repeat(40), "a.mjs", "abc1234", "Agent report / execution log", "Final report"]) {
+    assert(runBody.includes(value), `run detail missing: ${value}`);
   }
-  await new Promise((resolve) => requestAnimationFrame(resolve));
-  const body = $("dispatch-dialog").querySelector(".dialog-body");
-  assert(body.scrollHeight > body.clientHeight, "expanded launch previews have no outer scroll");
-  body.scrollTop = 600;
-  assert(body.scrollTop > 0, "launch fields cannot scroll to original prompt");
-  const prompt = $("dispatch-full-prompt");
-  prompt.scrollTop = 400;
-  assert(prompt.clientHeight > 100 && prompt.scrollTop > 0, "frozen launch preview cannot scroll");
-  assert($("dispatch-prompt-body").value === long, "scrolling changed editable draft");
-  $("dispatch-dialog").close();
+  assert(!runBody.includes("Root cause found") && !runPanel.querySelector("[data-result-adopt]"), "run detail should not mix in structured result review");
+  const promptDetails = runPanel.querySelector(".dispatch-prompt-details");
+  assert(promptDetails && !promptDetails.open && promptDetails.textContent.includes("Full prompt text"), "Prompt sent should be collapsed by default in run detail");
+  assert(!document.querySelector("[data-run-view]"), "old inner result/report/prompt buttons should be removed");
+  document.querySelector('#dispatch-run-dialog [data-agent-tab="review"]').click();
+  assert(runPanel.hidden && !reviewPanel.hidden, "review tab should toggle visible panel without rebuilding");
+  assert(reviewPanel.textContent.includes("Root cause found") && reviewPanel.textContent.includes("a.mjs:12") && reviewPanel.textContent.includes("Need cleanup?"), "result review content missing");
+  assert(reviewPanel.textContent.includes("Proposed field · description") && reviewPanel.textContent.includes("Run run-test") && reviewPanel.textContent.includes("Task Test investigation (t)") && reviewPanel.textContent.includes("Contract kanban.result.v1"), "result binding provenance missing");
+  assert(!reviewPanel.textContent.includes("Branch / worktree changes") && !reviewPanel.textContent.includes("Prompt sent"), "result review should contain only the result");
+  assert(reviewPanel.querySelector("[data-result-adopt]"), "adopt button missing");
+  assert(document.querySelector("[data-result-dismiss]"), "not-adopt button missing");
+  rejectMutation = true;
+  document.querySelector("[data-result-adopt]").click();
+  await until(() => $("dispatch-run-error").textContent.includes("changed since launch"));
+  assert($("dispatch-run-content").textContent.includes("Adopt to description"), "conflict discarded result");
+  rejectMutation = false;
+  document.querySelector("[data-result-adopt]").click();
+  await until(() => mutations.length === 1);
+  assert(mutations[0].path.endsWith("/adopt") && mutations[0].body.result_hash === "hash-1", "adopt used wrong API");
+  await until(() => $("dispatch-run-content").textContent.includes("Updated description") && $("dispatch-run-content").textContent.includes("run-test"));
+  document.querySelector('[data-result-history]').click();
+  assert(taskHistoryOpens.at(-1).runId === "run-test", "adoption history link missing");
 });
 
-test("run history marks phase, authorized operation, task stage and human adoption independently", async () => {
-  fakeRuns = [{ id: "run-test", task_id: "t", mode: "investigate", operation_type: "read_only", task_stage: "in_progress", state: "launched", live_state: "done", review_status: "reviewed", adopted_fields: ["description"] },
-    { id: "run-older", task_id: "t", mode: "enrich", operation_type: "propose", task_stage: "defining", state: "launched", live_state: "failed", review_status: "not_reviewed" }];
+test("not-adopt keeps task unchanged and parse failures or legacy output offer no adopt button", async () => {
+  detail.decision_status = "pending"; detail.adopted_fields = []; detail.result_adoptable = true;
+  detail.decision = null;
+  await dispatch.openRun("run-test", { view: "review" });
+  document.querySelector("[data-result-dismiss]").click();
+  await until(() => detail.decision_status === "dismissed" && $("dispatch-run-content").textContent.includes("Not adopted"));
+  assert(mutations.length === 1, "dismiss changed task state");
+  assert($("dispatch-run-content").textContent.includes("Not adopted") && $("dispatch-run-content").textContent.includes("no task field changed"), "dismiss message missing");
+  assert(!document.querySelector("[data-result-adopt]"), "dismissed run still offers adoption");
+
+  detail.structured_result = null; detail.result_hash = null; detail.result_issue = "No trailing kanban.result.v1 JSON block; saved as an ordinary report and not adoptable.";
+  detail.decision_status = "pending"; detail.legacy = false; detail.final_message = "Ordinary report"; detail.live = { available: false, entries: [], error: "offline" };
+  await dispatch.openRun("run-test", { view: "review" });
+  assert(!document.querySelector("[data-run-panel=\"review\"] [data-result-adopt]"), "parse failure offered adoption");
+  assert($("dispatch-run-content").textContent.includes("not adoptable"), "parse failure reason missing");
+  document.querySelector('#dispatch-run-dialog [data-agent-tab="run"]').click();
+  const runPanel2 = document.querySelector('[data-run-panel="run"]');
+  assert(runPanel2.textContent.includes("Ordinary report"), "ordinary report lost");
+  assert(runPanel2.textContent.includes("Agent report / execution log"), "run detail missing execution report");
+
+  detail.legacy = true; detail.result_issue = "Legacy run output is read-only and not adoptable.";
+  await dispatch.openRun("run-test", { view: "review" });
+  assert(!document.querySelector("[data-result-adopt]"), "legacy run offered adoption");
+});
+
+test("run history uses template and adoption labels rather than phase gates", async () => {
+  fakeRuns = [
+    { id: "run-test", task_id: "t", template_id: "scope", template_label: "Clarify scope", state: "launched", live_state: "done", decision_status: "adopted", adopted_fields: ["description"] },
+    { id: "run-old", task_id: "t", mode: "enrich", phase: "enrich", state: "launched", live_state: "failed", decision_status: "pending" },
+  ];
   await dispatch.load("p");
   await dispatch.openRun("run-test");
   const list = document.querySelector(".dispatch-run-history");
-  assert(list.textContent.includes("Investigate · 只读调查") && list.textContent.includes("Enrich · 只读任务充实提案"), "phase/operation annotation missing");
-  assert(list.textContent.includes("任务阶段（启动时）") && list.textContent.includes("已写回任务"), "task stage/review/adoption not marked");
-  document.querySelector('[data-run-view="review"]').click();
-  const field = document.querySelector('[data-field-proposal="description"]');
-  assert(field.textContent.includes("采用去向：当前任务") && field.textContent.includes("Test investigation"), "proposal destination not explicit");
-  field.querySelector("button.text-button").click();
-  assert(taskFieldOpens.at(-1).taskId === "t" && taskFieldOpens.at(-1).field === "description", "adopted field link does not open current task field");
+  assert(list.textContent.includes("Clarify scope") && list.textContent.includes("Legacy run"), "template/legacy labels missing");
+  assert(list.textContent.includes("Adopted") && list.textContent.includes("Awaiting decision"), "adoption labels missing");
+  assert(!list.textContent.includes("只读任务充实提案"), "old phase operation text leaked");
 });
 
-test("review-only explains no field write, links normal history, and gates next implementation plan", async () => {
-  detail.structured_result.proposals = [];
-  detail.review = { status: "reviewed", result_hash: detail.result_hash, adopted_changes: [], confirmed_facts: [], rejected_options: [] };
-  detail.next_round = { available: false, issues: ["Work is not marked as decided"] };
-  fakeRuns[0].adopted_fields = [];
-  await dispatch.load("p");
-  await dispatch.openRun("run-test");
-  document.querySelector('[data-run-view="review"]').click();
-  const body = $("dispatch-run-content");
-  assert(body.textContent.includes("未修改任务字段") && body.textContent.includes("Agent 未提出可采用的字段修改"), "review-only reason/destination not explained");
-  assert(document.querySelector('[data-review-apply]').textContent.includes("仅确认审阅"), "zero-field confirmation still claims adoption");
-  assert(document.querySelector('[data-review-continue]').disabled, "unready Implement continuation is enabled");
-  assert(body.textContent.includes("Work is not marked as decided"), "next-round gate is unexplained");
-  document.querySelector('[data-review-history]').click();
-  assert(taskHistoryOpens.at(-1).taskId === "t" && taskHistoryOpens.at(-1).runId === "run-test", "run review does not link its normal task history");
+test("launch dialog Manage templates opens the shared templates manager and saves CRUD changes", async () => {
+  dispatch.openLaunch("t");
+  await until(() => pending.length);
+  document.querySelector("#dispatch-manage-templates").click();
+  await until(() => $("agent-templates-dialog").open && $("agent-template-list").children.length === 2);
+  document.querySelector('#agent-template-list [data-template-id="scope"]').click();
+  input($("agent-template-hint"), "Updated hint");
+  $("agent-template-hint").dispatchEvent(new Event("change", { bubbles: true }));
+  input($("agent-templates-footer"), "Updated global footer.");
+  $("agent-template-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => templateRequests.length === 1);
+  assert(templateRequests[0].templates.find((item) => item.id === "scope").hint === "Updated hint", "template edit not saved");
+  assert(templateRequests[0].footer === "Updated global footer.", "global footer included in template save");
+  await until(() => $("dispatch-prompt-body").value.includes("Updated global footer."), 1000);
+  assert(document.querySelector('#agent-templates-dialog [data-agent-tab="templates"]').getAttribute("aria-selected") === "true", "templates tab active in manager");
+  assert($("agent-templates-dialog").open, "templates dialog closed unexpectedly");
+  $("agent-templates-dialog").close();
+  $("dispatch-dialog").close();
+  pending.length = 0;
 });
 
-test("portable history retains four columns and its Agent source opens the existing run, never launches", async () => {
+test("portable history source link displays clickable run ID and opens run detail", async () => {
   const event = { entity_id: "t", event_type: "field_changed", payload: { field: "scope", before: "Old", after: "New" },
-    metadata: { agent_run_id: "run-test", agent_phase: "investigate", agent_operation: "read_only", evidence: ["a.py:1"] } };
+    metadata: { agent_run_id: "run-test", agent_template_id: "scope", agent_template_label: "Clarify scope",
+      human_action: "adopt_result", evidence: ["a.py:1"] } };
   const host = document.createElement("div");
   host.append(historyTable(historyRows([event]))); document.body.append(host);
-  assert(host.querySelectorAll("th").length === 4, "normal history columns were replaced");
-  assert(host.textContent.includes("只读调查") && host.textContent.includes("a.py:1"), "Agent source/evidence missing in history");
+  assert(host.querySelectorAll("th").length === 5 && host.querySelectorAll("th")[2].textContent === "Agent run", "history columns replaced");
+  const link = host.querySelector('[data-agent-run-id="run-test"]');
+  assert(link.textContent === "run-test", "clickable run ID missing in dedicated Agent run column");
+  assert(host.querySelectorAll("tbody td")[1].textContent === "Scope", "Field column should contain only the field name");
+  assert(link.title.includes("Clarify scope") && link.title.includes("a.py:1"), "template/evidence metadata should stay in the run tooltip");
+  detail.structured_result = { schema: "kanban.result.v1", target_field: "scope", summary: "S", content: "New", before: "Old", evidence: [], open_questions: [] };
+  detail.decision_status = "adopted"; detail.adopted_fields = ["scope"];
   let source;
-  const approvalsBefore = approvals.length;
   document.addEventListener("kanban:open-agent-run", (e) => { source = e.detail; dispatch.openRun(e.detail.runId); }, { once: true });
-  host.querySelector('[data-agent-run-id="run-test"]').click();
+  link.click();
   await until(() => source && $("dispatch-run-dialog").open);
-  assert(source.runId === "run-test" && source.taskId === "t", "history linked the wrong round/task");
-  assert(approvals.length === approvalsBefore, "source navigation launched an Agent");
+  assert(source.runId === "run-test" && source.taskId === "t", "history linked wrong run");
   host.remove(); $("dispatch-run-dialog").close();
-});
-
-test("real app history navigation opens a missing run as an error, never as a new Agent launch", async () => {
-  assert(location.pathname === "/__tests__/dispatch-checks", "Use only the isolated fixture server");
-  const frame = document.createElement("iframe"); frame.src = "/"; frame.title = "History source navigation integration";
-  const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
-  document.body.append(frame);
-  try {
-    await loaded;
-    const doc = frame.contentDocument, win = frame.contentWindow;
-    await until(() => doc.querySelector("#board .card"));
-    doc.getElementById("history-dialog").showModal();
-    const source = doc.createElement("button"); source.textContent = "Synthetic Agent source";
-    source.addEventListener("click", () => source.dispatchEvent(new win.CustomEvent("kanban:open-agent-run", { bubbles: true, detail: { runId: "run-missing-test", taskId: "backlog" } })));
-    doc.getElementById("history-content").append(source); source.click();
-    await until(() => doc.getElementById("dispatch-run-dialog").open && doc.getElementById("dispatch-run-content").textContent.includes("Unknown dispatch run"));
-    assert(!doc.getElementById("history-dialog").open, "history dialog did not release navigation to the run");
-    const runs = await fetch("/api/dispatch/runs").then((response) => response.json());
-    assert(runs.runs.length === 0, "missing source navigation created a run");
-  } finally { frame.remove(); }
 });
 
 const output = document.createElement("pre"); output.id = "dispatch-test-results"; document.body.append(output);

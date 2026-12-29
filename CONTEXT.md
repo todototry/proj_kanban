@@ -42,14 +42,12 @@ A personal workspace for executing tasks and planning key project outcomes.
 
 **Today**: A collection of task references with daily effort allocations, independent of milestone planning.
 
-**Agent phase**: The authorized kind of work for a round: Investigate (read-only discovery), Enrich (read-only task-definition proposals), or Implement (agreed implementation). A phase is not a task stage, and a default phase recommendation does not authorize a launch.
+**Agent template**: An optional shared prompt starter stored in `config/agent-prompts.json` with an id, label, hint, target task text field and prompt. Selecting one renders Request / Task / Output as plain editable text (Request first; the task snapshot labels `Task description` explicitly); it is not a mode, never gates launch, and later edits affect only future launches.
 
-**Agent round**: One explicitly approved goal and conversation, with its own execution outcome and result. Several rounds may work on one task; ending a round does not complete or advance the task.
+**Agent run**: One explicitly approved launch with its own frozen complete Prompt snapshot, template id, footer snapshot and execution outcome. Launching does not change the task; ending a run does not complete or advance the task. The footer has an editable global default in `config/agent-prompts.json` and appears at the end of the editable Complete Prompt; edits sync into that Prompt and the displayed text is exactly what is sent.
 
-**Prepared Agent plan**: A frozen statement of one round's target, instructions and authorization, awaiting explicit approval. Preparing a plan is not starting the Agent or changing a task's stage.
+**Prepared Agent plan**: A frozen statement of one run's target, edited Prompt, template and execution choices awaiting exact approval. Preparing a plan is not starting the Agent or changing a task's stage. Task status and incomplete task information are hints only; Today, worktree/base-commit and Orca safety checks still apply.
 
-**Result review**: A human decision about an Agent's final claims, confirmed facts, rejected options and remaining questions. Review is distinct from accepting the task's delivery.
+**Kanban result**: The optional trailing `kanban.result.v1` JSON block from a finished run: schema, whitelisted target field, summary, content, evidence and open questions. Missing or invalid blocks remain an ordinary report and are not adoptable.
 
-**Field adoption**: An explicit human choice to write selected proposed values into that task's existing fields. Review can occur without adoption; adoption does not change stage, Today, progress or agreement confirmation by itself.
-
-**Round continuation**: A new round with its own goal and approval, inheriting a selected, confirmed summary of prior work rather than the whole conversation. It is not an automatic phase or task-stage transition.
+**Result adoption**: An explicit human choice to adopt a parsed result's content or dismiss it. Dismissing keeps the run record and changes nothing. Adopting writes only the returned whitelisted target field atomically after checking its launch-time original, records before/after, run ID and template in normal task history, and reports a conflict instead of overwriting when the field changed since launch.

@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "result_schema": "kanban.result.v1",
+  "footer": "约束：只在分配的 worktree 内工作；不要 push、merge 或 deploy；不要修改看板数据或任务状态；如实报告已验证项与未验证项。",
+  "templates": [
+    {
+      "id": "develop",
+      "label": "Start development",
+      "hint": "Implement the agreed task in the worktree and verify the result.",
+      "target_field": "description",
+      "prompt": "开始开发当前任务：先阅读仓库的 AGENTS.md、CLAUDE.md、README 和本任务已约定的 Scope、Deliverable、Criteria，再在分配的 worktree 内完成最小、可验证的实现。保留用户已有改动，不修改无关文件，不安装未授权依赖，不操作外部服务或凭据。先确认实际代码路径与影响范围；完成后运行与改动直接相关的测试或检查，并如实记录实际执行的命令、结果和未验证项。最终回复末尾输出 kanban.result.v1：summary 概括实现结论，content 写入任务 description 的简洁实现与验证摘要，evidence 列出修改文件和提交/测试证据，open_questions 列出仍需确认的事项。"
+    },
+    {
+      "id": "investigate",
+      "label": "Investigate task",
+      "hint": "Collect facts, dependencies, unknowns and the smallest next step.",
+      "target_field": "description",
+      "prompt": "只读调查当前任务：确认已有事实、真实依赖、关键未知和最小下一步。不要修改代码。引用证据时给出文件:行号或提交。"
+    },
+    {
+      "id": "scope",
+      "label": "Clarify scope",
+      "hint": "Sharpen what is included and excluded.",
+      "target_field": "scope",
+      "prompt": "根据任务现状澄清 Scope：明确包含与不包含的工作，指出仍含糊或互相矛盾之处。"
+    },
+    {
+      "id": "risk",
+      "label": "Assess risk",
+      "hint": "List risks, assumptions and missing evidence.",
+      "target_field": "risk",
+      "prompt": "识别当前任务的主要风险、关键假设、缺失证据与验证缺口，并给出可观察的依据。"
+    },
+    {
+      "id": "next",
+      "label": "Find next step",
+      "hint": "Identify the smallest useful next action.",
+      "target_field": "next",
+      "prompt": "给出当前任务最小、最具体的下一步行动，以及需要谁提供什么决定或输入。"
+    },
+    {
+      "id": "verify",
+      "label": "Verify delivery",
+      "hint": "Summarize observed verification and open gaps.",
+      "target_field": "verify",
+      "prompt": "总结已经实际执行并观察到的验证结果、未执行或未通过的验证，以及仍然剩余的缺口。"
+    }
+  ]
+}

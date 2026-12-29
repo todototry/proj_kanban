@@ -327,7 +327,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       if (session) { session.update(readForm(), { autosave: false }); session.save().catch(() => {}); }
     } });
     properties.append(collaborationEditor.node);
-    const descriptionInput = el("textarea", { id: "detail-description", name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description]);
+    const descriptionInput = el("textarea", { id: "detail-description", name: "description", rows: 2, placeholder: "Context, ideas, or the next small step…" }, [initial.description]);
     properties.append(el("div", { class: "detail-wide-field detail-description-field" }, [
       el("div", { class: "attention-note-heading" }, [el("label", { for: "detail-description" }, ["Notes"]), fieldAiButton("description", "Description")]),
       descriptionInput,

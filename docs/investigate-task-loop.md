@@ -1,63 +1,46 @@
-# Investigate → human review → Implement (first round)
+# Agent launch, results and adoption
 
-## Module contracts
+This replaces the former Investigate/Enrich/Implement loop. The current behavior is described
+in detail in [Launch agents from Today](today-agent-launch.md) and
+[Agent runs, results and task history](agent-run-state-machine.md).
 
-- `agent_workflow.prompt_parts`: editable generated/custom body + code-owned locked
-  rules/sources/current inputs/context/result contract. Neither custom body nor tracked
-  templates remove the read-only/no-board-write rules. Full Prompt and hashes are frozen.
-- `orca_dispatch.prepare_plan` / `dispatch_plan`: shared new-plan interface for UI and CLI;
-  Today/readiness/configured-base checks, stable task worktree and exact-plan launch. Older
-  frozen plans retain their original branch/path dispatch adapter. No automatic relocation.
-- `agent_results.parse_final`: only the final trailing `KANBAN_RESULT_V1` JSON block of a
-  done Investigate run, schema 1 and matching plan ID. Facts have evidence; proposals are
-  bounded text fields and wording/evidence/requirement kinds. The server supplies `before`
-  from the frozen launch snapshot, never trusting an Agent-provided original.
-- `POST /api/dispatch/runs/{id}/review`: explicit confirmed selection + result hash. New
-  selected fields must still equal their launch originals; any conflict rejects the entire
-  mutation. Uses `update_state`, agreement tracking and `log_change`, not raw JSON edits.
-  Prior adoption is additive and never an implicit undo or repeat write over later edits.
-- `task.agent_review`: bounded latest confirmed handover; prior per-run adoption remains
-  accessible from normal history. Board values/review/history publish atomically, with no
-  second authoritative review ledger. Only latest review can seed a continuation.
+## Contracts
+
+- `agent_workflow.py`: single Git-tracked template library at `config/agent-prompts.json`
+  (`id`, `label`, `hint`, `target_field`, `prompt`), task snapshot and Task/Request/Output
+  prompt rendering, configured editable `footer`, launch prompt validation and atomic config saves.
+- `orca_dispatch.prepare_plan` / `dispatch_plan`: shared UI/CLI preparation with Today,
+  configured-base, worktree and Orca validation; the exact edited Complete Prompt (footer
+  included) is frozen verbatim with no hidden extra append. No phase, status mapping or
+  readiness gate exists. The run records
+  template id/label and the Prompt snapshot.
+- `agent_results.parse_result`: only a trailing `kanban.result.v1` JSON code block from a
+  done run is adoptable. It validates the schema, whitelisted target field, summary, content,
+  evidence list and open questions. Missing/invalid blocks stay ordinary reports.
+- `POST /api/dispatch/runs/{id}/adopt`: optional result hash; compares the target field with
+  its launch-time snapshot, rejects conflicts atomically, writes only `content` through the
+  normal task transaction/agreement/history path and records before/after, run ID, template
+  and time. `POST /api/dispatch/runs/{id}/dismiss` only marks the run record and never writes
+  the task.
 
 ## User path
 
-Today → Launch agent → Investigate → enter brief/additional instructions/sources → edit
-Prompt body if desired → inspect locked rules and exact frozen Prompt → Approve & launch.
+Today → Launch agent → inspect auto-rendered task snapshot → optionally select a template
+(Request / Task / Output is inserted as editable text, Request first; the task snapshot labels
+`Task description`) → edit the complete Prompt and editable footer → review frozen plan →
+Launch agent. The flow shows four ordered tabs: Launch agent → Run detail → Result review →
+Templates, with Run detail for metadata/changes/collapsed Prompt/Agent report and Result
+review only for structured result adoption.
+Status or incomplete task information only shows a hint.
 
-**Task fields to investigate** defaults to the task's current stage and lets the user select
-focus fields explicitly. Each selected field must receive a `field_reviews` assessment:
-`proposed`, `no_change`, or `needs_input`, with a summary, evidence references and field-specific
-questions. Only `proposed` has a corresponding adoptable before/after. No arbitrary report
-paragraph is converted to a field suggestion. Old structured results retain their original
-hash/contract; fields without an explicit assessment show `not_assessed`, not “no change”.
-
-Open finished run → review facts/evidence, before/after proposals, options/costs and open
-questions → select entries → explicitly confirm review/adoption → Prepare next Implement
-round → enter round goal → check readiness and approve its new exact frozen plan.
-
-The run drawer separates **Field review**, **Agent report** and **Approved Prompt**. Long
-content cannot shrink sibling sections to zero; report and Prompt have focusable scroll
-areas, with an outer dialog scroll area and fixed header/actions. Field-specific open
-questions join the confirmed continuation summary without inheriting unconfirmed findings.
-
-Any draft input/paste invalidates approval immediately; IME composition remains fenced
-until compositionend. A 200 ms prepare debounce and captured draft/sequence checks reject
-old responses. Custom body is never replaced on prepare; Restore is explicit. Input changes
-are shown as stale with a generated-body comparison and refreshed locked-input preview.
-
-Legacy prose stays readable, but no paragraph/mid-turn inference becomes adoptable evidence.
-Use a new Investigate run with the final contract. The human confirms evidence claims;
-the software does not independently verify truth, task completion or acceptance.
+Open a finished run → review status, template, target field, summary, before/after, evidence
+and open questions → **Adopt to `<field>`** or **Not adopt**. History shows the change with a
+clickable run ID that opens the run detail. Legacy and unparseable runs remain readable with
+no adoption action.
 
 ## Verification and limits
 
-Run backend/Node suites from `AGENTS.md`. Isolated DOM checks:
-`.venv/bin/python tests/browser_server.py --port 12347`, then
-open `/__tests__/dispatch-checks`. That page uses only fake dispatch/mutation requests;
-backend tests use temporary DATA_PATH/BACKUP_DIR and fake Orca runners. No personal result
-is written to tracked fixtures/docs, and no real Agent is started by these tests.
-
-No AI console, supervision, Verify phase, automatic next round, workflow/Today/Decide
-changes, acceptance/archive, merge/push/deploy or Prompt A/B. Live model/Orca integration
-is not proven by fake-runner checks. Instructions are not an operating-system sandbox.
+Tests use temporary DATA_PATH/BACKUP_DIR and fake Orca runners; browser checks use
+`tests/browser_server.py` and `/__tests__/dispatch-checks` with fake dispatch requests.
+No personal data or real Agent is touched. No automatic acceptance/archive, merge/push/deploy,
+next-round launch or Prompt A/B is included.

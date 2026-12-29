@@ -132,7 +132,7 @@
 | --- | --- |
 | `id` | `t_` + 8 位十六进制 |
 | `title` | 去空白，1–200 字。空标题拒绝保存 |
-| `description` | 备注，可多行，最长 4000。默认空 |
+| `description` | 备注，可多行，不设固定长度上限。默认空。Agent 采纳记录按时间倒序（最新在前）新增并附带 run ID 与时间 |
 | `status` | `backlog` `todo` `doing` `blocked` `done` `archived` |
 | `stress_type` | `normal` `challenge` `align` `wait`。界面叫 Hold |
 | `stress_score` | 整数 0–10，默认 5。越高压力越大 |

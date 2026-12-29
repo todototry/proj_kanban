@@ -17,7 +17,7 @@ import { createProjectSettings } from "./project-settings.mjs";
 import { createDispatch } from "./dispatch.mjs";
 import { createAiSettings } from "./ai-settings.mjs";
 import { createAiPromptSettings } from "./ai-prompts.mjs";
-import { createAgentWorkflowSettings } from "./agent-workflow.mjs";
+import { createAgentTemplates } from "./agent-templates.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -72,7 +72,10 @@ const board = createBoard({ board: $("board"), todayList: $("today-list"), today
 let detail;
 const aiSettings = createAiSettings({ onChange: () => detail?.refreshAi?.() });
 const aiPromptSettings = createAiPromptSettings({ onChange: () => { detail?.refreshAi?.(); } });
-const agentWorkflow = createAgentWorkflowSettings();
+const agentTemplates = createAgentTemplates({
+  onChange: (saved) => dispatch?.syncTemplateConfig?.(saved),
+  onNavigate: (tab) => safe(() => dispatch.openFlowTab(tab)),
+});
 detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
   currentId = projectId; view = "gantt"; remember("proj_kanban_view", view); render(); gantt.openMilestone(milestoneId);
 }), onManageStakeholders: (projectId) => catalogs.open(projectId, "stakeholders"), onManageMeetings: (projectId) => catalogs.open(projectId, "scenes"), onOpenAiSettings: () => aiSettings.open(), onOpenPromptSettings: () => aiPromptSettings.open() });
@@ -80,6 +83,7 @@ const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, opti
 const catalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 const projectSettings = createProjectSettings({ store });
 dispatch = createDispatch({ store, onChange: () => { if (store.state?.projects?.length) render(); }, onOpenSettings: () => projectSettings.open(currentId),
+  onOpenTemplates: () => agentTemplates.open(),
   onTaskHistory: (id, runId) => showTaskHistory(id, null, runId),
   onOpenTask: (id, field) => safe(() => detail.open(id, { checks: Boolean(field && !["title", "description", "attention_note"].includes(field)), checkId: field, attention: field === "attention_note" })),
 });
@@ -563,11 +567,10 @@ $("open-settings").addEventListener("click", openSettings);
 $("open-ai-settings").addEventListener("click", () => aiSettings.open());
 $("ai-settings-button").addEventListener("click", () => { const dialog = $("settings-dialog"); if (dialog.open) dialog.close(); aiSettings.open(); });
 $("ai-prompt-settings-button").addEventListener("click", () => { const dialog = $("ai-settings-dialog"); if (dialog.open) dialog.close(); aiPromptSettings.open(); });
-$("agent-workflow-settings-button").addEventListener("click", async () => {
-  if (await agentWorkflow.open()) {
-    const dialog = $("settings-dialog");
-    if (dialog.open) dialog.close();
-  }
+$("agent-templates-settings-button").addEventListener("click", async () => {
+  const dialog = $("settings-dialog");
+  if (dialog.open) dialog.close();
+  await agentTemplates.open();
 });
 $("project-menu-button").replaceChildren(icon("more"));
 $("project-menu-button").addEventListener("click", (event) => menu.open(event.currentTarget, [

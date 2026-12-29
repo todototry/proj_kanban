@@ -1,5 +1,8 @@
 """Serve the board and DOM regressions with temporary data, never personal data.
 
+The seeded project ships with the proj_kanban repository, main base branch and pi
+Agent already configured so manual Agent launch tests need no settings setup.
+
 Run: .venv/bin/python tests/browser_server.py [--port 12346]
 Open /__tests__ for DOM regressions, or / for manual drag-and-drop checks.
 """
@@ -7,6 +10,7 @@ Open /__tests__ for DOM regressions, or / for manual drag-and-drop checks.
 import argparse
 import json
 import re
+import subprocess
 import sys
 import tempfile
 from datetime import date, timedelta
@@ -19,6 +23,42 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 import main
+
+
+def kanban_repository_root() -> str:
+    """Main proj_kanban checkout (the path registered with Orca), even when tests run in a worktree."""
+    here = Path(__file__).resolve().parents[1]
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            text=True,
+        ).strip()
+        root = Path(common).resolve().parent
+        if (root / ".git").exists() or (root / ".git").is_file():
+            return str(root)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return str(here)
+
+
+def default_execution() -> dict:
+    return {
+        "targets": [{
+            "key": "repo_proj_kanban",
+            "name": "proj_kanban",
+            "aliases": ["proj_kanban", "project board", "kanban"],
+            "path": kanban_repository_root(),
+            "environment": "local",
+            "base_branch": "main",
+            "run_instructions": "Run backend tests with .venv/bin/python -m unittest discover -s tests -v and frontend tests with node --test tests/*.test.mjs.",
+            "verification": ["Run the documented backend and frontend tests and report actual results"],
+            "productive_branches": ["main", "master", "release/*"],
+        }],
+        "default_target": "repo_proj_kanban",
+        "agent": "pi",
+        "model": None,
+        "effort": None,
+    }
 
 
 def seed():
@@ -42,6 +82,7 @@ def seed():
     return {"settings": dict(main.DEFAULT_SETTINGS), "projects": [
         {"id": "browser", "name": "Isolated browser checks", "tasks": tasks,
          "scenes": [{"id": id, "name": name, "description": ""} for id, name in [("weekly", "Project weekly"), ("technical", "Technical review"), ("business", "Business alignment"), ("one-on-one", "1:1")]],
+         "execution": default_execution(),
          "plate": {"closed": False, "entries": [{"task_id": task_id, "active": True} for task_id in ("in_progress", "child")], "reviews": []}},
     ]}
 

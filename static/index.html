@@ -114,7 +114,7 @@
         <div class="project-settings-tools"><h3>Repositories</h3><button id="project-repo-import" class="button quiet" type="button">Import local candidates</button><button id="project-repo-add" class="button secondary" type="button">＋ Add repository</button></div>
         <label class="checkbox-field"><input id="project-no-default" type="radio" name="repo_default" value="" checked>No default repository</label>
         <div id="project-repositories"></div>
-        <section class="project-agent-settings"><h3>Agent preferences</h3><p class="field-hint">Optional. Leave Agent blank to use Orca's default. Remote execution is not enabled here.</p><div class="project-settings-grid project-agent-grid"><label>Agent<input name="agent" maxlength="100" placeholder="Orca default"></label><label>Model<input name="model" maxlength="200" placeholder="Agent default"></label><label>Effort<input name="effort" maxlength="40" placeholder="Model default"></label></div></section>
+        <section class="project-agent-settings"><h3>Agent preferences</h3><p class="field-hint">Optional. Leave Agent on Orca's default, or choose one of the locally installed agents. Remote execution is not enabled here.</p><div class="project-settings-grid project-agent-grid"><label>Agent<select name="agent"><option value="">Orca default</option></select><span id="project-agent-hint" class="field-hint"></span></label><label>Model<input name="model" maxlength="200" placeholder="Agent default"></label><label>Effort<input name="effort" maxlength="40" placeholder="Model default"></label></div></section>
         <p id="project-settings-status" class="field-hint" role="status"></p>
         <div id="project-settings-discard" class="project-settings-discard" hidden><p>Discard unsaved project settings? Your tasks and repositories stay unchanged.</p><button id="project-settings-keep" class="button secondary" type="button">Keep editing</button><button id="project-settings-discard-confirm" class="button quiet danger-link" type="button">Discard changes</button></div>
         <p id="project-settings-error" class="form-error" role="alert" hidden></p>
@@ -263,10 +263,10 @@
           <p class="field-hint">Also available from ✨ in the top bar.</p>
           <p class="dialog-note">Task data stays in this local folder unless you explicitly use AI features. AI sends only the selected task draft and bounded related summaries to your configured local proxy, which may forward them to a remote provider. No prompt/output history is logged, and AI configuration is not included in board backups or exports.</p>
         </section>
-        <section class="settings-section" aria-labelledby="settings-agent-workflow-title">
-          <h3 id="settings-agent-workflow-title">Agent workflow</h3>
-          <button id="agent-workflow-settings-button" class="button secondary" type="button">Agent workflow…</button>
-          <p class="field-hint">Status-to-phase mapping, phase purposes and markdown prompt templates live in git-tracked files under config/, separate from personal data.json.</p>
+        <section class="settings-section" aria-labelledby="settings-agent-templates-title">
+          <h3 id="settings-agent-templates-title">Agent templates</h3>
+          <button id="agent-templates-settings-button" class="button secondary" type="button">Agent templates…</button>
+          <p class="field-hint">Shared prompt starters live in the Git-tracked config/agent-prompts.json, separate from personal data.json. Templates only prefill the editable Prompt; they are not modes or gates.</p>
         </section>
         <section class="settings-section" aria-labelledby="settings-data-title">
           <h3 id="settings-data-title">Data management</h3>
@@ -363,60 +363,89 @@
     </form>
   </dialog>
 
-  <dialog id="agent-workflow-dialog" class="agent-workflow-dialog" aria-labelledby="agent-workflow-title">
-    <form id="agent-workflow-form" class="dialog-shell">
-      <header class="dialog-header"><div><span class="eyebrow">AGENT WORKFLOW</span><h2 id="agent-workflow-title">Agent workflow</h2><p class="field-hint">Global defaults for Agent Launch phases and prompts.</p></div><button class="icon-button" type="button" data-agent-workflow-close aria-label="Cancel editing Agent workflow">×</button></header>
-      <div class="dialog-body agent-workflow-body">
-        <p id="agent-workflow-config-file" class="dialog-note"></p>
-        <section class="agent-workflow-section" aria-labelledby="agent-workflow-status-title"><h3 id="agent-workflow-status-title">Board status → default launch phase</h3><p class="field-hint">Agent Launch recommends this phase for the task status; readiness rules still decide whether it can be selected.</p><div id="agent-workflow-statuses" class="agent-workflow-statuses"></div></section>
-        <section class="agent-workflow-section" aria-labelledby="agent-workflow-policy-title"><h3 id="agent-workflow-policy-title">Policy prompt</h3><p class="field-hint">Markdown template for role, language and reporting guidance. Server-enforced safety boundaries remain fixed.</p><label>Policy markdown<textarea id="agent-workflow-policy" rows="7" maxlength="32000"></textarea></label></section>
-        <section class="agent-workflow-section" aria-labelledby="agent-workflow-phases-title"><h3 id="agent-workflow-phases-title">Phases</h3><p class="field-hint">Each phase reads its markdown template from config/prompts/agent/.</p><div id="agent-workflow-phases" class="agent-workflow-phases"></div></section>
-        <p id="agent-workflow-status" class="field-hint" role="status"></p>
-        <p id="agent-workflow-error" class="form-error" role="alert" hidden></p>
-      </div>
-      <footer class="dialog-actions"><button class="button secondary" type="button" data-agent-workflow-close>Cancel</button><button class="button primary" type="submit">Save workflow</button></footer>
-    </form>
-  </dialog>
-
   <dialog id="organize-dialog" aria-labelledby="organize-title" class="form-dialog">
     <form id="organize-form" class="dialog-shell"><header class="dialog-header"><h2 id="organize-title">Make a subtask</h2><button class="icon-button" type="button" data-dismiss="organize-dialog" aria-label="Cancel organizing task">×</button></header><div class="dialog-body"><p id="organize-note" class="dialog-note"></p><label>Parent task<select name="parent_id" required></select></label><p id="organize-error" class="form-error" role="alert" hidden></p></div><footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="organize-dialog">Cancel</button><button class="button primary" type="submit">Confirm parent</button></footer></form>
+  </dialog>
+
+  <dialog id="agent-templates-dialog" class="agent-templates-dialog" aria-labelledby="agent-templates-title">
+    <form id="agent-template-form" class="dialog-shell">
+      <header class="dialog-header"><div><span class="eyebrow">TEMPLATES</span><h2 id="agent-templates-title">Investigation templates</h2><p class="field-hint">Prompt starters with a fixed target field and result shape. Not a mode or gate.</p></div><button class="icon-button" type="button" data-agent-templates-close aria-label="Cancel editing Agent templates">×</button></header>
+      <nav class="agent-flow-tabs" role="tablist" aria-label="Agent flow">
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="launch" aria-selected="false">Launch agent</button>
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="run" aria-selected="false">Run detail</button>
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="review" aria-selected="false">Result review</button>
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="templates" aria-selected="true">Templates</button>
+      </nav>
+      <div class="dialog-body agent-templates-body">
+        <p id="agent-templates-config-file" class="dialog-note"></p>
+        <div class="agent-template-layout">
+          <aside class="agent-template-sidebar">
+            <nav id="agent-template-list" class="agent-template-list" aria-label="Prompt templates"></nav>
+            <button id="agent-template-new" class="button secondary" type="button">＋ New template</button>
+          </aside>
+          <section class="agent-template-editor" aria-label="Template editor">
+            <label>Label<input id="agent-template-label" maxlength="80" required></label>
+            <div class="agent-template-grid">
+              <label>Target field<select id="agent-template-target" required></select></label>
+              <label>Hint<input id="agent-template-hint" maxlength="500" required></label>
+            </div>
+            <p id="agent-template-id" class="field-hint"></p>
+            <label>Prompt body<textarea id="agent-template-prompt" rows="10" maxlength="32000" required></textarea></label>
+            <button id="agent-template-delete" class="button quiet danger-link" type="button" hidden>Delete template</button>
+          </section>
+        </div>
+        <label>Default prompt footer (future launches)<textarea id="agent-templates-footer" rows="2" maxlength="4000" required></textarea><span class="field-hint">Initial footer text inserted at the end of each new Complete prompt. Each launch can still edit its own Complete prompt independently.</span></label>
+        <div class="agent-template-schema"><span>Shared output contract: <strong>kanban.result.v1</strong> · summary · content · evidence · open_questions</span></div>
+        <p class="field-hint">Request, task context and the output example are rendered into the prompt as plain text when a template is applied. Everything stays editable before launch.</p>
+        <p id="agent-templates-status" class="field-hint" role="status"></p>
+        <p id="agent-templates-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-agent-templates-close>Close</button><button id="agent-templates-save" class="button primary" type="submit">Save templates</button></footer>
+    </form>
   </dialog>
 
   <dialog id="dispatch-dialog" class="dispatch-dialog" aria-labelledby="dispatch-title">
     <form id="dispatch-form" class="dialog-shell">
       <header class="dialog-header"><div><span class="eyebrow">START AN AGENT</span><h2 id="dispatch-title">Launch agent</h2><p id="dispatch-task" class="field-hint"></p></div><button class="icon-button" type="button" data-dismiss="dispatch-dialog" aria-label="Cancel launching agent">×</button></header>
+      <nav class="agent-flow-tabs" role="tablist" aria-label="Agent flow">
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="launch" aria-selected="true">Launch agent</button>
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="run" aria-selected="false">Run detail</button>
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="review" aria-selected="false">Result review</button>
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="templates" aria-selected="false">Templates</button>
+      </nav>
       <div class="dialog-body">
+        <div class="dispatch-task-strip"><span id="dispatch-task-status" class="dispatch-chip"></span><strong id="dispatch-task-title"></strong><span class="field-hint">Task fields are attached automatically.</span></div>
+        <p id="dispatch-task-hints" class="field-hint" hidden></p>
         <div class="dispatch-grid">
-          <label>Phase<select name="mode" data-dispatch-field></select><span id="dispatch-mode-hint" class="field-hint"></span></label>
           <label>Repository<select name="repo" data-dispatch-field></select><span id="dispatch-repo-hint" class="field-hint"></span><button id="dispatch-settings-link" class="text-button" type="button" hidden>Open Project settings</button></label>
           <label>Agent<select name="agent" data-dispatch-field></select></label>
           <label>Model<input name="model" maxlength="200" data-dispatch-field placeholder="Agent default"></label>
           <label>Effort<input name="effort" maxlength="40" data-dispatch-field placeholder="Model default"></label>
           <label>Short name / branch<input name="name" maxlength="48" required pattern="[a-z0-9]+(?:(?:-|\/)[a-z0-9]+)*" data-dispatch-field placeholder="e.g. feature/analysis"><span class="field-hint">Lowercase English description. Branches are stable per task: task/&lt;description&gt;-&lt;taskid&gt;. Slashes become hyphens; multiple runs of the same task reuse the same branch and worktree (no timestamp suffix).</span></label>
         </div>
-        <label id="dispatch-brief-row" hidden>Investigation brief<textarea name="investigation_brief" rows="3" maxlength="16000" data-dispatch-field placeholder="Optional focus for the read-only investigation"></textarea></label>
-        <fieldset id="dispatch-field-focus" hidden><legend>Task fields to investigate</legend><p class="field-hint">Review each selected field: proposed change, no change needed, or missing information. Missing facts are questions, not invented field values.</p><div id="dispatch-field-focus-options" class="dispatch-focus-options"></div></fieldset>
-        <label>Additional instructions for this run<textarea name="additional_instructions" rows="3" maxlength="16000" data-dispatch-field placeholder="Optional extra guidance for this prepared plan"></textarea><span class="field-hint">Included in the frozen Prompt and must stay within the fixed safety boundaries.</span></label>
-        <label id="dispatch-sources-row">Authorized read sources (one absolute local path per line)<textarea name="read_sources" rows="2" data-dispatch-field placeholder="Optional; does not authorize network access"></textarea></label>
-        <label id="dispatch-continuation-row" hidden>This round's goal<textarea name="round_goal" rows="3" maxlength="4000" data-dispatch-field></textarea><span class="field-hint">Inherits only the explicitly reviewed summary, not the conversation. Readiness and exact-plan approval still apply.</span></label>
-        <p id="dispatch-inherited-summary" class="field-hint" hidden></p>
-        <details class="dispatch-plan-details" open><summary>Prepared plan &amp; Prompt</summary><p id="dispatch-plan-status" class="field-hint" role="status"></p><div id="dispatch-plan" class="dispatch-plan"></div>
-          <label>Investigate Prompt body<textarea id="dispatch-prompt-body" rows="12" maxlength="32768" disabled></textarea></label>
-          <p id="dispatch-prompt-mode" class="field-hint"></p><button id="dispatch-prompt-reset" class="button secondary" type="button">Restore generated body</button>
-          <details><summary>Generated body comparison</summary><pre id="dispatch-generated-body" class="dispatch-prompt-text"></pre></details>
-          <details open><summary>Locked rules, authorization &amp; output contract (not editable)</summary><pre id="dispatch-locked-prompt" class="dispatch-prompt-text"></pre></details>
-          <details><summary>Exact frozen Prompt sent to Orca</summary><pre id="dispatch-full-prompt" class="dispatch-prompt-text"></pre></details>
-        </details>
-        <p class="dialog-note">Launching creates a worktree and starts an agent. It does not change task status, Today, or priority.</p>
+        <div class="dispatch-template-block">
+          <div class="dispatch-template-heading"><span class="field-label">Start from template</span><button id="dispatch-manage-templates" class="button quiet" type="button">Manage templates…</button></div>
+          <div id="dispatch-template-tabs" class="template-tabs" role="tablist" aria-label="Start from template"></div>
+          <p id="dispatch-template-hint" class="field-hint"></p>
+        </div>
+        <label>Complete prompt — edit anything<textarea id="dispatch-prompt-body" name="prompt" rows="16" maxlength="100000" data-dispatch-field spellcheck="false"></textarea><span class="field-hint">The default Prompt footer from Agent templates is included at the end of this Complete prompt. Edit it directly here to change this launch only; change the global default in Templates.</span></label>
+        <details class="dispatch-plan-details" open><summary>Prepared plan</summary><p id="dispatch-plan-status" class="field-hint" role="status"></p><div id="dispatch-plan" class="dispatch-plan"></div></details>
+        <p class="dialog-note">Editing the prompt does not change the task. Launching creates or reuses the worktree and starts an agent. It does not change task status, Today, or priority.</p>
         <p id="dispatch-error" class="form-error" role="alert" hidden></p>
       </div>
-      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="dispatch-dialog">Cancel</button><button id="dispatch-approve" class="button primary" type="submit" disabled>Approve &amp; launch</button></footer>
+      <footer class="dialog-actions"><span class="dialog-footnote">Exact text shown above is what gets sent.</span><button class="button secondary" type="button" data-dismiss="dispatch-dialog">Cancel</button><button id="dispatch-approve" class="button primary" type="submit" disabled>Launch agent</button></footer>
     </form>
   </dialog>
 
   <dialog id="dispatch-run-dialog" class="dispatch-dialog" aria-labelledby="dispatch-run-title">
     <div class="dialog-shell">
       <header class="dialog-header"><div><span class="eyebrow">AGENT RUN</span><h2 id="dispatch-run-title">Agent run</h2></div><button class="icon-button" type="button" data-dismiss="dispatch-run-dialog" aria-label="Close agent run">×</button></header>
+      <nav class="agent-flow-tabs" role="tablist" aria-label="Agent flow">
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="launch" aria-selected="false">Launch agent</button>
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="run" aria-selected="true">Run detail</button>
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="review" aria-selected="false">Result review</button>
+        <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="templates" aria-selected="false">Templates</button>
+      </nav>
       <div id="dispatch-run-content" class="dialog-body dispatch-run-content"></div>
       <p id="dispatch-run-error" class="form-error dispatch-run-error" role="alert" hidden></p>
       <footer class="dialog-actions"><button id="dispatch-run-refresh" class="button secondary" type="button">Refresh</button><button id="dispatch-run-new" class="button secondary" type="button">New run</button><button id="dispatch-run-open" class="button primary" type="button">Open in Orca</button><button class="button secondary" type="button" data-dismiss="dispatch-run-dialog">Close</button></footer>

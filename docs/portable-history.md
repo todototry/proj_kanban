@@ -38,23 +38,19 @@ Tasks use `resume_stage` and `history_summary` to interpret suspended stages and
 
 Autosave still saves drafts silently; an explicit editing-session commit records net changes against its opening snapshot. New operations do not log retired dependency-link noise. This is selected business history, **not a complete audit trail or event-sourced reconstruction of the board**.
 
-Investigate result adoption is an explicit human commit, not Agent mutation or task completion.
-Selected field changes retain `agent_run_id`, result hash, evidence references and change kind
-in event metadata. `Agent result review` records confirmed facts, adopted changes, rejected
-options and open questions. Only the bounded latest handover summary lives in task state;
-the normal paired publication protects values and history together.
+Agent result adoption is an explicit human commit, not Agent mutation or task completion.
+Field changes and adoption metadata include `agent_run_id`, `agent_template_id`,
+`agent_template_label`, summary/evidence and `human_action: adopt_result` (legacy review rows
+retain their older phase metadata). `Agent result review` rows from older history remain
+readable, but new runs write the adopted field change and provenance directly.
 
-The four-column history table preserves Agent run ID, phase, evidence and change kind from
-both typed events and migrated legacy rows. Source buttons open the existing Agent run;
-the run drawer links back to that round's review/selected changes in task history. The run
-list derives adoption badges from these same records, including historical runs. A source
-navigation never launches a new Agent or changes a task stage.
-
-Mutations carry `X-Mutation-ID`. A bounded current receipt handles immediate replay, and event metadata handles older event-producing retries without growing an operational ledger. Reusing an identity for different payloads returns 409. Draft-save and alignment retries retain their identity while the request stays unchanged. Operations with no events only retain the latest receipt. Do not treat arbitrary stale requests without a retained identity as replay-safe.
-
-## Query and presentation
-
-`GET /api/history` accepts optional `entity_type`, `entity_id`, `project_id`, `before` (exclusive sequence cursor), and `limit` (1–500). It returns `{schema_version, store_id, revision, events, next_before}` newest-sequence first. Deleted entities can still be queried. Legacy stores are adapted in memory, without creating `history.json`.
+The five-column history table is Timestamp / Field name / Agent run / Original state / New
+state. It preserves template and evidence from event metadata in the field cell and shows the
+run ID in its own clickable Agent run column; clicking it opens the existing run detail.
+Dismissing a result or failing to parse `kanban.result.v1` writes no task change. History reads
+never launch an Agent. When an adopted result targets task description, the server prepends a
+dated `### Agent result · <time> · <run id>` record above the previous description so newer
+records appear first; description has no fixed input length limit.
 
 Task global/field/Attention/agreement viewers, milestone history and Today review/entry history all use this query interface. History reads wait for queued writes but do not publish a board state snapshot. Field aliases stay at the display seam; literal multiline user values are never interpreted as HTML. Retrieval errors are visible and do not turn failed reads into empty history.
 

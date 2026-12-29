@@ -14,7 +14,10 @@ export function registerProjectSettingsTests(test, assert, equal) {
       return { projects: [project] };
     },
   };
-  const settings = createProjectSettings({ store, request: async () => ({ targets: structuredClone(candidates) }) });
+  const settings = createProjectSettings({ store, request: async (path) => {
+    if (path === "/api/orca/agents") return { agents: [{ id: "chosen-agent", name: "Chosen Agent", default: true }], error: null };
+    return { targets: structuredClone(candidates) };
+  } });
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
   const initial = () => ({ id: "settings-test", name: "Project settings checks", tasks: [{ id: "keep", title: "Keep original Task", status: "blocked" }], plate: { entries: [{ task_id: "keep", active: true, bandwidth: 1 }] } });
   const repo = (key, name, aliases) => ({ key, name, aliases, path: `/test/${key}`, environment: "local", run_instructions: "Use existing runtime", verification: ["Report actual tests"], productive_branches: [] });
@@ -25,6 +28,7 @@ export function registerProjectSettingsTests(test, assert, equal) {
     await tick();
     project = structuredClone(next); mutations = []; failure = null; candidates = [];
     settings.open(project.id);
+    await tick();
   }
 
   test("Project settings import is draft-only and uses one optional default without editable keys", async () => {
@@ -63,7 +67,9 @@ export function registerProjectSettingsTests(test, assert, equal) {
     const expected = structuredClone(next.execution);
     input(field("service", "name"), "Changed name");
     input(field("service", "base_branch"), "develop");
-    input(form.elements.agent, "chosen-agent");
+    assert([...form.elements.agent.options].some((option) => option.value === "chosen-agent"), "Installed agents populate the dropdown");
+    form.elements.agent.value = "chosen-agent";
+    form.elements.agent.dispatchEvent(new Event("change", { bubbles: true }));
     failure = new Error("Simulated save failure");
     form.requestSubmit(); await tick();
     assert(dialog.open, "Failed save must stay open");
