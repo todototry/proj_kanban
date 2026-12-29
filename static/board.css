@@ -936,7 +936,7 @@ dialog.dispatch-dialog .dialog-header .field-hint { margin: 2px 0 0; }/* Task AI
 .ai-enrich-dialog .dialog-actions { padding: 10px 20px 14px; }
 .ai-enrich-dialog [hidden] { display: none !important; }
 .ai-enrich-dialog .dialog-actions { align-items: center; }
-.ai-enrich-dialog .dialog-actions #task-enrich-open-settings { margin-right: auto; }
+.ai-enrich-dialog .dialog-actions #task-enrich-open-settings, .ai-enrich-dialog .dialog-actions #subtask-plan-open-settings { margin-right: auto; }
 .ai-enrich-dialog .dialog-actions button { min-height: 32px; padding: 5px 10px; font-size: 12px; }
 .ai-preview { display: flex; flex-direction: column; gap: 8px; }
 .ai-diff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; min-width: 0; }
@@ -973,6 +973,21 @@ dialog.dispatch-dialog .dialog-header .field-hint { margin: 2px 0 0; }/* Task AI
 .ai-settings-privacy { padding: 9px 11px; border: 1px solid #d7e3d1; border-radius: 9px; background: #f8fbf6; }
 .ai-settings-privacy h3 { margin: 0 0 5px; font-size: 12px; color: var(--accent-dark); }
 .ai-settings-privacy p { margin: 0; }
+/* AI subtask planning */
+.subtask-plan-button { flex: none; white-space: nowrap; }
+.subtask-plan-definition { display: flex; flex-direction: column; gap: 8px; }
+.subtask-plan-list { display: flex; flex-direction: column; gap: 10px; }
+.subtask-plan-item { display: flex; flex-direction: column; gap: 6px; }
+.subtask-plan-item-head { display: flex; align-items: center; gap: 8px; }
+.subtask-plan-item-head input[type="checkbox"] { flex: none; }
+.subtask-plan-item-title { flex: 1; min-width: 0; font: inherit; font-size: 13px; font-weight: 600; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; }
+.subtask-plan-fields { border-top: 1px dashed #e0e6dc; padding-top: 6px; }
+.subtask-plan-fields summary { cursor: pointer; color: var(--accent-dark); font-size: 12px; font-weight: 550; }
+.subtask-plan-fields label { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; font-size: 12px; }
+.ai-enrich-dialog .subtask-plan-fields textarea { height: 76px; min-height: 76px; max-height: 180px; }
+.ai-enrich-dialog .ai-change-row textarea.subtask-plan-suggestion { height: 110px; min-height: 110px; }
+.ai-enrich-dialog .ai-change-row .subtask-plan-suggestion-head { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+
 @media (max-width: 760px) {
   .ai-enrich-dialog { width: calc(100vw - 20px); max-height: 88dvh; }
   .ai-diff { grid-template-columns: 1fr; }

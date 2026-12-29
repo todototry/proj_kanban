@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  AiRequestError, aiRequest, improveTaskField, improveWholeTask, generateTaskAlias, loadAiSettings,
+  AiRequestError, aiRequest, improveTaskField, improveWholeTask, planSubtasks, generateTaskAlias, loadAiSettings,
   saveAiSettings, testAiConnection, loadAiPrompts, saveAiPrompts, previewAiPrompt,
   AI_GENERATION_TIMEOUT_MS, AI_ALIAS_TIMEOUT_MS,
 } from "../static/js/ai-api.mjs";
@@ -76,6 +76,7 @@ test("AI helper calls use dedicated methods, bodies and generation budget", asyn
   await testAiConnection();
   await improveTaskField({ schema_version: 1, request_id: "r1" });
   await improveWholeTask({ schema_version: 1, request_id: "r2" });
+  await planSubtasks({ schema_version: 1, request_id: "r3-plan" });
   await generateTaskAlias({ schema_version: 1, request_id: "r3" });
   await loadAiPrompts();
   await saveAiPrompts({ schema_version: 1, global_instructions: "", field_instructions: {}, field_templates: {} });
@@ -91,18 +92,21 @@ test("AI helper calls use dedicated methods, bodies and generation budget", asyn
   assert.equal(JSON.parse(calls[3].options.body).request_id, "r1");
   assert.equal(calls[4].url, "/api/ai/task-improve");
   assert.equal(JSON.parse(calls[4].options.body).request_id, "r2");
-  assert.equal(calls[5].url, "/api/ai/task-alias");
+  assert.equal(calls[5].url, "/api/ai/subtask-plan");
   assert.equal(calls[5].options.method, "POST");
-  assert.equal(JSON.parse(calls[5].options.body).request_id, "r3");
-  assert.equal(calls[6].url, "/api/ai/prompts");
-  assert.equal(calls[6].options.method, undefined);
+  assert.equal(JSON.parse(calls[5].options.body).request_id, "r3-plan");
+  assert.equal(calls[6].url, "/api/ai/task-alias");
+  assert.equal(calls[6].options.method, "POST");
+  assert.equal(JSON.parse(calls[6].options.body).request_id, "r3");
   assert.equal(calls[7].url, "/api/ai/prompts");
-  assert.equal(calls[7].options.method, "PUT");
-  assert.equal(JSON.parse(calls[7].options.body).schema_version, 1);
-  assert.equal(calls[8].url, "/api/ai/prompt-preview");
-  assert.equal(calls[8].options.method, "POST");
-  assert.deepEqual(JSON.parse(calls[8].options.body).kind, "field");
-  assert.equal(JSON.parse(calls[8].options.body).request.request_id, "r4");
+  assert.equal(calls[7].options.method, undefined);
+  assert.equal(calls[8].url, "/api/ai/prompts");
+  assert.equal(calls[8].options.method, "PUT");
+  assert.equal(JSON.parse(calls[8].options.body).schema_version, 1);
+  assert.equal(calls[9].url, "/api/ai/prompt-preview");
+  assert.equal(calls[9].options.method, "POST");
+  assert.deepEqual(JSON.parse(calls[9].options.body).kind, "field");
+  assert.equal(JSON.parse(calls[9].options.body).request.request_id, "r4");
   assert.equal(AI_GENERATION_TIMEOUT_MS, 70000);
   assert.equal(AI_ALIAS_TIMEOUT_MS, 30000);
 });

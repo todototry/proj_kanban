@@ -12,7 +12,7 @@ const FALLBACK_LABELS = {
 };
 const FALLBACK_LIMITS = { title: 200, description: 4000, attention_note: 500 };
 
-function taskPayloadFields(taskContext) {
+export function taskPayloadFields(taskContext) {
   const checks = Object.fromEntries(Object.entries(taskContext.checks || {}).map(([key, value]) => [key, String(value ?? "")]));
   return {
     status: taskContext.status,

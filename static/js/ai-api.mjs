@@ -117,6 +117,15 @@ export function improveWholeTask(payload, { signal } = {}) {
 }
 
 
+export function planSubtasks(payload, { signal } = {}) {
+  return aiRequest("/api/ai/subtask-plan", {
+    method: "POST",
+    body: payload,
+    signal,
+    timeout: AI_GENERATION_TIMEOUT_MS,
+  });
+}
+
 export function generateTaskAlias(payload, { signal } = {}) {
   return aiRequest("/api/ai/task-alias", {
     method: "POST",
