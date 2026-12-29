@@ -24,7 +24,28 @@ def migrate(original, normalize=None):
     data = copy.deepcopy(original)
     seed = hashlib.sha256(json_store.encode(original)).hexdigest()
     history = events.empty_history(f"board_{uuid5(NAMESPACE_URL, seed).hex}")
-    report = {"action_rows": 0, "legacy_shifts": 0, "today_entries": 0, "bandwidth_rows": 0, "reviews": 0}
+    report = {"action_rows": 0, "legacy_shifts": 0, "today_entries": 0, "bandwidth_rows": 0, "reviews": 0, "focus_rows": 0}
+    focus_history = data.get("focus_history", [])
+    if focus_history is None:
+        focus_history = []
+    if not isinstance(focus_history, list) or any(not isinstance(row, dict) for row in focus_history):
+        raise ValueError("Invalid legacy focus history; nothing was migrated")
+    for fi in reversed(range(len(focus_history))):
+        raw_row = focus_history[fi]
+        source = f"focus_history/{fi}"
+        before_value = raw_row.get("origin_state", "")
+        after_value = raw_row.get("new_state", "")
+        before_value = "" if before_value is None else str(before_value)
+        after_value = "" if after_value is None else str(after_value)
+        metadata = {"legacy_source": source, "legacy_row": copy.deepcopy(raw_row)}
+        if raw_row.get("focus_cleared") or (before_value and not after_value):
+            metadata["focus_cleared"] = True
+        events.append_event(history, entity_type=events.FOCUS_ENTITY_TYPE, entity_id=events.FOCUS_ENTITY_ID,
+                            project_id=events.FOCUS_PROJECT_ID, entity_title="Global focus note",
+                            event_type="focus_changed", payload={"field": "Focus note", "before": before_value, "after": after_value},
+                            when=raw_row.get("timestamp") or raw_row.get("occurred_at"), metadata=metadata,
+                            event_id=legacy_id(history["store_id"], source, raw_row))
+        report["focus_rows"] += 1
     for pi, project in enumerate(data["projects"]):
         project_id = project["id"]
         for kind, items in [("task", project.get("tasks", [])), ("milestone", project.get("milestones", []))]:
@@ -144,6 +165,7 @@ def migrate(original, normalize=None):
         plate["entries"] = [{key: value for key, value in entry.items() if key != "bandwidth_log"}
                             for entry in plate.get("entries", []) if entry.get("active") and not plate.get("closed")]
         plate.pop("reviews", None)
+    data.pop("focus_history", None)
     data["history_ref"] = json_store.history_reference(history)
     json_store.validate_pair(data, history)
     report["events"] = len(history["events"])
@@ -224,6 +246,16 @@ def collect(data, history, before, when, request_id=None, request_fingerprint=No
         plate["entries"] = [{key: value for key, value in entry.items() if key != "bandwidth_log"}
                             for entry in plate.get("entries", []) if entry.get("active")]
         plate.pop("reviews", None)
+    old_focus = before.get("focus") if isinstance(before.get("focus"), dict) else {}
+    new_focus = data.get("focus") if isinstance(data.get("focus"), dict) else {}
+    old_text = old_focus.get("text") if isinstance(old_focus.get("text"), str) else ""
+    new_text = new_focus.get("text") if isinstance(new_focus.get("text"), str) else ""
+    if old_text != new_text:
+        events.append_event(history, entity_type=events.FOCUS_ENTITY_TYPE, entity_id=events.FOCUS_ENTITY_ID,
+                            project_id=events.FOCUS_PROJECT_ID, entity_title="Global focus note",
+                            event_type="focus_changed", payload={"field": "Focus note", "before": old_text, "after": new_text},
+                            when=when, metadata={"focus_cleared": bool(old_text and not new_text)})
+    data.pop("focus_history", None)
     history["revision"] += 1
     if request_id:
         for row in history["events"][original_count:]:
@@ -244,6 +276,9 @@ def audit(original, history):
         if actual != value:
             raise ValueError(f"Legacy history coverage failed at {source}")
         verified += 1
+    focus_history = original.get("focus_history") if isinstance(original.get("focus_history"), list) else []
+    for fi, row in enumerate(focus_history):
+        verify(f"focus_history/{fi}", row, "legacy_row")
     for pi, project in enumerate(original["projects"]):
         for kind, items in [("task", project.get("tasks", [])), ("milestone", project.get("milestones", []))]:
             for ei, item in enumerate(items):

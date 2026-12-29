@@ -34,6 +34,7 @@ import history_migration
 import json_store
 import orca_dispatch
 import task_enrichment
+import today_planner
 import agent_results
 
 ROOT = Path(__file__).resolve().parent
@@ -284,7 +285,7 @@ def ensure_data_unlocked() -> None:
         DATA_PATH.write_text('{"projects": []}\n', encoding="utf-8")
 
 
-def load_unlocked() -> dict:
+def load_unlocked(persist_focus: bool = True) -> dict:
     store = json_store.JsonStore(DATA_PATH)
     ensure_data_unlocked()
     try:
@@ -298,6 +299,8 @@ def load_unlocked() -> dict:
     before_settings = dict(data.get("settings") or {})
     settings_of(data)
     if data["settings"] != before_settings:
+        changed = True
+    if today_planner.normalize_focus(data) and persist_focus:
         changed = True
     for project in data["projects"]:
         if not isinstance(project.get("plate"), dict):
@@ -422,9 +425,35 @@ def read_state() -> dict:
         return load_unlocked()
 
 
+def planning_state_readonly() -> dict:
+    """Read-only normalized snapshot for AI planning and prompt preview.
+
+    It never creates a backup, migrates files, or writes state.
+    """
+    with LOCK:
+        store = json_store.JsonStore(DATA_PATH)
+        try:
+            if DATA_PATH.exists():
+                data, _history = store.load()
+            else:
+                ensure_data_unlocked()
+                data, _history = store.load()
+        except json_store.StoreError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        data = copy.deepcopy(data)
+        for project in data.get("projects", []):
+            project.setdefault("tasks", [])
+        migrate_state(data)
+        settings_of(data)
+        today_planner.normalize_focus(data)
+        for project in data.get("projects", []):
+            plate_of(project)
+        return data
+
+
 def update_state(mutator) -> dict:
     with LOCK:
-        data = load_unlocked()
+        data = load_unlocked(persist_focus=False)
         request = MUTATION_REQUEST.get()
         if "history_ref" in data and request:
             receipt = data.get("mutation_receipt") or {}
@@ -1746,7 +1775,16 @@ def ai_put_prompts(request: Request, body: dict = Body(...)) -> dict:
 def ai_prompt_preview(request: Request, body: dict = Body(...)) -> dict:
     require_ai_request(request)
     try:
-        return AI_SERVICE.preview_prompt(body)
+        return AI_SERVICE.preview_prompt(body, state_provider=planning_state_readonly)
+    except task_enrichment.AiError as exc:
+        raise ai_failure(exc) from exc
+
+
+@app.post("/api/ai/today-plan")
+async def ai_today_plan(request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    try:
+        return await await_ai_request(request, AI_SERVICE.plan_today(body, planning_state_readonly))
     except task_enrichment.AiError as exc:
         raise ai_failure(exc) from exc
 
@@ -1877,6 +1915,72 @@ def health() -> dict:
 @app.get("/api/state")
 def get_state() -> dict:
     return read_state()
+
+
+class FocusIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(default="", max_length=today_planner.FOCUS_MAX_LENGTH)
+
+    @field_validator("text")
+    @classmethod
+    def clean_text(cls, value: str) -> str:
+        return today_planner.validate_focus_text(value)
+
+
+@app.get("/api/focus")
+def get_focus() -> dict:
+    return today_planner.focus_of(read_state())
+
+
+@app.put("/api/focus")
+def put_focus(body: FocusIn) -> dict:
+    text = today_planner.validate_focus_text(body.text)
+
+    def mutate(data: dict) -> None:
+        previous = today_planner.focus_of(data)
+        old_text = previous["text"]
+        data["focus"] = {"text": text, "updated_at": now_iso() if text else None}
+        if text != old_text and "history_ref" not in data:
+            data.setdefault("focus_history", []).insert(0, {
+                "field_name": "Focus note",
+                "origin_state": old_text,
+                "new_state": text,
+                "timestamp": human_now(),
+                "focus_cleared": bool(old_text and not text),
+            })
+
+    return update_state(mutate)
+
+
+@app.get("/api/focus/history")
+def get_focus_history(before: int | None = Query(default=None, ge=1),
+                      limit: int = Query(default=100, ge=1, le=500)) -> dict:
+    return get_history(entity_type=history_store.FOCUS_ENTITY_TYPE, entity_id=history_store.FOCUS_ENTITY_ID,
+                       before=before, limit=limit)
+
+
+@app.get("/api/today-plan/scan")
+def today_plan_scan() -> dict:
+    """Deterministic urgent scan for the Today badge; no model call or board write."""
+    scan = today_planner.scan_board(planning_state_readonly())
+    return {
+        "today": scan["today"],
+        "projects": scan["projects"],
+        "open_tasks": scan["open_tasks"],
+        "subtasks": scan["subtasks"],
+        "today_used": scan["today_used"],
+        "daily_bandwidth": scan["daily_bandwidth"],
+        "remaining": scan["remaining"],
+        "missing_hours": scan["missing_hours"],
+        "urgent_count": len(scan["urgent"]),
+        "urgent": scan["urgent"],
+        "focus": {
+            "present": scan["focus"]["present"],
+            "updated_at": scan["focus"]["updated_at"],
+            "stale": scan["focus"]["stale"],
+            "stale_days": scan["focus"]["stale_days"],
+        },
+    }
 
 
 @app.post("/api/history/migrate")
@@ -3378,6 +3482,140 @@ def open_plate(project_id: str) -> dict:
     def mutate(data: dict) -> None:
         project = require_project(data, project_id)
         plate_of(project)["closed"] = False
+
+    return update_state(mutate)
+
+
+class TodayPlanItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: str = Field(min_length=1, max_length=100)
+    project_id: str = Field(min_length=1, max_length=100)
+    bandwidth: float = Field(gt=0, le=24, allow_inf_nan=False, strict=True)
+
+
+class TodayPlanApply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[TodayPlanItem] = Field(min_length=1, max_length=12)
+    replace_related: bool = False
+    force: bool = False
+
+
+@app.post("/api/today-plan/apply")
+def apply_today_plan(body: TodayPlanApply) -> dict:
+    """Explicitly add reviewed plan items to each owning project's Today atomically."""
+    def mutate(data: dict) -> None:
+        conflicts = []
+        seen = set()
+        projects = {project["id"]: project for project in data["projects"]}
+        plans = []
+        selected_by_project = {}
+        for item in body.items:
+            if item.task_id in seen:
+                conflicts.append({"code": "duplicate", "task_id": item.task_id, "message": f"Task {item.task_id} is selected more than once."})
+                continue
+            seen.add(item.task_id)
+            project = projects.get(item.project_id)
+            if project is None:
+                conflicts.append({"code": "project_missing", "task_id": item.task_id, "message": "The selected task's project no longer exists."})
+                continue
+            task = next((candidate for candidate in project.get("tasks", []) if candidate.get("id") == item.task_id), None)
+            if task is None:
+                conflicts.append({"code": "task_missing", "project_id": project["id"], "task_id": item.task_id, "message": "A selected task no longer exists in its project."})
+                continue
+            if task.get("status") == "archived":
+                conflicts.append({"code": "archived", "project_id": project["id"], "task_id": item.task_id, "title": task.get("title", ""), "message": f"“{task.get('title', item.task_id)}” is archived and stays off Today."})
+                continue
+            plate = plate_of(project)
+            if plate["closed"]:
+                conflicts.append({"code": "closed", "project_id": project["id"], "task_id": item.task_id, "title": task.get("title", ""), "message": f"Today is closed in {project.get('name', 'a project')}. Start today again before adding tasks."})
+                continue
+            if active_entry(project, item.task_id):
+                conflicts.append({"code": "already", "project_id": project["id"], "task_id": item.task_id, "title": task.get("title", ""), "message": f"“{task.get('title', item.task_id)}” is already in Today."})
+                continue
+            overlaps = [
+                other for other in project.get("tasks", [])
+                if other.get("id") != item.task_id and active_entry(project, other.get("id"))
+                and (other.get("id") == parent_of(task) or parent_of(other) == item.task_id)
+            ]
+            plan = {
+                "project": project, "task": task, "task_id": item.task_id,
+                "bandwidth": item.bandwidth, "overlaps": overlaps,
+            }
+            plans.append(plan)
+            selected_by_project.setdefault(project["id"], []).append(task)
+
+        for project_id, selected in selected_by_project.items():
+            ids = {task.get("id") for task in selected}
+            for task in selected:
+                parent_id = parent_of(task)
+                if parent_id in ids:
+                    child = task
+                    parent = next((item for item in selected if item.get("id") == parent_id), None)
+                    conflicts.append({
+                        "code": "parent_child", "project_id": project_id,
+                        "task_id": child.get("id"),
+                        "related_task_id": parent_id,
+                        "title": child.get("title", ""),
+                        "related_title": parent.get("title", "") if parent else "",
+                        "message": f"A parent and its subtask cannot both occupy Today (“{parent.get('title', parent_id) if parent else parent_id}” and “{child.get('title', child.get('id'))}”). Keep only one.",
+                    })
+
+        active_overlap_ids = set()
+        for plan in plans:
+            task = plan["task"]
+            for other in plan["overlaps"]:
+                active_overlap_ids.add(other.get("id"))
+                if not body.replace_related:
+                    conflicts.append({
+                        "code": "replace_related",
+                        "project_id": plan["project"]["id"],
+                        "task_id": plan["task_id"],
+                        "title": task.get("title", ""),
+                        "related_task_id": other.get("id"),
+                        "related_title": other.get("title", ""),
+                        "message": f"Replacing the related Today entry “{other.get('title', other.get('id'))}” with “{task.get('title', plan['task_id'])}” needs explicit confirmation.",
+                    })
+        options = settings_of(data)
+        if options["plate_check"]:
+            excluded = set(active_overlap_ids)
+            used = bandwidth_used(data, excluded)
+            added = sum(plan["bandwidth"] for plan in plans)
+            if used + added > options["daily_bandwidth"] + 1e-9 and not (body.force and options["plate_force"]):
+                conflicts.append({
+                    "code": "capacity",
+                    "message": "Today's bandwidth exceeds daily capacity. Make room or explicitly choose add anyway if enabled.",
+                    "used": used, "added": round(added, 10), "capacity": options["daily_bandwidth"],
+                })
+        if conflicts:
+            first = conflicts[0]
+            raise HTTPException(status_code=409, detail={
+                "code": first.get("code", "conflict"),
+                "message": "Today plan could not be added: " + " ".join(item.get("message", "") for item in conflicts),
+                "conflicts": conflicts,
+            })
+        stamp, when = now_iso(), human_now()
+        for plan in plans:
+            project = plan["project"]
+            task = plan["task"]
+            plate = plate_of(project)
+            for other in plan["overlaps"]:
+                entry = active_entry(project, other.get("id"))
+                if entry:
+                    entry["active"] = False
+                    entry["left_at"] = when
+            plate["entries"].insert(0, {
+                "id": new_id("e", collect_ids(data)),
+                "task_id": plan["task_id"],
+                "active": True,
+                "bandwidth": plan["bandwidth"],
+                "fit": "",
+                "conflict": "",
+                "start": "",
+                "forced": bool(body.force),
+                "at": when,
+            })
+        for project in data["projects"]:
+            reconcile_plate(project)
 
     return update_state(mutate)
 

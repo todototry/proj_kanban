@@ -130,6 +130,15 @@ export function planSubtasks(payload, { signal } = {}) {
   });
 }
 
+export function planToday(payload, { signal } = {}) {
+  return aiRequest("/api/ai/today-plan", {
+    method: "POST",
+    body: payload,
+    signal,
+    timeout: AI_GENERATION_TIMEOUT_MS,
+  });
+}
+
 export function generateTaskAlias(payload, { signal } = {}) {
   return aiRequest("/api/ai/task-alias", {
     method: "POST",

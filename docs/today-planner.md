@@ -1,0 +1,102 @@
+# Global Focus note and Today Planner
+
+The Today Planner helps choose what deserves attention today across **all projects**. It has two independent parts:
+
+1. A board-wide **Focus note** shared by every project.
+2. A **read-only AI Today plan** generated on demand from deterministic board signals plus the Focus note. Nothing changes on the board until the user explicitly clicks **Add N to Today**.
+
+Neither feature changes workflow transitions, task status, priority, Attention, dates, progress, parent relationships, project Today rules or shared daily bandwidth rules.
+
+## Global Focus note
+
+- One free-form note applies to the whole board, not one project. Stored at the top level of `data.json` as `focus: { text, updated_at }`; missing or malformed values normalize to `{ text: "", updated_at: null }` on load and are persisted by the next successful write.
+- It never appears in Today Focus, a project board, a task, task history/action log or a project Today plate. The only board entry is the quiet heart-icon **Focus** button in Today Focus's action area. Its title explains `Focus note · applies to all projects` and its update age.
+- Clicking the entry opens the single-textarea **Focus · all projects** dialog. Writes keep the original wording (trimmed only at the outer edges); AI extraction never rewrites the stored note. **Done** saves, **Cancel**/Esc/backdrop discards edits, **Clear** saves an empty note and **Cmd/Ctrl+Enter** saves.
+- Saving empty text clears the note and its timestamp. A changed note records a board-wide **Focus note** history entry (`before` → `after`, including cleared). No task history/action_log event or Today plate change is written. Normal lock, atomic save, daily backup and split-store history publication rules still apply.
+- Focus history is global and independent of the active project. In legacy mode it lives in top-level `focus_history`; explicit history migration turns it into portable `focus`/`global` history events and removes the embedded array. In split mode each Focus edit adds a normal `focus_changed` event in `history.json`. The Focus dialog footer includes **History**, which reads through `createStore().history()` and shows the shared timeline from any project.
+- Notes older than 7 days are **stale**: the planner shows a gentle warning and keeps the note unchanged. Staleness never hides content or clears the note.
+
+API: `GET /api/focus` returns the normalized note; `PUT /api/focus` accepts `{ "text": "..." }` (max 8,000 characters) and returns the complete board snapshot; `GET /api/focus/history` returns the focus slice of the portable history store (equivalent to `/api/history?entity_type=focus&entity_id=global`).
+
+## Deterministic scan and urgent badge
+
+`GET /api/today-plan/scan` is local, read-only and model-free. It scans every non-archived task in every project, including parents and subtasks. Today allocations and the shared daily bandwidth are global across projects. Existing Today validity rules (open plate, non-archived tasks, one parent/child edge) match the normal Today logic.
+
+Deterministic evidence includes:
+
+- Overdue tasks and near-due tasks (within 7 days; due today/tomorrow or within 3 days with High/Blocked/Attention urgency thresholds are urgent), weighted by priority, Blocked state and Attention.
+- High / Very high priority tasks, Attention At Risk / Follow up, stale no-update tasks and explicit urgent wording in task title/description/Attention note/answers (`Urgent wording “urgent”`, `紧急`, `加急`, `尽快`, `截止`, etc.).
+- Open milestone target dates (overdue or within 7 days) are included in the AI context and deterministic **Beyond your focus** notices; they do not pretend to be addable tasks.
+- Task description and bounded fields (not only title/Focus) are included in the bounded planning context, so important deadline/priority/urgent descriptions outside the Focus note are perceived.
+- Blocked age and an overdue `When` follow-up date; missing `Wait` / `When` is a notice and decision gap.
+- Explicit dependency chains that block other non-archived tasks (`blocks 2 tasks`).
+- Delivering tasks waiting for acceptance beyond the threshold and missing acceptance checks.
+- Parent/child families are deduplicated for urgent items so a rolled-up parent schedule does not duplicate the child's signal.
+
+Urgent items are tasks over the deterministic threshold that are **not already in Today** (including High priority and explicit urgent-wording tasks, regardless of Focus). Urgent detection does not read the Focus note or call the model, so the **1 urgent** badge is stable even when Focus is empty, stale or the LLM fails. Non-urgent deadlines/priority/milestone notices still surface in **Beyond your focus**, and the bounded AI prompt carries the same whole-board evidence. Unchecking an urgent item in the plan dialog shows an explicit reminder that it is left out of today's plan; the badge keeps prompting until the task is added or otherwise handled.
+
+## AI Today plan
+
+`POST /api/ai/today-plan` accepts only `{ "schema_version": 1, "request_id": "..." }` and returns suggestions; it never writes board state. It reuses the existing loopback-only AI configuration, endpoint/model aliases, same-origin/loopback guard, cancellation, shared concurrency slots, timeout, error categories and tolerant JSON extraction from `llm_client.py` / `task_enrichment.py`.
+
+The server deterministically scans and bounds the context before calling the model: all urgent items, deterministic board signals and a capped list of highest-signal candidate tasks (strings, checks and descriptions are length-bounded). Whole-board unbounded history is never placed in the prompt. Prompts contain no AI credentials or private endpoint config.
+
+The model returns:
+
+- **AI reads**: short display-only extraction of cares / worries / hopes / open questions. These are not stored user fields and the Focus note is never rewritten.
+- **Today candidates**: 3–5 core suggestions when eligible tasks exist, each with real task ID, project, status/priority/due, suggested hours, grounded reason and source:
+  - `Focus match · “quoted text”` only when the quote appears verbatim in the Focus note.
+  - `Board signal · <deterministic evidence>` copied from that task's computed signals.
+- **Decision needed**: at most two conflicts, omissions or follow-up gaps (for example, a Focus worry about access while a Blocked task lacks Wait/When).
+
+The server combines/pins results independently of the model:
+
+- All deterministic urgent items are always present in the `urgent` section even if the model omits them. Urgent IDs and their parent/child family are never duplicated as regular candidates.
+- Unknown, archived, already-in-Today, duplicate or out-of-family task IDs are dropped. Invalid quotes or evidence downgrade to grounded Board signal labels. Reason/decision bounds are enforced.
+- **Beyond your focus** is built from deterministic lower-severity notices that did not become candidates or urgent items.
+- **AI reads** and the memory-basis line explicitly state that the plan combines what the user wrote with whole-board records, and flag missing/conflicting/stale items. With no Focus note, planning runs from board signals, history and dependencies only.
+- Oversized prompt/context or malformed model envelopes return the existing stable AI error categories; no partial state is written.
+
+### Prompt preview and dialog
+
+The **Today plan · all projects** dialog loads immediately on open with a loading state, a stable error message and **Retry**, and aborts the browser request on close/cancel; the server cancels the upstream call when the client disconnects. Its focus strip shows the raw Focus note (or an empty-state explanation), AI reads, meta/`Updated Xd ago`/stale warning and **Edit**, which closes the plan dialog and opens the Focus editor.
+
+The dialog contains, in order:
+
+1. **Urgent · not in your focus** pinned above candidates, with deterministic evidence tags, reason, suggested hours and an explicit left-out reminder if unchecked.
+2. **Today candidates** with checkboxes, project/priority/status/due tags, reason, Focus match / Board signal source, suggested hours and the live selected-hours summary. Selecting more than the remaining shared free hours shows the overage and disables **Add N to Today**.
+3. **Beyond your focus** deterministic notices.
+4. **Decision needed**, at most two entries.
+5. A collapsed **View prompt** panel fetching `POST /api/ai/prompt-preview` with `{ "kind": "today_plan", "request": ... }`; it shows the exact system and user prompt rendered from the same read-only snapshot used for generation, without calling the model or writing state.
+6. Footer text explaining suggestions are read-only until added, with **Cancel** and **Add N to Today**.
+
+### Explicit apply rules
+
+`POST /api/today-plan/apply` is the only write from the planner. Body:
+
+```json
+{
+  "items": [{ "task_id": "t1", "project_id": "p1", "bandwidth": 1.5 }],
+  "replace_related": false,
+  "force": false
+}
+```
+
+- Validation runs before any mutation in one `LOCK`-protected atomic transaction. Success returns the complete board snapshot through the normal `createStore().mutate()` queue.
+- Each task enters its **own project's** Today. Task status, priority, Attention, dates, progress, parent links, text and task action logs are untouched.
+- Bandwidth uses the existing shared global capacity; over-capacity needs the existing `plate_force` setting and explicit force, while the planner dialog itself disables Add whenever the selection exceeds remaining free hours.
+- Parent/child overlap requires explicit confirmation (`replace_related: true`); selecting both parent and child in the same batch is always rejected. Related entries are deactivated only after all validation succeeds.
+- Archived tasks, closed plates, missing tasks/projects, already-planned tasks, capacity conflicts and parent/child conflicts return HTTP 409 with structured `detail.code`, `detail.message` and `detail.conflicts`; nothing is partially applied.
+- Split history records normal Today entry/bandwidth events; focus saves write no task history.
+
+## Privacy and non-goals
+
+- Focus text and selected task context are only sent to the configured loopback AI proxy when the user opens and runs the planner, exactly like task enrichment. The board never scans ports, reads CC Switch credentials or logs prompt/output bodies/credentials.
+- No background timer, automatic Today mutation or automatic plan scan runs. Opening the planner and the deterministic badge scan are on demand/local.
+- This round does **not** add per-column AI fields/magic, change the workflow state machine, recreate workflow gates, or change existing Today entry rules. Suggestions are not applied automatically and the Focus note is never silently edited or cleared.
+
+## Tests
+
+Backend coverage in `tests/test_today_planner.py` covers Focus defaults/migration/backup/no task history, global Focus history across legacy/split stores and projects, split-store focus saves, cross-project scan scope, archived/subtask exclusion, parent/child dedupe, shared bandwidth, focus-independent urgent detection, read-only scan/preview, exact prompt preview vs generation, grounding/downgrade/urgent pinning, failure categories, atomic apply across projects and all conflict/capacity/closed/force cases.
+
+Frontend coverage in `tests/today-planner.test.mjs` covers the Focus entry, single-input editor and global history view, AI reads, deterministic badge view, plan dialog view model/selection/overage/urgent reminder, empty/stale focus messaging, apply payload safety and serialized store queue behavior. DOM behavior is verified with the isolated browser server as part of the feature check.
