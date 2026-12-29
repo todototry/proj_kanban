@@ -1,5 +1,6 @@
 function detailMessage(detail) {
   if (typeof detail === "string") return detail;
+  if (detail && typeof detail === "object" && !Array.isArray(detail) && typeof detail.message === "string") return detail.message;
   if (Array.isArray(detail)) return detail.map((item) => item.msg || "Invalid value").join("; ");
   return "That change could not be saved. Please try again.";
 }
@@ -16,7 +17,13 @@ export async function api(path, options = {}) {
   try {
     const response = await fetch(path, { ...options, headers, body, signal: controller.signal });
     const payload = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(detailMessage(payload?.detail));
+    if (!response.ok) {
+      const error = new Error(detailMessage(payload?.detail));
+      error.status = response.status;
+      error.code = payload?.detail && typeof payload.detail === "object" && !Array.isArray(payload.detail) ? payload.detail.code : "";
+      error.detail = payload?.detail;
+      throw error;
+    }
     if (payload == null) throw new Error("The server returned an unexpected response. Please reload the board.");
     return payload;
   } catch (error) {

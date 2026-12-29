@@ -19,6 +19,8 @@ import { createAiSettings } from "./ai-settings.mjs";
 import { createAiPromptSettings } from "./ai-prompts.mjs";
 import { createAgentTemplates } from "./agent-templates.mjs";
 import { createRecentRuns } from "./recent-runs.mjs";
+import { createFocusDialog, focusEntryView, focusHistoryView, FOCUS_HISTORY_FILTER } from "./focus.mjs";
+import { createTodayPlanner } from "./today-planner.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -91,6 +93,12 @@ dispatch = createDispatch({ store, onChange: () => { if (store.state?.projects?.
 const recentRuns = createRecentRuns({
   store,
   onOpenRun: (runId) => safe(() => dispatch.openRun(runId, { view: "run" })),
+});
+const focusDialog = createFocusDialog({ store, onHistory: () => showFocusHistory() });
+const todayPlanner = createTodayPlanner({
+  store,
+  onEditFocus: () => focusDialog.open(),
+  onApplied: () => { folded = false; remember(KEYS.today, "open"); applyFold(); },
 });
 document.addEventListener("kanban:open-agent-run", (event) => {
   if (!event.detail?.runId) return;
@@ -199,6 +207,9 @@ function render() {
     el("span", { title: stressHint }, [stress.total ? `High stress ${stress.high}/${stress.total} · ${stress.percent}%` : "No pending tasks"]),
   );
   $("today-subtitle").textContent = current?.plate?.closed ? "Finished · Start again when ready" : "Drag here to plan · Tasks keep their status";
+  const focusEntry = focusEntryView(store.state?.focus);
+  $("open-focus").title = focusEntry.title;
+  $("open-focus").setAttribute("aria-label", focusEntry.title);
   const bandwidth = todayBandwidth(store.state.projects, store.state.settings?.daily_bandwidth ?? 6);
   $("today-bandwidth").replaceChildren(
     el("span", { class: "bandwidth-track", "aria-hidden": "true" }, [el("span", { style: `width:${Math.min(100, bandwidth.percent)}%` })]),
@@ -487,6 +498,21 @@ async function showTaskHistory(id, field = null, runId = null) {
 }
 
 function reviewFields(fields) { return el("dl", {}, fields.flatMap(([label, value]) => [el("dt", {}, [label]), el("dd", {}, [value || "No note"]) ])); }
+async function showFocusHistory() {
+  let events;
+  try { events = await store.history(FOCUS_HISTORY_FILTER); }
+  catch (error) { notify(error); return; }
+  const view = focusHistoryView(events);
+  $("history-eyebrow").textContent = view.eyebrow;
+  $("history-title").textContent = view.title;
+  const content = $("history-content");
+  content.replaceChildren(
+    el("p", { class: "dialog-note" }, [view.note]),
+    historyTable(view.rows, "Focus history"),
+  );
+  openDialog("history-dialog");
+}
+
 async function showReviews() {
   const current = project();
   if (!current) return;
@@ -614,6 +640,8 @@ $("search-icon").append(icon("search", 15));
 $("agent-runs-icon").append(icon("history", 14));
 $("open-agent-runs").addEventListener("click", () => recentRuns.open());
 $("today-icon").append(icon("sun", 18));
+$("focus-icon").append(icon("heart", 14));
+$("open-focus").addEventListener("click", () => focusDialog.open());
 $("search").addEventListener("input", (event) => { filters.query = event.target.value; render(); });
 $("priority-filter").addEventListener("change", (event) => { filters.priority = event.target.value; render(); });
 for (const key of ["stress", "attention", "scope"]) {
@@ -697,7 +725,7 @@ for (const dialog of document.querySelectorAll("dialog:not(#task-detail)")) {
   dialog.addEventListener("cancel", (event) => { if (dialog.querySelector('form[data-busy="true"]')) event.preventDefault(); });
   dialog.addEventListener("click", (event) => { if (event.target === dialog && !dialog.querySelector('form[data-busy="true"]')) dialog.close(); });
 }
-store.subscribe(() => { menu.close(); notify(); render(); });
+store.subscribe(() => { menu.close(); notify(); render(); todayPlanner.refreshScan(); });
 async function boot() {
   try { await store.load(); }
   catch (error) { $("board").setAttribute("aria-busy", "false"); notify(error, boot); }

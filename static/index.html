@@ -77,6 +77,8 @@
           <div id="today-stress" class="today-stress" aria-live="polite"></div>
           <div id="today-bandwidth" class="today-bandwidth" aria-live="polite"></div>
           <div class="focus-actions">
+            <button id="open-focus" class="focus-note-button" type="button" title="Focus note · applies to all projects"><span id="focus-icon" aria-hidden="true"></span><span id="focus-entry-label">Focus</span></button>
+            <button id="open-today-plan" class="button secondary plan-button" type="button" title="Plan today across all projects">✨ Plan today <span id="plan-badge" class="urgent-count" hidden></span></button>
             <button id="open-reviews" class="button quiet" type="button">Review history</button>
             <button id="finish-today" class="button secondary" type="button">Finish today</button>
             <button id="reopen-today" class="button secondary" type="button" hidden>Start again</button>
@@ -272,6 +274,48 @@
         <div class="dialog-body"><p id="today-task-name" class="dialog-note"></p><label>Bandwidth (hours)<input name="bandwidth" type="number" min="0.01" max="24" step="any" required placeholder="For example, 1.5"><span class="field-hint">Time allocated today, not the task's total estimated effort.</span></label><p id="today-capacity" class="dialog-note" aria-live="polite"></p><label id="replace-related-label" class="checkbox-field" hidden><input name="replace_related" type="checkbox"><span id="replace-related-text"></span></label><label id="force-entry-label" class="checkbox-field" hidden><input name="force" type="checkbox"> Allow this allocation even if it exceeds daily capacity</label><p id="today-error" class="form-error" role="alert" hidden></p></div>
       <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="today-dialog">Cancel</button><button id="today-submit" class="button primary" type="submit">Add to today</button></footer>
     </form>
+  </dialog>
+
+  <dialog id="focus-dialog" class="focus-dialog" aria-labelledby="focus-dialog-title">
+    <form id="focus-form" class="dialog-shell">
+      <header class="dialog-header"><div><h2 id="focus-dialog-title">Focus · all projects</h2><p class="field-hint">One note for everything on your mind. AI extracts cares, worries and hopes, and combines them with the whole board.</p></div><button id="focus-close" class="icon-button" type="button" aria-label="Close focus note">×</button></header>
+      <div class="dialog-body">
+        <p class="dialog-note">Write in any language, in any shape. It stays on this machine and is only sent to your local AI endpoint when you plan.</p>
+        <label><span class="sr-only">Global focus note</span><textarea id="focus-input" rows="5" maxlength="8000" placeholder="Write whatever is on your mind — what you care about, worry about, hope for, or don't want to forget. AI will sort it out."></textarea></label>
+        <p id="focus-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-actions focus-dialog-actions"><span class="dialog-footnote">Global · applies to every project</span><button id="focus-history" class="text-button" type="button">History</button><button id="focus-clear" class="text-button" type="button">Clear</button><button id="focus-cancel" class="button secondary" type="button">Cancel</button><button id="focus-done" class="button primary" type="submit">Done</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="today-plan-dialog" class="today-plan-dialog" aria-labelledby="today-plan-title">
+    <div class="dialog-shell">
+      <header class="dialog-header"><div><h2 id="today-plan-title">Today plan · all projects</h2><p id="today-plan-subtitle" class="field-hint"></p></div><button id="today-plan-close" class="icon-button" type="button" aria-label="Close Today plan">×</button></header>
+      <div class="dialog-body today-plan-body">
+        <p id="today-plan-status" class="field-hint" role="status" aria-live="polite"></p>
+        <p id="today-plan-error" class="form-error" role="alert" hidden></p>
+        <div id="today-plan-retry-row" class="today-plan-retry" hidden><button id="today-plan-retry" class="button secondary" type="button">Retry</button></div>
+        <div id="today-plan-content">
+          <section id="today-plan-focus-strip" class="focus-strip"></section>
+          <p id="today-plan-stale" class="stale-banner" hidden></p>
+          <p id="today-plan-memory" class="field-hint today-plan-memory"></p>
+          <p id="today-plan-warnings" class="field-hint today-plan-warnings" hidden></p>
+          <section id="today-plan-urgent" class="urgent-box" hidden>
+            <div class="urgent-head"><span class="eyebrow">Urgent · not in your focus</span><span class="why">detected from the whole board · never suppressed</span></div>
+            <div id="today-plan-urgent-list" class="plan-list"></div>
+            <p id="today-plan-urgent-note" class="urgent-note" role="alert" hidden></p>
+          </section>
+          <div class="section-head"><span class="eyebrow">Today candidates</span><span id="today-plan-summary" class="sum"></span></div>
+          <div id="today-plan-candidates" class="plan-list"></div>
+          <div id="today-plan-empty" class="callout" hidden><p>No Today candidates suggested right now.</p></div>
+          <section id="today-plan-beyond" class="callout" hidden><div class="ctitle">Beyond your focus</div><div id="today-plan-beyond-list"></div></section>
+          <section id="today-plan-decisions" class="callout decision" hidden><div class="ctitle">Decision needed</div><div id="today-plan-decisions-list"></div></section>
+          <div id="today-plan-conflict" class="today-plan-conflict" hidden></div>
+          <details id="today-plan-prompt-details" class="view-prompt"><summary>View prompt</summary><pre id="today-plan-prompt"></pre></details>
+        </div>
+      </div>
+      <footer class="dialog-actions today-plan-actions"><span class="foot-note">Suggestions only — nothing changes until you add them. Each project's Today rules, parent/child conflicts and shared bandwidth still apply.</span><button id="today-plan-cancel" class="button secondary" type="button">Cancel</button><button id="today-plan-add" class="button primary" type="button" disabled>Add to Today</button></footer>
+    </div>
   </dialog>
 
   <dialog id="finish-dialog" aria-labelledby="finish-title" class="form-dialog">

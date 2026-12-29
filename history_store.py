@@ -9,6 +9,9 @@ from datetime import datetime
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 SCHEMA_VERSION = 1
+FOCUS_ENTITY_TYPE = "focus"
+FOCUS_ENTITY_ID = "global"
+FOCUS_PROJECT_ID = "board"
 AGREEMENT_FIELDS = {"class", "who", "scope", "deliverable", "criteria", "finish"}
 ALIGNMENT_FIELDS = {"Agreement alignment", "Work agreement confirmation", "Scope confirmation"}
 AGREEMENT_HISTORY_FIELDS = AGREEMENT_FIELDS | ALIGNMENT_FIELDS | {"Change", "Trade", "Confirm"}

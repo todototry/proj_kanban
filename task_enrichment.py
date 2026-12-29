@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import ai_prompts
 import ai_settings
+import today_planner
 from llm_client import ALIAS_MAX_CONCURRENT_REQUESTS, AiError, LlmClient, MAX_CONCURRENT_REQUESTS
 
 PROMPT_VERSION = "task-enrich-v2"
@@ -961,14 +962,40 @@ class EnrichmentService:
         except ValueError as exc:
             raise AiError("invalid_configuration", str(exc), 400) from exc
 
-    def preview_prompt(self, raw: dict) -> dict:
+    def preview_prompt(self, raw: dict, state_provider=None) -> dict:
         if not isinstance(raw, dict):
             raise AiError("invalid_request", "The prompt preview request must be a JSON object.", 400)
         unknown = set(raw) - {"kind", "request"}
-        if unknown or raw.get("kind") not in {"field", "task"} or not isinstance(raw.get("request"), dict):
-            raise AiError("invalid_request", "Provide kind (field or task) and a request object.", 400)
-        config = self._active_prompt_config()
+        if unknown or raw.get("kind") not in {"field", "task", "today_plan"} or not isinstance(raw.get("request"), dict):
+            raise AiError("invalid_request", "Provide kind (field, task or today_plan) and a request object.", 400)
         kind = raw["kind"]
+        if kind == "today_plan":
+            today_planner.parse_plan_request(raw["request"])
+            if state_provider is None:
+                raise AiError("invalid_request", "Today plan prompt preview requires the read-only board state.", 400)
+            preview = today_planner.preview_payload(state_provider())
+            endpoint = None
+            try:
+                profile = ai_settings.load_active_profile()
+            except ValueError:
+                profile = None
+            if profile:
+                endpoint = {key: profile[key] for key in ("protocol", "base_url", "model")}
+            return {
+                "schema_version": SCHEMA_VERSION,
+                "kind": kind,
+                "prompt_version": preview["prompt_version"],
+                "prompt_revision": preview["prompt_revision"],
+                "system_prompt": preview["system_prompt"],
+                "user_prompt": preview["user_prompt"],
+                "endpoint": endpoint,
+                "content_language": "English",
+                "target_fields": [],
+                "warnings": preview["warnings"],
+                "prompt_path": None,
+                "state_revision": preview["state_revision"],
+            }
+        config = self._active_prompt_config()
         if kind == "field":
             request, before, shadow_comment, refinement, content_language, warnings = parse_field_request(raw["request"], config)
             system_prompt, user_prompt = build_field_prompt(request, before, shadow_comment, refinement, content_language, config)
@@ -997,6 +1024,17 @@ class EnrichmentService:
             "warnings": warnings,
             "prompt_path": ai_prompts.display_path(),
         }
+
+    async def plan_today(self, raw: dict, state_provider) -> dict:
+        if state_provider is None:
+            raise AiError("invalid_request", "Today planning requires the read-only board state.", 400)
+        request = today_planner.parse_plan_request(raw)
+        prepared = today_planner.build_plan_prompt(state_provider())
+        profile = await self._active_profile()
+        model_value = await self.client.complete_json_text(
+            profile, prepared["system_prompt"], prepared["user_prompt"], timeout=60.0
+        )
+        return today_planner.build_plan_response(model_value, prepared, request["request_id"])
 
     async def generate_alias(self, raw: dict) -> dict:
         return await generate_alias(self, raw)

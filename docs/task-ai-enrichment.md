@@ -297,6 +297,10 @@ handling remain in Settings → AI and this document.
   running the synthetic connection test in your environment.
 
 
+## Global Focus note and Today Planner
+
+The existing loopback endpoint, aliases, same-origin guard, concurrency slots, timeout/error classification and tolerant JSON parsing also power **✨ Plan today** across all projects. This is a separate on-demand, read-only prompt (`POST /api/ai/today-plan`, prompt preview kind `today_plan`); it never writes board state. It receives a bounded deterministic scan of non-archived tasks/subtasks plus the top-level global `focus` note, never unbounded history, credentials or private endpoint config. `View prompt` shows the exact server-rendered system/user prompt without calling the model. Applying suggestions is a separate explicit locked Today transaction; no workflow, status, priority, Attention or dates are changed. Focus text is stored only in `data.json`, is never shown on the board/Today/task history, and is stale after 7 days without auto-clearing. See [Global Focus note and Today Planner](today-planner.md) for all rules, signals, conflict handling and non-goals.
+
 ## Task alias
 
 For Agent-based editable Prompt launches, `kanban.result.v1` result review and explicit target-field adoption, use
