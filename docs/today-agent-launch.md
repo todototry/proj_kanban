@@ -118,7 +118,7 @@ rejected; dispatch reads and writes task field changes only through explicit ado
 `.kanban-dispatch/` stays ignored and separate from `data.json` / `history.json`:
 
 - `plans/<plan_id>.json`: frozen plan hash, task context, template id/label and edited Prompt
-- `ledger.json` + `ledger.lock`: runs, receipts, agent handle/kind, worktree/branch, adoption decisions, snapshots
+- `ledger.sqlite3` + `ledger.lock`: runs, receipts, agent handle/kind, worktree/branch, adoption decisions, snapshots
 - `results/<run_id>.json`: collected agent conversation/output snapshot
 
 Limits: no AI console, supervision, automatic acceptance/archive, merge/push/deploy, prompt

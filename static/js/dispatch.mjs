@@ -1242,7 +1242,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     }
     const rawRecord = el("section", { class: "dispatch-raw-record panel-card" }, [
       el("h3", {}, ["Raw run record (opaque — not board data)"]),
-      el("p", { class: "field-hint mono" }, [`.kanban-dispatch/ledger.json · results/${detail.id}.json`]),
+      el("p", { class: "field-hint mono" }, [`.kanban-dispatch/ledger.sqlite3 · results/${detail.id}.json`]),
       el("pre", { class: "raw-run-message", tabindex: "0" }, [detail.final_message || (detail.structured_result ? JSON.stringify(detail.structured_result, null, 2) : "No final message saved.")]),
     ]);
     runContent.push(

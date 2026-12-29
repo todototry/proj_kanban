@@ -2288,8 +2288,7 @@ def dispatch_adopt(run_id: str, request: Request, body: DispatchAdopt | None = B
     require_dispatch_origin(request)
     directory = dispatch_directory()
     with orca_dispatch.locked(directory):
-        ledger = orca_dispatch.load_ledger(directory)
-        run = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+        run = orca_dispatch.get_run_record(directory, run_id)
         if not run:
             raise HTTPException(status_code=404, detail="Unknown run")
         result, issue = orca_dispatch.parse_run_result(directory, run)
@@ -2440,7 +2439,7 @@ def dispatch_adopt(run_id: str, request: Request, body: DispatchAdopt | None = B
             }
 
         saved = update_state(mutate)
-        stored = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+        stored = orca_dispatch.get_run_record(directory, run_id)
         if stored is not None:
             if artifact_holder.get("records"):
                 orca_dispatch.write_run_artifacts(
@@ -2448,7 +2447,7 @@ def dispatch_adopt(run_id: str, request: Request, body: DispatchAdopt | None = B
                 )
             stored["decision"] = decision_holder["decision"]
             stored["updated_at"] = orca_dispatch.timestamp()
-            orca_dispatch.atomic_json(directory / "ledger.json", ledger)
+            orca_dispatch.save_run_record(directory, stored)
         return saved
 
 
@@ -2458,8 +2457,7 @@ def dispatch_dismiss(run_id: str, request: Request) -> dict:
     require_dispatch_origin(request)
     directory = dispatch_directory()
     with orca_dispatch.locked(directory):
-        ledger = orca_dispatch.load_ledger(directory)
-        run = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+        run = orca_dispatch.get_run_record(directory, run_id)
         if not run:
             raise HTTPException(status_code=404, detail="Unknown run")
         decision = agent_results.normalize_decision(run.get("decision"))
@@ -2485,7 +2483,7 @@ def dispatch_dismiss(run_id: str, request: Request) -> dict:
                 "artifacts": artifact_entries,
             }
             run["updated_at"] = orca_dispatch.timestamp()
-            orca_dispatch.atomic_json(directory / "ledger.json", ledger)
+            orca_dispatch.save_run_record(directory, run)
         return {"run": orca_dispatch.public_run(run)}
 
 

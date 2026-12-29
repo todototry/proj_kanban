@@ -542,11 +542,11 @@ class DispatchTests(unittest.TestCase):
     def test_failed_board_save_does_not_publish_decision_to_ledger(self):
         _, run, detail = self.completed_result()
         before = main.DATA_PATH.read_bytes()
-        ledger = (main.dispatch_directory() / "ledger.json").read_bytes()
+        stored_before = copy.deepcopy(od.get_run_record(main.dispatch_directory(), run["id"]))
         with patch.object(main, "save_unlocked", side_effect=OSError("Synthetic disk failure")), self.assertRaises(OSError):
             main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(result_hash=detail["result_hash"]))
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
-        self.assertEqual((main.dispatch_directory() / "ledger.json").read_bytes(), ledger)
+        self.assertEqual(od.get_run_record(main.dispatch_directory(), run["id"]), stored_before)
 
     def test_split_history_keeps_adoption_source_and_no_history_arrays_in_state(self):
         import history_migration
@@ -683,6 +683,8 @@ class DispatchTests(unittest.TestCase):
         self.assertNotIn("artifacts", task)
         manifest_path = main.dispatch_directory() / "runs" / "p1" / run["id"] / "repo_one" / "artifacts.json"
         self.assertTrue(manifest_path.is_file(), "adopted artifacts should live under .kanban-dispatch/runs/<project_id>/<run_id>/<target_key>/")
+        self.assertTrue(od.ledger_db_path(main.dispatch_directory()).is_file(), "runs ledger should be stored in SQLite")
+        self.assertFalse((main.dispatch_directory() / "ledger.json").exists(), "new runs must not write ledger.json")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(manifest["version"], 1)
         self.assertEqual(manifest["run_id"], run["id"])
@@ -802,13 +804,13 @@ class DispatchTests(unittest.TestCase):
 
     def test_run_artifacts_are_not_published_when_board_save_fails(self):
         _, run, detail = self.completed_v2_result()
-        ledger = (main.dispatch_directory() / "ledger.json").read_bytes()
+        stored_before = copy.deepcopy(od.get_run_record(main.dispatch_directory(), run["id"]))
         manifest_path = main.dispatch_directory() / "runs" / "p1" / run["id"] / "repo_one" / "artifacts.json"
         with patch.object(main, "save_unlocked", side_effect=OSError("Synthetic disk failure")), self.assertRaises(OSError):
             main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(
                 result_hash=detail["result_hash"], fields=[], artifacts=[0]))
         self.assertFalse(manifest_path.exists(), "failed board save must not publish run artifacts")
-        self.assertEqual((main.dispatch_directory() / "ledger.json").read_bytes(), ledger)
+        self.assertEqual(od.get_run_record(main.dispatch_directory(), run["id"]), stored_before)
 
     def test_legacy_embedded_task_artifacts_are_discarded(self):
         self.data["projects"][0]["tasks"][0]["artifacts"] = [{
