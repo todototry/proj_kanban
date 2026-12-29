@@ -13,12 +13,51 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import urllib.error
+import uuid
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".agents/skills/kanban-dispatch/scripts/kanban_dispatch.py"
 spec = importlib.util.spec_from_file_location("kanban_dispatch", SCRIPT)
 kd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(kd)
+
+
+def historical_prepare(state, config, project_id, task_id, key, mode, source, runner, name=None,
+                       read_sources=None, investigation_brief=""):
+    """Generate historical fixtures ONLY in tests; production has one new-plan core."""
+    config = kd.effective_config(state, config)
+    context = kd.task_context(state, project_id, task_id)
+    workflow = kd.workflow_or_refusal()
+    name = kd.plan_name(context["task"]["title"], name)
+    target, binding, override = kd.select_target(config, project_id, task_id, key, task=context["task"])
+    mode = mode or override.get("mode", "implement")
+    investigation = kd.investigation_scope(mode, read_sources, investigation_brief)
+    issues = kd.readiness(context["task"], mode)
+    if issues:
+        raise kd.Refusal("; ".join(issues))
+    kd.require_git_root(target["path"], runner)
+    matches = [r for r in kd.repositories(runner) if Path(r.get("path") or "").resolve() == Path(target["path"])]
+    if len(matches) != 1:
+        raise kd.Refusal("Target is not uniquely registered as a local Orca Git repo")
+    target["orca_repo_id"] = matches[0]["id"]
+    agent = kd.agent_choice(binding, runner)
+    suffix = uuid.uuid4().hex[:16]
+    worktree_name = f"kanban-{name}-{suffix}"
+    worktree_path = kd.worktree_destination(target, worktree_name, runner)
+    base_ref, base_commit = kd.default_base(target, runner)
+    prompt = kd.build_prompt(context, target, mode, investigation, "", workflow)
+    if len(prompt.encode("utf-8")) > 100_000:
+        raise kd.Refusal("Task/family prompt exceeds 100 KB")
+    plan = {"version": 1, "id": f"plan-{name}-{suffix}", "name": name, "title": context["task"]["title"],
+            "created_at": kd.timestamp(), "project_id": project_id, "task_id": task_id,
+            "context": context, "context_hash": kd.digest(context), "config_hash": kd.digest(config),
+            "workflow_hash": kd.agent_workflow.workflow_digest(workflow), "source": source,
+            "target": target, "mode": mode, "phase": mode, "agent": agent, "branch": f"feature/kanban-{name}-{suffix}",
+            "worktree_name": worktree_name, "worktree_path": worktree_path, "worktree_backend": "git",
+            "base_ref": base_ref, "base_commit": base_commit, "language": "zh-CN", "prompt": prompt}
+    if investigation is not None:
+        plan["investigation"] = investigation
+    return plan
 
 
 def task(task_id="t1", **changes):
@@ -70,6 +109,8 @@ class FakeRunner:
             return 0, "", ""
         if args[:2] == ("rev-parse", "--verify"):
             return 0, "a" * 40, ""
+        if args[:2] == ("show-ref", "--verify"):
+            return 128, "", "missing branch"
         if args[:2] == ("worktree", "add"):
             self.branch = self.branch or args[args.index("-b") + 1]
             self.checkout = args[-2]
@@ -256,7 +297,7 @@ class PlannerTests(unittest.TestCase):
         self.repo = self.directory / "repo with spaces"
         self.repo.mkdir()
         self.board_file = self.directory / "board.json"
-        self.board_file.write_text(json.dumps(state()))
+        self.board_file.write_text(json.dumps(state(entries=[{"task_id": "t1", "active": True}])))
         self.config = {"version": 1, "board_file": str(self.board_file), "api_url": "http://127.0.0.1:12345",
                        "projects": {"p1": {"targets": [{"key": "service", "path": str(self.repo), "confirmed": True,
                                                         "environment": "local", "verification": ["Run tests"]}],
@@ -266,7 +307,9 @@ class PlannerTests(unittest.TestCase):
     def plan(self, data=None, **changes):
         options = dict(project_id="p1", task_id="t1", key=None, mode=None, source="file", runner=self.runner)
         options.update(changes)
-        return kd.prepare(kd.normalize_state(data or state()), self.config, **options)
+        # Historical frozen-plan fixtures exercise legacy dispatch without rewriting
+        # its old branch/base/prompt policy. New UI/CLI policy is tested separately.
+        return historical_prepare(kd.normalize_state(data or state()), self.config, **options)
 
     def test_union_and_completed_filter(self):
         data = state([task("today"), task("high", priority=1), task("urgent", priority=0),
@@ -277,7 +320,7 @@ class PlannerTests(unittest.TestCase):
         result = kd.analyze(kd.normalize_state(data), self.config, date(2026, 12, 24))
         self.assertEqual(result["tasks"][0]["task_id"], "today")
         self.assertEqual({r["task_id"] for r in result["tasks"]}, {"today", "high", "urgent", "block", "risk", "due"})
-        self.assertEqual(next(r for r in result["tasks"] if r["task_id"] == "block")["action"], "follow_up_dependency")
+        self.assertEqual(next(r for r in result["tasks"] if r["task_id"] == "block")["action"], "investigate")
 
     def test_today_persists_and_delivering_keeps_hours(self):
         data = state([task(status="delivering")], [{"task_id": "t1", "active": True, "bandwidth": 2, "at": "2020-01-01"}])
@@ -355,12 +398,32 @@ class PlannerTests(unittest.TestCase):
                 kd.normalize_state(data)
 
     def test_file_analysis_no_board_or_ledger_write(self):
+        self.board_file.write_text(json.dumps(state()))
         before = self.board_file.read_bytes()
         data, workflow, source, _ = kd.load_board(self.config, "file")
         self.assertEqual(kd.analyze(data, self.config)["tasks"], [])
         self.assertEqual(self.board_file.read_bytes(), before)
         self.assertIsNone(workflow)
         self.assertEqual(source, "file")
+        self.assertFalse((self.directory / "ledger.json").exists())
+
+    def test_file_mode_never_repairs_pending_or_missing_split_history(self):
+        journal = self.board_file.with_name(".pending-transaction.json")
+        journal.write_text("Synthetic pending transaction")
+        before = self.board_file.read_bytes()
+        with self.assertRaisesRegex(kd.Refusal, "locked recovery"):
+            kd.load_board(self.config, "file")
+        self.assertEqual(self.board_file.read_bytes(), before)
+        self.assertEqual(journal.read_text(), "Synthetic pending transaction")
+        journal.unlink()  # This test owns the synthetic file; not a real repair.
+        raw = state()
+        raw["history_ref"] = {"schema_version": 1, "store_id": "test", "revision": 0}
+        self.board_file.write_text(json.dumps(raw))
+        before = self.board_file.read_bytes()
+        with self.assertRaisesRegex(kd.Refusal, "history.json is missing"):
+            kd.load_board(self.config, "file")
+        self.assertFalse(self.board_file.with_name("history.json").exists())
+        self.assertEqual(self.board_file.read_bytes(), before)
         self.assertFalse((self.directory / "ledger.json").exists())
 
     def test_loopback_only_and_no_credential_url(self):
@@ -487,6 +550,7 @@ class PlannerTests(unittest.TestCase):
         with patch.object(kd, "Runner", return_value=self.runner), redirect_stdout(io.StringIO()):
             self.assertEqual(kd.main(["--config", str(config_path), "dispatch", "--approve", plan["id"]]), 0)
         legacy = self.plan()
+        self.board_file.write_text(json.dumps(state()))
         legacy["id"] = "plan-" + "a" * 16
         legacy["branch"] = "feature/kanban-" + "a" * 16
         for key in ("name", "title", "worktree_name", "worktree_backend", "worktree_path", "base_ref", "base_commit", "language"):

@@ -25,6 +25,7 @@ import tempfile
 import uuid
 
 import agent_workflow
+import agent_results
 
 
 ALIASES = {"todo": "defining", "doing": "in_progress", "done": "delivering"}
@@ -708,6 +709,8 @@ def options_for_task(state, local_config, directory, task_id, runner):
         "orca_error": orca_error,
         "warnings": warnings,
         "active_runs": active_runs,
+        "focus_fields": agent_results.focus_fields(task),
+        "field_guidance": dict(agent_results.FIELD_GUIDANCE),
     }
 
 
@@ -717,6 +720,7 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
         raise Refusal("Move this task to Today Focus before launching an agent")
     config = effective_config(state, local_config)
     context = task_context(state, project["id"], task_id)
+    add_continuation(context, task, request.get("source_run_id"), request.get("round_goal", ""))
     workflow = workflow_or_refusal()
     name = plan_name(context["task"]["title"], request.get("name"))
     target, binding, _override = select_target(config, project["id"], task_id, request.get("repo"), task=context["task"])
@@ -765,9 +769,6 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
         warnings.append(f"Reusing the existing worktree {worktree_path} on {branch}; files and changes are shared with previous runs.")
     elif worktree_state == "recreate":
         warnings.append(f"Recreating the missing worktree {worktree_path} from existing branch {branch}.")
-    prompt = build_prompt(context, target, mode, investigation, additional_instructions, workflow)
-    if len(prompt.encode("utf-8")) > 100_000:
-        raise Refusal("Task/family prompt exceeds 100 KB; select a smaller task rather than silently truncating the agreement")
     plan = {"version": 1, "id": plan_id, "name": name, "title": context["task"]["title"],
             "created_at": timestamp(), "project_id": project["id"], "task_id": task_id,
             "context": context, "context_hash": digest(context), "config_hash": digest(config),
@@ -775,13 +776,31 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
             "source": "board", "target": target, "mode": mode, "phase": mode, "agent": agent,
             "branch": branch, "worktree_name": worktree_name, "worktree_state": worktree_state,
             "worktree_path": worktree_path, "worktree_backend": "git",
-            "base_ref": base_ref, "base_commit": base_commit, "language": "zh-CN", "prompt": prompt}
+            "base_ref": base_ref, "base_commit": base_commit, "language": "zh-CN"}
     if warnings:
         plan["warnings"] = warnings
     if additional_instructions:
         plan["additional_instructions"] = additional_instructions
     if investigation is not None:
         plan["investigation"] = investigation
+    custom = request.get("prompt_body")
+    if custom is not None and mode != "investigate":
+        raise Refusal("Custom prompt body is supported for Investigate only")
+    try:
+        if mode == "investigate":
+            plan["focus_fields"] = agent_results.focus_fields(task, request.get("focus_fields"))
+        elif request.get("focus_fields") is not None:
+            raise ValueError("Focus fields are supported for Investigate only")
+        plan.update(agent_workflow.prompt_parts(context, target, mode, investigation,
+                                               additional_instructions, plan_id, custom, workflow, plan.get("focus_fields")))
+    except ValueError as exc:
+        raise Refusal(str(exc)) from exc
+    plan["dispatch_core"] = 2
+    plan["board_source"] = request.get("board_source", "api")
+    plan["prompt_hash"] = digest(plan["prompt"])
+    plan["input_hash"] = digest(request)
+    if len(plan["prompt"].encode("utf-8")) > 100_000:
+        raise Refusal("Prompt exceeds 100 KB")
     envelope = {"hash": digest(plan), "plan": plan}
     atomic_json(Path(directory) / "plans" / (plan_id + ".json"), envelope)
     return plan
@@ -830,6 +849,10 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
         raise Refusal("Prepared plan was modified; prepare again")
     config = effective_config(state, local_config)
     current_context = task_context(state, plan["project_id"], plan["task_id"])
+    if plan.get("context", {}).get("continuation"):
+        _, current_task = find_task(state, plan["task_id"])
+        previous = plan["context"]["continuation"]
+        add_continuation(current_context, current_task, previous["run_id"], previous["round_goal"])
     if plan.get("source") == "board" and not current_context.get("today"):
         raise Refusal("Move this task to Today Focus before launching an agent")
     if plan.get("config_hash") != digest(config) or plan.get("context_hash") != digest(current_context):
@@ -840,7 +863,18 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
         workflow = workflow_or_refusal()
         if plan.get("workflow_hash") != workflow_digest_or_refusal(workflow):
             raise Refusal("Agent workflow config changed; prepare and approve a new plan")
-    if "investigation" in plan:
+    if plan.get("dispatch_core") == 2:
+        validated = investigation_scope(plan["mode"], (plan.get("investigation") or {}).get("read_sources", []),
+                                        (plan.get("investigation") or {}).get("brief", ""))
+        try:
+            expected = agent_workflow.prompt_parts(context, plan["target"], plan["mode"], validated,
+                plan.get("additional_instructions", ""), plan_id,
+                plan["prompt_body"] if plan.get("prompt_mode") == "custom" else None, workflow, plan.get("focus_fields"))
+        except ValueError as exc:
+            raise Refusal(str(exc)) from exc
+        if any(plan.get(key) != value for key, value in expected.items()) or plan.get("prompt_hash") != digest(plan["prompt"]):
+            raise Refusal("Approved prompt changed; prepare again")
+    elif "investigation" in plan:
         approved = plan["investigation"]
         if plan.get("mode") != "investigate" or not isinstance(approved, dict):
             raise Refusal("Invalid approved investigation scope")
@@ -904,7 +938,17 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
                "plan_name": plan.get("name"), "task_title": context["task"]["title"],
                "task_id": plan["task_id"], "mode": plan.get("mode"), "agent": plan["agent"]["id"],
                "state": "reserved", "created_at": timestamp(), "updated_at": timestamp(), "target": target,
-               "context_hash": plan["context_hash"], "receipts": []}
+                "context_hash": plan["context_hash"], "receipts": []}
+        for key in ("prompt", "prompt_body", "prompt_mode", "prompt_hash", "input_hash", "phase"):
+            if key in plan:
+                run[key] = plan[key]
+        run["operation_type"] = agent_workflow.PHASE_ACTIONS[plan["mode"]]
+        run["task_stage"] = context["task"]["status"]
+        if plan.get("context", {}).get("continuation"):
+            run["source_run_id"] = plan["context"]["continuation"]["run_id"]
+            run["round_goal"] = plan["context"]["continuation"]["round_goal"]
+        if plan.get("focus_fields"):
+            run["focus_fields"] = plan["focus_fields"]
         ledger["runs"].append(run)
 
         def save():
@@ -998,7 +1042,8 @@ def public_run(run):
     keys = ("id", "plan_id", "project_id", "plan_name", "task_id", "task_title", "mode", "agent",
             "state", "created_at", "updated_at", "worktree_id", "worktree_path", "branch",
             "agent_handle", "agent_kind", "prompt_outcome", "error", "final_message",
-            "final_state", "result_collected_at")
+            "final_state", "result_collected_at", "phase", "prompt", "prompt_body", "prompt_mode", "prompt_hash", "input_hash",
+            "operation_type", "source_run_id", "round_goal", "focus_fields", "task_stage")
     result = {key: run.get(key) for key in keys if run.get(key) is not None}
     result["state"] = run.get("state", "unknown")
     return result
@@ -1132,6 +1177,7 @@ def get_run_detail(directory, run_id, runner):
     if not run:
         raise Refusal("Unknown dispatch run")
     detail = public_run(run)
+    detail.update(frozen_run_metadata(directory, run))
     handle = run.get("agent_handle")
     live = {"available": False, "state": None, "entries": [], "error": None}
     if handle:
@@ -1164,7 +1210,64 @@ def get_run_detail(directory, run_id, runner):
     detail["live"] = live
     detail["active"] = (run.get("state") in {"reserved", "worktree_created", "unknown"}
                         or (run.get("state") == "launched" and live.get("state") == "working"))
+    result, issue = final_result(directory, run, detail.get("final_message"),
+                                 live.get("state") if live["available"] else run.get("final_state"))
+    detail.update(structured_result=result, result_issue=issue, result_hash=digest(result) if result else None)
+    if result:
+        plan = read_json(Path(directory) / "plans" / (run["plan_id"] + ".json"))["plan"]
+        detail["field_assessments"] = agent_results.field_assessments(result, plan["context"]["task"], plan.get("focus_fields"))
     return detail
+
+
+def frozen_run_metadata(directory, run):
+    """Read missing historical annotations from its frozen plan; never rewrite a run."""
+    if not valid_plan_id(run.get("plan_id")):
+        return {}
+    path = Path(directory) / "plans" / (run["plan_id"] + ".json")
+    if not path.is_file():
+        return {}
+    try:
+        envelope = read_json(path)
+        plan = envelope.get("plan")
+        if not isinstance(plan, dict) or envelope.get("hash") != digest(plan):
+            return {}
+        values = {"task_stage": plan.get("context", {}).get("task", {}).get("status")}
+        continuation = plan.get("context", {}).get("continuation")
+        if continuation:
+            values.update(source_run_id=continuation.get("run_id"), round_goal=continuation.get("round_goal"))
+        return {key: value for key, value in values.items() if value is not None and run.get(key) is None}
+    except (Refusal, TypeError, KeyError, AttributeError):
+        return {}
+
+
+def add_continuation(context, task, run_id, goal):
+    if not run_id:
+        return
+    review = task.get("agent_review")
+    if not isinstance(review, dict) or review.get("run_id") != run_id or review.get("status") != "reviewed":
+        raise Refusal("Review this result explicitly before preparing a continuation")
+    if not isinstance(goal, str) or not goal.strip() or len(goal) > 4000:
+        raise Refusal("Provide this round's goal before continuing")
+    context["continuation"] = copy.deepcopy(review) | {"round_goal": goal}
+
+
+def final_result(directory, run, message=None, state=None):
+    if run.get("mode") != "investigate":
+        return None, "Structured adoption is available for Investigate results only."
+    if not valid_plan_id(run.get("plan_id")):
+        return None, "Legacy run has no matching frozen plan. Start a new Investigate run."
+    path = Path(directory) / "plans" / (run["plan_id"] + ".json")
+    if not path.is_file():
+        return None, "Frozen plan unavailable; report remains readable, but cannot be adopted."
+    try:
+        envelope = read_json(path)
+    except Refusal:
+        return None, "Frozen plan is unreadable; saved report remains available but cannot be adopted."
+    plan = envelope.get("plan")
+    if not isinstance(plan, dict) or envelope.get("hash") != digest(plan):
+        return None, "Frozen plan integrity failed; cannot adopt this result."
+    return agent_results.parse_final(message if message is not None else run.get("final_message"),
+                                     state if state is not None else run.get("final_state"), plan)
 
 def activate_run(directory, run_id, runner):
     """Ask Orca's window to reveal the run's terminal tab or worktree workspace.

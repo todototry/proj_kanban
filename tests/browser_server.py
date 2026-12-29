@@ -57,6 +57,13 @@ def browser_tests():
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
+@main.app.get("/__tests__/dispatch-checks", response_class=HTMLResponse)
+def dispatch_checks():
+    html = re.sub(r'<script type="module" src="/static/js/app\.mjs\?v=[^"]+"></script>',
+                  '<script type="module" src="/__tests__/dispatch-browser.mjs"></script>', main.ui_html())
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
 @main.app.middleware("http")
 async def stale_module_regression(request, call_next):
     # Deliberately cache a pre-upgrade dependency to exercise the failure that
@@ -71,14 +78,30 @@ async def stale_module_regression(request, call_next):
 main.app.mount("/__tests__", StaticFiles(directory=Path(__file__).parent), name="browser-tests")
 
 
+def serve_fixture(directory, port):
+    main.DATA_PATH = directory / "data.json"
+    main.BACKUP_DIR = directory / "backups"
+    main.ai_settings.CONFIG_PATH = directory / "ai-config.json"
+    main.ai_prompts.CONFIG_PATH = directory / "prompts" / "task-ai-enrichment.json"
+    if not main.DATA_PATH.exists():
+        if (directory / "history.json").exists() or (directory / ".pending-transaction.json").exists():
+            raise ValueError("Incomplete isolated board store; do not initialize missing data")
+        main.DATA_PATH.write_text(json.dumps(seed()), encoding="utf-8")
+    uvicorn.run(main.app, host="127.0.0.1", port=port)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=12346)
+    parser.add_argument("--data-dir", type=Path, help="Retain an explicitly marked isolated fixture directory across restarts (never a personal checkout)")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="kanban-browser-") as temporary:
-        main.DATA_PATH = Path(temporary) / "data.json"
-        main.BACKUP_DIR = Path(temporary) / "backups"
-        main.ai_settings.CONFIG_PATH = Path(temporary) / "ai-config.json"
-        main.ai_prompts.CONFIG_PATH = Path(temporary) / "prompts" / "task-ai-enrichment.json"
-        main.DATA_PATH.write_text(json.dumps(seed()), encoding="utf-8")
-        uvicorn.run(main.app, host="127.0.0.1", port=args.port)
+    if args.data_dir:
+        directory = args.data_dir.resolve()
+        temporary_root = Path(tempfile.gettempdir()).resolve()
+        marker = directory / ".kanban-browser-fixture"
+        if not directory.is_relative_to(temporary_root) or directory == temporary_root or not marker.is_file() or marker.read_text() != "isolated-browser-fixture-v1\n":
+            parser.error("--data-dir requires a marked isolated fixture inside the OS temporary directory")
+        serve_fixture(directory, args.port)
+    else:
+        with tempfile.TemporaryDirectory(prefix="kanban-browser-") as temporary:
+            serve_fixture(Path(temporary), args.port)

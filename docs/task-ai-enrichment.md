@@ -239,6 +239,12 @@ privacy boilerplate; setup and credential handling remain in Settings → AI and
 
 ## Task alias
 
+For Agent-based Investigate → result review → selected adoption → Implement handover, use
+the Today launch/run drawer described in `docs/today-agent-launch.md`, not the field-improve
+popup. Its explicit final-result review has a server-side launch-original conflict guard and
+records run/evidence provenance through normal history. It does not change the local LLM
+field-popup behavior or automatically confirm an agreement, stage or next launch.
+
 Task details include an **Alias** field used for branch/worktree naming (`task/<short-slug>`).
 When a task has no alias and the detail dialog opens, the browser starts one background
 `POST /api/ai/task-alias` request using the current title and description. The response fills

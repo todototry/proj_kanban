@@ -34,7 +34,9 @@ board checkout. Default local configuration and ledger live in the board's ignor
 2. Run `python3 <script> analyze --source auto` (or `--source file` for strictly filesystem
    reads). API mode uses only loopback GET `/api/state` and `/api/workflow`. The board itself
    can create backups/migrate state on GET; disclose this distinction. Auto falls back only
-   on connection failure, never an HTTP error such as a failed daily backup.
+    on connection failure, never an HTTP error such as a failed daily backup.
+    File mode validates a split board's matching history and refuses pending publication;
+    use the API for locked recovery. It never creates a missing history or repairs the pair.
 3. Summarize in the user's language: ordered Task IDs, project, selection reasons, next action,
    repo/environment, readiness and missing mapping/definition. Interpret the bounded task
    context, not only the numeric ranking. Check external dependencies and ownership.
@@ -196,19 +198,21 @@ Repository guidance requiring English formal development documents does not repl
 Chinese report to the user; disclose a real conflict rather than silently replying only in
 English. Original task/config JSON remains source data, even when its text is in English.
 
-For new plans, the destination is always a direct child of the target repository's
-`.worktrees/`: `<repo-root>/.worktrees/kanban-<name>-<suffix>`. Show the exact `worktree_path`
-and frozen `base_ref` / `base_commit` before approval. Require the target to ignore this path;
-if it does not, report the missing ignore rule rather than editing another repo automatically.
-Reject existing destinations and symlinks redirecting `.worktrees/` or the destination.
+New plans use the same `orca_dispatch.py` core as the Today UI. Starting a run requires the
+task in Today; High priority alone is insufficient. Status defaults come from the shared
+workflow config, not an unconditional Implement default. The stable task branch/worktree is
+`task/<description>-<taskid>` (or the saved task alias), mirrored under `.worktrees/task/`.
+Later rounds reuse that task worktree; a deleted worktree can be recreated on the existing
+branch. Show the exact path/base/reuse warning. Missing `.worktrees/` ignore rules are a warning,
+not permission to edit another repo automatically. Reject symlink-redirected destinations.
 
 The current Orca CLI has no creation-path flag. The bundled dispatcher therefore creates new
 checkouts through Git with hooks disabled and `--no-track`, then resolves the exact worktree
 with Orca and launches the approved Agent there. Do not invent Orca flags or fall back to its
-global workspace directory. Preparation freezes an existing local default-base commit
-(origin/HEAD, otherwise main/master), never the caller's current feature branch or the
-Project's configured `base_branch` (which remains unchanged); it does
-not fetch. No setup hooks, dependency installs, focus change or Agent launch occur in preparation.
+global workspace directory. Preparation freezes the Project's configured `base_branch`
+locally; a missing/ambiguous configured branch fails without fallback or fetch. Only when
+unconfigured does it use origin/HEAD then main/master, never the caller's unrelated branch.
+No setup hooks, dependency installs, focus change or Agent launch occur in preparation.
 Orca recognition failure after creation is an unknown reserved run: preserve it for inspection,
 do not move, delete or create another worktree. Existing approved envelopes retain their old
 language and creation behavior; do not rewrite them or relocate running worktrees.
@@ -220,10 +224,8 @@ digits and single separating hyphens, up to 48 characters. Without `--name`, the
 a bounded name from the task title; titles with no ASCII name require an explicit English name.
 This is a plan/workspace label only: preserve the original board task title exactly.
 
-New IDs are `plan-<name>-<16-hex-suffix>`, branches are
-`feature/kanban-<name>-<same-suffix>`, and Orca worktree names are
-`kanban-<name>-<same-suffix>`. The suffix distinguishes repeated plans; the meaningful name
-comes first in all three surfaces. Present the readable name with the full approval ID.
+New IDs are `plan-<name>-<8-hex-suffix>`; plan IDs distinguish rounds while task branches and
+worktrees remain stable. Present the readable name with the full approval ID.
 Branch and worktree names are stored in the exact plan, not reconstructed by parsing its ID.
 Legacy `plan-<16-hex>` plans remain valid with their original branch/worktree behavior.
 Do not rename existing plans, branches, worktrees or running Agent tabs automatically;
@@ -251,7 +253,7 @@ Only after explicit approval of this exact plan run:
 `python3 <script> dispatch --approve <plan-id>`
 
 The CLI re-reads the task/context and config, rejects stale approval, reserves the task in a
-locked ledger, creates an independent feature worktree at the approved repository-local path
+locked ledger, creates/reuses the task worktree at the approved repository-local path
 with Git hooks disabled and without setup hooks, validates
 its Git identity/branch/upstream, then launches the Agent with the approved prompt. It never
 activates the new tab. Productive upstreams on the new branch are immediately unset and
@@ -262,6 +264,26 @@ Report the ledger run ID, worktree ID/path/branch, Agent handle and prompt recei
 means the launch and prompt delivery are evidenced, not that implementation is complete.
 
 ## Recovery and results
+
+Investigate now supports `--prompt-body-file` and `--additional-instructions-file` in prepare.
+Use repeatable `--focus-field <field-id>` to choose task fields explicitly (otherwise stage
+defaults). Each field's current value/purpose is frozen with a required field_reviews status,
+summary, evidence and questions. Missing input is a question, not an invented after value.
+The former replaces only editable guidance: code-owned safety rules, authorized sources,
+current inputs, task context and the final `KANBAN_RESULT_V1` output contract are separately
+appended and frozen. Show the complete Prompt and obtain exact-plan approval; do not strip
+rules, rewrite the frozen file or silently overwrite the human's custom body.
+
+Human result review/adoption happens in the board run drawer, not by the Agent calling board
+mutation endpoints. Only done runs with the matching explicit final contract are selectable;
+legacy prose remains readable and needs a fresh Investigate run for structured adoption.
+Facts require references; wording/evidence/requirement proposals remain human decisions.
+Adoption checks launch-time originals, changes only selected fields and records run/evidence
+provenance in normal history. Result reviewed does not mean Task done or agreement confirmed.
+For explicit continuation use `--source-run <reviewed-run-id> --round-goal <goal>`; only the
+latest saved human-reviewed summary is inherited, never the whole conversation. Implement
+still requires readiness, Today and a new exact-plan approval. No automatic next launch,
+supervision, acceptance/archive, merge/push/deploy or Prompt A/B is included.
 
 Run `python3 <script> ledger` to inspect independent records. Active/unknown records block
 duplicate or overlapping parent/child dispatches. A lost/ambiguous reply is not permission to
