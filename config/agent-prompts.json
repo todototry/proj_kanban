@@ -1,49 +1,77 @@
 {
-  "version": 1,
-  "result_schema": "kanban.result.v1",
+  "version": 2,
+  "result_schema": "kanban.result.v2",
   "footer": "约束：只在分配的 worktree 内工作；不要 push、merge 或 deploy；不要修改看板数据或任务状态；如实报告已验证项与未验证项。",
   "templates": [
     {
-      "id": "develop",
+      "id": "clarify-value",
+      "label": "Clarify value",
+      "hint": "Clarify pain, beneficiary and value before committing to work.",
+      "stage": "backlog",
+      "objective": "判断是否值得推进，补齐问题与价值",
+      "target_fields": ["pain", "value", "description"],
+      "expected_artifacts": ["note"],
+      "prompt": "按任务信息判断是否值得推进；补齐 pain、value、description，信息不足先提问。"
+    },
+    {
+      "id": "define-task",
+      "label": "Define task",
+      "hint": "Turn the idea into an executable work agreement.",
+      "stage": "defining",
+      "objective": "形成可执行的工作约定",
+      "target_fields": ["scope", "deliverable", "criteria", "who", "description"],
+      "expected_artifacts": ["note"],
+      "prompt": "把任务整理成可执行的工作约定：补齐 scope、deliverable、criteria、who 和 description；不要擅自修改 class 枚举。"
+    },
+    {
+      "id": "start-development",
       "label": "Start development",
-      "hint": "Implement the agreed task in the worktree and verify the result.",
-      "target_field": "description",
-      "prompt": "开始开发当前任务：先阅读仓库的 AGENTS.md、CLAUDE.md、README 和本任务已约定的 Scope、Deliverable、Criteria，再在分配的 worktree 内完成最小、可验证的实现。保留用户已有改动，不修改无关文件，不安装未授权依赖，不操作外部服务或凭据。先确认实际代码路径与影响范围；完成后运行与改动直接相关的测试或检查，并如实记录实际执行的命令、结果和未验证项。最终回复末尾输出 kanban.result.v1：summary 概括实现结论，content 写入任务 description 的简洁实现与验证摘要，evidence 列出修改文件和提交/测试证据，open_questions 列出仍需确认的事项。"
+      "hint": "Implement the agreed task and report verified artifacts.",
+      "stage": "in_progress",
+      "objective": "完成已约定的实现并验证结果",
+      "target_fields": ["approach", "find", "risk", "ship", "description"],
+      "expected_artifacts": ["commit", "file", "test_result", "benchmark"],
+      "prompt": "实现已约定的改动；运行相关测试和一次基准；记录 approach、find、risk、ship 与 description 本轮摘要。"
     },
     {
-      "id": "investigate",
-      "label": "Investigate task",
-      "hint": "Collect facts, dependencies, unknowns and the smallest next step.",
-      "target_field": "description",
-      "prompt": "只读调查当前任务：确认已有事实、真实依赖、关键未知和最小下一步。不要修改代码。引用证据时给出文件:行号或提交。"
+      "id": "unblock-task",
+      "label": "Unblock task",
+      "hint": "Identify the blocker, dependency, follow-up date and next step.",
+      "stage": "blocked",
+      "objective": "找到阻塞原因和下一步",
+      "target_fields": ["stuck", "wait", "when", "next", "attention_note"],
+      "expected_artifacts": ["note", "link"],
+      "prompt": "定位当前阻塞：补齐 stuck、wait（Dependency）、when、next 和 attention_note；给出可执行的下一步。"
     },
     {
-      "id": "scope",
-      "label": "Clarify scope",
-      "hint": "Sharpen what is included and excluded.",
-      "target_field": "scope",
-      "prompt": "根据任务现状澄清 Scope：明确包含与不包含的工作，指出仍含糊或互相矛盾之处。"
-    },
-    {
-      "id": "risk",
-      "label": "Assess risk",
-      "hint": "List risks, assumptions and missing evidence.",
-      "target_field": "risk",
-      "prompt": "识别当前任务的主要风险、关键假设、缺失证据与验证缺口，并给出可观察的依据。"
-    },
-    {
-      "id": "next",
-      "label": "Find next step",
-      "hint": "Identify the smallest useful next action.",
-      "target_field": "next",
-      "prompt": "给出当前任务最小、最具体的下一步行动，以及需要谁提供什么决定或输入。"
-    },
-    {
-      "id": "verify",
+      "id": "verify-delivery",
       "label": "Verify delivery",
-      "hint": "Summarize observed verification and open gaps.",
-      "target_field": "verify",
-      "prompt": "总结已经实际执行并观察到的验证结果、未执行或未通过的验证，以及仍然剩余的缺口。"
+      "hint": "Verify the delivery against criteria and record follow-ups.",
+      "stage": "delivering",
+      "objective": "验证交付与后续动作",
+      "target_fields": ["verify", "fit", "next", "description"],
+      "expected_artifacts": ["test_result", "benchmark", "report"],
+      "prompt": "对照 criteria 验证交付结果；记录 verify、fit、next 和 description，附上实际验证产物。"
+    },
+    {
+      "id": "investigate-task",
+      "label": "Investigate task",
+      "hint": "Specialist: time-boxed investigation, no code changes required.",
+      "stage": "specialist",
+      "objective": "专项调查，给出发现与建议",
+      "target_fields": ["find", "risk", "description"],
+      "expected_artifacts": ["report", "file"],
+      "prompt": "只做调查不改代码；记录 find、risk 与 description，附证据。"
+    },
+    {
+      "id": "assess-risk",
+      "label": "Assess risk",
+      "hint": "Specialist: surface delivery risks and mitigation options.",
+      "stage": "specialist",
+      "objective": "专项评估风险与缓解方案",
+      "target_fields": ["risk", "next"],
+      "expected_artifacts": ["report"],
+      "prompt": "评估交付风险，记录 risk 与 next，说明证据与前提。"
     }
   ]
 }

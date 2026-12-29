@@ -193,3 +193,14 @@ python3 -m http.server 8099 -d docs/prototypes
 3. Result review 多选采纳 + 逐字段冲突 + partial decision + 历史 run 只读回放。
 4. `task.artifacts` 存储/展示 + history provenance + 下轮 snapshot 摘要。
 5. `Launch agent` 右侧的 History & runs 入口（点击展开/收起左外侧 History 栏）、Run history 列表状态化、Task detail History 回链 Result review。
+
+
+## 12. 实现记录与和原型的差异（v2 实现完成后）
+
+实现按 `docs/agent-stage-playbook-spec.md` 落地，原型仍仅作 throwaway 参考，不接入生产路由。以下几点记录实际实现与原型/早期规划的差异：
+
+- 生产 Result review 不提供原型中的「模拟冲突」勾选；冲突只来自看板字段在 launch 后被改动的真实服务端检查（200 返回 partial decision，冲突字段跳过并显示在 decision 面板）。
+- 现有前端仍保留 `#dispatch-dialog` 与 `#dispatch-run-dialog` 两个 Agent mailbox/dialog，二者共享同一份 `historyOpen` / `historyTab` / active run 状态和同名左侧 History dock；1280px 桌面展开时 dock 位于主面板左侧且不遮挡，≤1120px 才退化为覆盖层。
+- 已决策历史 run 只读回放；Task detail 的 Artifacts / Evidence 卡片读取 `task.artifacts`（不复制文件），Artifact popover 作为顶层模态小窗支持 Copy location / Open link / Open source run。
+- `agent_results.py` 统一输出 v2 读模型（v1 解析时归一化字段提案且不改历史 ledger）；模板配置保留 v1 内存兼容并在下次保存时写回 version 2。
+- `history_migration.migrate` 也会识别 legacy action_log 中带 `_history_event: artifact_adopted` 的行，迁移为 `artifact_adopted` 事件（保留 legacy_row 审计覆盖）。

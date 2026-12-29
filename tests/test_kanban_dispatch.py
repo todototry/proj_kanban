@@ -259,7 +259,7 @@ class PlannerTests(unittest.TestCase):
         self.assertIn("$(do-not-execute)", plan["prompt"])
         self.assertNotIn("DO_NOT_SEND", plan["prompt"])
         self.assertIn("worktree", plan["prompt"])
-        self.assertIn("kanban.result.v1", plan["prompt"])
+        self.assertIn("kanban.result.v2", plan["prompt"])
         self.assertFalse(any(c[1:3] == ("agent", "launch") or is_worktree_creation(c) for c in self.runner.commands))
 
     def test_custom_prompt_file_template_and_stable_task_branch(self):
@@ -271,10 +271,10 @@ class PlannerTests(unittest.TestCase):
         with patch.object(kd, "Runner", return_value=self.runner), redirect_stdout(output):
             self.assertEqual(kd.main(["--config", str(config_path), "prepare", "--project", "p1", "--task", "t1",
                                       "--source", "file", "--name", "parser-review",
-                                      "--template-id", "scope", "--prompt-file", str(prompt_file)]), 0)
+                                      "--template-id", "define-task", "--prompt-file", str(prompt_file)]), 0)
         plan = json.loads(output.getvalue())["plan"]
         self.assertEqual(plan["name"], "parser-review")
-        self.assertEqual(plan["template_id"], "scope")
+        self.assertEqual(plan["template_id"], "define-task")
         self.assertEqual(plan["prompt"], "  自定义完整 Prompt\n保持原文  ")
         self.assertEqual(plan["branch"], "task/parser-review-t1")
         self.assertEqual(plan["worktree_path"], str((self.repo.resolve() / ".worktrees" / "task" / "parser-review-t1")))

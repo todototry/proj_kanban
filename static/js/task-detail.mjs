@@ -9,6 +9,7 @@ import { createCollaborationEditor } from "./collaboration-editor.mjs";
 import { createTaskEnrichPopup } from "./task-enrich.mjs";
 import { createSubtaskPlanPopup } from "./subtask-plan.mjs";
 import { generateTaskAlias } from "./ai-api.mjs";
+import { openArtifactDetail } from "./artifact-detail.mjs";
 
 const clone = (value) => structuredClone(value);
 const keyOf = (value) => JSON.stringify(value);
@@ -238,6 +239,69 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
     const properties = el("section", { class: "detail-properties", "aria-label": "Task properties" });
     const checkSection = el("section", { class: "detail-checks", "aria-label": "All task checks" });
     form.append(el("div", { class: "detail-layout" }, [properties, checkSection]));
+    const openArtifactSource = (runId, artifact = null) => {
+      if (!runId) return;
+      const fire = () => document.dispatchEvent(new CustomEvent("kanban:open-agent-run", {
+        bubbles: true,
+        detail: { runId, taskId: id, focusArtifact: artifact?.id || null, view: "review", historyOpen: true },
+      }));
+      Promise.resolve(close({ restoreFocus: false })).then(fire, fire);
+    };
+    const artifactCards = Array.isArray(task.artifacts) ? task.artifacts.filter((artifact) => artifact && typeof artifact === "object") : [];
+    const artifactSection = el("section", { class: "detail-section detail-artifacts", "aria-label": "Artifacts and evidence" }, [
+      el("h3", {}, [`Artifacts / Evidence (${artifactCards.length})`]),
+      el("p", { class: "field-hint" }, ["采纳自 Agent result 的交付物；点击查看详情或打开来源 run。"]),
+    ]);
+    if (!artifactCards.length) {
+      artifactSection.append(el("div", { class: "artifacts-empty" }, ["No adopted artifacts yet. Adopted artifacts from Result review appear here."]));
+    } else {
+      artifactSection.append(el("div", { class: "artifact-card-list" }, artifactCards.map((artifact) => {
+        const kind = artifact.kind || "other";
+        const subtype = artifact.subtype ? ` / ${artifact.subtype}` : "";
+        const metrics = Array.isArray(artifact.metrics) ? artifact.metrics : [];
+        const metricsNode = metrics.length
+          ? el("div", { class: "metrics" }, metrics.map((metric) => el("span", { class: "metric" }, [
+            `${metric.name} = ${metric.value}${metric.unit ? ` ${metric.unit}` : ""}`,
+          ])))
+          : null;
+        const runButton = el("button", { type: "button", class: "link artifact-run-link", "data-artifact-run": artifact.run_id || "" }, ["打开 run review"]);
+        runButton.addEventListener("click", (event) => {
+          event.stopPropagation();
+          openArtifactSource(artifact.run_id, artifact);
+        });
+        const card = el("div", {
+          class: "artifact-card", tabindex: "0", role: "button",
+          "aria-label": `Artifact ${artifact.label || kind}. Open details`,
+          "data-artifact-id": artifact.id || "",
+        }, [
+          el("div", { class: "artifact-card-head" }, [
+            el("span", { class: "chip artifact" }, [`${kind}${subtype}`]),
+            el("strong", {}, [artifact.label || "(untitled)"]),
+            el("span", { class: "badge" }, [`source: ${artifact.source || "agent_result"}`]),
+            artifact.run_id ? el("span", { class: "badge mono" }, [`run: ${artifact.run_id}`]) : null,
+          ].filter(Boolean)),
+          el("div", { class: "muted artifact-card-summary" }, [artifact.summary || "—"]),
+          el("div", { class: "artifact-card-location-row" }, [
+            el("span", { class: "mono artifact-card-location" }, [artifact.location || "—"]),
+            metricsNode,
+          ].filter(Boolean)),
+          el("div", { class: "field-hint artifact-card-provenance" }, [
+            `template: ${artifact.template_id || "—"} · adopted_at: ${artifact.adopted_at || "—"} · `,
+            runButton,
+          ]),
+        ].filter(Boolean));
+        const openDetails = () => openArtifactDetail(artifact, {
+          taskId: id, runId: artifact.run_id || null, anchor: card,
+          onOpenRun: (runId) => openArtifactSource(runId, artifact),
+        });
+        card.addEventListener("click", openDetails);
+        card.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openDetails(); }
+        });
+        return card;
+      })));
+    }
+    form.append(artifactSection);
     const planningProject = store.state.projects.find((item) => item.tasks?.some((t) => t.id === id));
     const linked = associations(planningProject, id);
     const tools = el("div", { class: "detail-tools" });

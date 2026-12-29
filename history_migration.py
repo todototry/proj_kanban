@@ -33,10 +33,26 @@ def migrate(original, normalize=None):
                 if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
                     raise ValueError("Invalid legacy action history; nothing was migrated")
                 for ri in reversed(range(len(rows))):
-                    row = events.legacy_event(history, rows[ri], entity_type=kind, entity_id=item["id"],
-                                              project_id=project_id, entity_title=item.get("title"),
-                                              source=f"projects/{pi}/{kind}/{ei}/action_log/{ri}")
-                    history["events"].append(row)
+                    source = f"projects/{pi}/{kind}/{ei}/action_log/{ri}"
+                    raw_row = rows[ri]
+                    if isinstance(raw_row, dict) and raw_row.get("_history_event") == "artifact_adopted":
+                        artifact_payload = raw_row.get("payload") if isinstance(raw_row.get("payload"), dict) else {}
+                        metadata = {key: copy.deepcopy(value) for key, value in raw_row.items()
+                                    if key not in {"payload", "_history_event", "field_name", "origin_state", "new_state"}}
+                        metadata.update({"legacy_source": source, "legacy_row": copy.deepcopy(raw_row)})
+                        artifact_event = events.event(
+                            history, entity_type=kind, entity_id=item["id"], project_id=project_id,
+                            entity_title=project.get("name"), event_type="artifact_adopted",
+                            payload=artifact_payload, when=raw_row.get("timestamp"), metadata=metadata,
+                            event_id=legacy_id(history["store_id"], source, raw_row),
+                        )
+                        if any(existing["id"] == artifact_event["id"] for existing in history["events"]):
+                            raise ValueError("Duplicate history event identity")
+                        history["events"].append(artifact_event)
+                    else:
+                        row = events.legacy_event(history, raw_row, entity_type=kind, entity_id=item["id"],
+                                                  project_id=project_id, entity_title=item.get("title"), source=source)
+                        history["events"].append(row)
                     report["action_rows"] += 1
                 for key in ("agreement_shifts", "scope_shifts"):
                     shifts = item.get(key, [])
@@ -161,9 +177,19 @@ def collect(data, history, before, when, request_id=None, request_fingerprint=No
                     elif old.get("status") in events.NORMAL_STAGES:
                         item["resume_stage"] = old["status"]
                 for row in reversed(item.pop("action_log", [])):
-                    field = row["field_name"]
                     typed = row.pop("_typed_values", None)
                     stamp = row.pop("_occurred_at", when)
+                    if row.get("_history_event") == "artifact_adopted":
+                        payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+                        metadata = {key: value for key, value in row.items()
+                                    if key not in {"field_name", "origin_state", "new_state", "timestamp",
+                                                   "_history_event", "payload"}}
+                        events.append_event(history, entity_type=kind, entity_id=item["id"], project_id=project["id"],
+                                            entity_title=project.get("name"), event_type="artifact_adopted",
+                                            payload=payload, when=stamp, metadata=metadata)
+                        continue
+                    row.pop("_history_event", None)
+                    field = row["field_name"]
                     events.append_event(history, entity_type=kind, entity_id=item["id"], project_id=project["id"],
                                         entity_title=item.get("title"), event_type="alignment_recorded" if field in events.ALIGNMENT_FIELDS else "field_changed",
                                         payload={"field": field, "before": typed[0] if typed else row["origin_state"], "after": typed[1] if typed else row["new_state"]},

@@ -62,7 +62,7 @@ function notify(error = null, retry = null) {
 async function safe(action) { try { return await action(); } catch (error) { notify(error); return false; } }
 const menu = createMenu($("context-menu"));
 createCheckTooltips();
-const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onAgent: (id) => safe(() => dispatch.openAgent(id)), onNewAgent: (id) => safe(() => dispatch.openLaunch(id)), runFor: (id) => dispatch?.watch(id) || null, onQuickAdd: async (title, projectId) => {
+const board = createBoard({ board: $("board"), todayList: $("today-list"), todayPanel: $("today-panel"), onOpen: (id, options) => safe(() => detail.open(id, options)), onMenu: openTaskMenu, onDrop: handleDrop, onAgent: (id) => safe(() => dispatch.openAgent(id)), onNewAgent: (id) => safe(() => dispatch.openLaunch(id)), onAgentHistory: (id) => safe(() => dispatch.openHistory(id)), runFor: (id) => dispatch?.watch(id) || null, onQuickAdd: async (title, projectId) => {
   await store.mutate("/api/tasks", { method: "POST", body: { project_id: projectId, title, status: "backlog" } });
   if (currentId === projectId) { clearFilters(); reveal("backlog"); }
 }, onLocateParent: (parent) => {
@@ -90,7 +90,19 @@ dispatch = createDispatch({ store, onChange: () => { if (store.state?.projects?.
 document.addEventListener("kanban:open-agent-run", (event) => {
   if (!event.detail?.runId) return;
   if ($("history-dialog").open) $("history-dialog").close();
-  safe(() => dispatch.openRun(event.detail.runId));
+  const { runId, taskId, focusArtifact, focusField, historyOpen, view } = event.detail;
+  const openRun = () => dispatch.openRun(runId, {
+    view: view || "review",
+    historyOpen: historyOpen !== false,
+    taskId,
+    focusArtifact: focusArtifact || null,
+    focusField: focusField || null,
+  });
+  if ($("task-detail").open) {
+    safe(async () => { try { await detail.close({ restoreFocus: false }); } catch { /* navigation still opens the run */ } openRun(); });
+  } else {
+    safe(openRun);
+  }
 });
 function toggleFilter(key, value) {
   const selected = filterValues(filters[key]);

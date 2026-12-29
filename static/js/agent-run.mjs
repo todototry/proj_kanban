@@ -21,6 +21,9 @@ export function adoptionSummary(run = {}) {
   if (status === "adopted") {
     return fields.length ? `Adopted → ${fields.map(fieldName).join(", ")}` : "Adopted";
   }
+  if (status === "partially_adopted") {
+    return fields.length ? `Partially adopted → ${fields.map(fieldName).join(", ")}` : "Partially adopted";
+  }
   if (status === "dismissed") return "Not adopted · task unchanged";
   if (run.review_status === "reviewed") return "Legacy review recorded";
   return "Awaiting decision";
@@ -30,13 +33,16 @@ export function decisionLabel(run = {}) {
   const status = adoptionStatus(run);
   const fields = run.adopted_fields || [];
   if (status === "adopted") return fields.length ? `Adopted → ${fields.map(fieldName).join(", ")}` : "Adopted";
+  if (status === "partially_adopted") return fields.length ? `Partially adopted → ${fields.map(fieldName).join(", ")}` : "Partially adopted";
   if (status === "dismissed") return "Not adopted";
   return "Awaiting decision";
 }
 
 export function decisionTone(run = {}) {
   const status = adoptionStatus(run);
-  return status === "adopted" ? "adopted" : status === "dismissed" ? "dismissed" : "pending";
+  return status === "adopted" ? "adopted"
+    : status === "partially_adopted" ? "partially_adopted"
+    : status === "dismissed" ? "dismissed" : "pending";
 }
 
 export function adoptionTarget(task, field) {
@@ -59,6 +65,7 @@ export function reviewText(review) {
 
 export function resultStatusText(detail = {}) {
   if (detail.decision_status === "adopted") return "Adopted";
+  if (detail.decision_status === "partially_adopted") return "Partially adopted";
   if (detail.decision_status === "dismissed") return "Not adopted";
   if (detail.structured_result) return "Result parsed · awaiting decision";
   if (detail.legacy) return "Legacy run · read-only";

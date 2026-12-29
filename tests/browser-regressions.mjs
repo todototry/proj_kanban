@@ -62,12 +62,12 @@ test("Relationship history renders frozen names, moved children and explicit top
     { field_name: "parent_id", origin_state: "older-parent-id", new_state: "" },
   ]);
   const table = historyTable(rows);
-  equal(table.querySelectorAll("thead th").length, 4);
+  equal(table.querySelectorAll("thead th").length, 5);
   equal(table.querySelectorAll("tbody tr").length, 3);
   const cells = [...table.querySelectorAll("tbody tr")].map(tr => [...tr.children].map(td => td.textContent));
-  equal(cells.find(row => row[1] === "Parent" && row[2] !== "older-parent-id").slice(2), ["Original parent (a)", "Top-level task"]);
+  equal(cells.find(row => row[1] === "Parent" && row[3] !== "older-parent-id").slice(3), ["Original parent (a)", "Top-level task"]);
   assert(cells.find(row => row[1].startsWith("Subtask moved out"))[1].includes("Child <script>never execute</script> (c)"), "Parent history names the child at the time");
-  equal(cells.find(row => row[2] === "older-parent-id").slice(2), ["older-parent-id", "Top-level task"]);
+  equal(cells.find(row => row[3] === "older-parent-id").slice(3), ["older-parent-id", "Top-level task"]);
   assert(!table.querySelector("script"), "Titles are rendered as literal text, not markup");
 });
 test("Every stage uses label-only card checks while preserving full previews and states", () => {
@@ -304,6 +304,20 @@ test("Board cards expose existing agent runs while launch controls stay in Today
   equal(todayWithoutRun.querySelector('[data-action="agent"]').textContent, "Launch agent");
   assert(!todayWithoutRun.querySelector('[data-action="agent-new"]'), "Today needs history before showing a repeat-run shortcut");
   assert(todayWithRun.querySelector('[data-action="agent-new"]'), "Today keeps the new-run shortcut");
+  const historyButton = todayWithRun.querySelector('[data-action="agent-history"]');
+  assert(historyButton, "Today card exposes History & runs beside Launch agent");
+  assert(historyButton.textContent.includes("History") && historyButton.textContent.includes("2"), "History button shows run count");
+  assert(historyButton.getAttribute("aria-label").includes("History & runs for Agent visible") && historyButton.title.includes("2 runs"), "History button accessibility label missing");
+  assert(todayWithoutRun.querySelector('[data-action="agent-history"]').querySelector(".agent-history-count").textContent === "0", "No-run card shows a zero badge");
+  const historyHost = el("div"), historyToday = el("div"), historyPanel = el("section");
+  historyPanel.append(historyToday);
+  const historyClicks = [];
+  const historyBoard = createBoard({ board: historyHost, todayList: historyToday, todayPanel: historyPanel, onOpen() {}, onMenu() {}, onDrop() {}, onAdd() {}, onError() {}, onAgentHistory: (id) => historyClicks.push(id), runFor: (id) => id === "agent-visible" ? { ...run, pendingCount: 1 } : null });
+  historyBoard.render({ project: { id: "agent-history-wiring", tasks: [task], plate: { closed: false, entries: [{ task_id: "agent-visible", active: true }] } }, rules, filters: {}, showBacklog: false, showArchived: false, mobileStatus: "in_progress" });
+  const wiredHistory = historyHost.querySelector('.card[data-task-id="agent-visible"] [data-action="agent-history"]');
+  assert(wiredHistory && wiredHistory.title.includes("1 pending"), "History button should mention pending review count");
+  wiredHistory.click();
+  equal(historyClicks, ["agent-visible"]);
   const host = el("div"), today = el("div"), panel = el("section");
   panel.append(today);
   const local = createBoard({ board: host, todayList: today, todayPanel: panel, onOpen() {}, onMenu() {}, onDrop() {}, onAdd() {}, onError() {}, runFor: (id) => id === "agent-visible" ? run : null });
@@ -2941,6 +2955,67 @@ test("Real UI: deliver and reopen a subtask without cascading, then explicitly d
     frame?.remove(); if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
     if (previousProject == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", previousProject);
     if (previousView == null) localStorage.removeItem("proj_kanban_view"); else localStorage.setItem("proj_kanban_view", previousView);
+  }
+});
+
+test("Task detail shows adopted artifacts and artifact popover actions/source run", async () => {
+  const originalTasks = structuredClone(store.state.projects[0].tasks);
+  try {
+    const task = store.state.projects[0].tasks.find((item) => item.id === "a");
+    task.artifacts = [
+      { id: "artifact_run-9_0", kind: "benchmark", subtype: "failure_rate", label: "Benchmark run",
+        location: "https://example.com/bench.json", summary: "Failure rate dropped", metrics: [{ name: "failure_rate", value: 0, unit: "ratio" }],
+        tags: ["nightly"], attrs: { env: "test" }, raw_kind: null, run_id: "run-9", template_id: "start-development",
+        adopted_at: "2026-12-29T10:00:00Z", source: "agent_result" },
+      { id: "artifact_run-9_1", kind: "other", subtype: "", label: "Mystery artifact",
+        location: "4a91c2e", summary: "", metrics: [], tags: [], attrs: {}, raw_kind: "screenshot", run_id: "run-9",
+        template_id: "start-development", adopted_at: "2026-12-29T10:00:00Z", source: "agent_result" },
+    ];
+    await detail.open("a");
+    const section = document.querySelector(".detail-artifacts");
+    assert(section && section.textContent.includes("Artifacts / Evidence (2)"), "Task detail artifacts section/count missing");
+    assert(section.textContent.includes("benchmark / failure_rate") && section.textContent.includes("Benchmark run") && section.textContent.includes("failure_rate = 0 ratio"), "artifact card content missing");
+    assert(section.textContent.includes("run: run-9") && section.textContent.includes("source: agent_result"), "artifact card provenance missing");
+    const originalClipboard = navigator.clipboard;
+    let copied = null;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value) => { copied = value; } } });
+    try {
+      section.querySelector('[data-artifact-id="artifact_run-9_0"]').click();
+      const pop = document.querySelector("dialog.artifact-popover");
+      assert(pop && pop.open, "artifact detail popover did not open");
+      for (const value of ["benchmark / failure_rate", "Benchmark run", "Failure rate dropped", "https://example.com/bench.json", "failure_rate = 0 ratio", "run-9", "start-development", "agent_result"]) {
+        assert(pop.textContent.includes(value), `artifact popover missing: ${value}`);
+      }
+      assert(pop.querySelector("[data-artifact-open-link]"), "https location should show Open link");
+      pop.querySelector("[data-artifact-copy]").click();
+      await pause(30);
+      assert(copied === "https://example.com/bench.json", "Copy location did not copy the location text");
+      assert(pop.querySelector("[data-artifact-copy]").textContent === "Copied", "Copy location feedback missing");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      assert(!document.querySelector("dialog.artifact-popover"), "Escape should close artifact popover");
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    }
+    section.querySelector('[data-artifact-id="artifact_run-9_1"]').click();
+    const popover = document.querySelector("dialog.artifact-popover");
+    assert(popover.textContent.includes("other") && popover.textContent.includes("raw: screenshot"), "raw_kind provenance missing for other artifact");
+    assert(!popover.querySelector("[data-artifact-open-link]"), "non-URL location must not show Open link");
+    let opened = null;
+    const listener = (event) => { opened = event.detail; };
+    document.addEventListener("kanban:open-agent-run", listener, { once: true });
+    popover.querySelector("[data-artifact-open-run]").click();
+    await pause(60);
+    assert(opened && opened.runId === "run-9" && opened.focusArtifact === "artifact_run-9_1" && opened.view === "review", "Open source run event wrong");
+    assert(!document.querySelector("dialog.artifact-popover"), "popover should close after Open source run");
+    // Direct card run link also opens source run review.
+    let linked = null;
+    document.addEventListener("kanban:open-agent-run", (event) => { linked = event.detail; }, { once: true });
+    section.querySelector('[data-artifact-id="artifact_run-9_1"] [data-artifact-run]').click();
+    await pause(60);
+    assert(linked && linked.runId === "run-9" && linked.focusArtifact === "artifact_run-9_1", "card run link wrong");
+  } finally {
+    store.state.projects[0].tasks = originalTasks;
+    await detail.close();
   }
 });
 

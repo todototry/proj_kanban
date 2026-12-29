@@ -121,13 +121,20 @@ export function cardView(task, { today = false, planned = false, rules, parent =
       type: "button", class: "agent-new", "data-action": "agent-new",
       title: "Launch another agent run", "aria-label": `Launch another agent run for ${task.title}`,
     }, [icon("play", 12)]));
+    const runCount = agentRun?.runCount || 0;
+    const pendingCount = agentRun?.pendingCount || 0;
+    const historyTitle = `History & runs for ${task.title} · ${runCount} runs${pendingCount ? ` · ${pendingCount} pending` : ""}`;
+    footer.append(el("button", {
+      type: "button", class: "agent-history", "data-action": "agent-history",
+      title: historyTitle, "aria-label": historyTitle, "aria-expanded": "false",
+    }, [el("span", {}, ["History"]), el("span", { class: "agent-history-count" }, [String(runCount)])]));
   }
   if (planned && !today) footer.append(el("button", { class: "today-mark", type: "button", "data-action": "toggle-today", "aria-pressed": true, "aria-label": `Remove ${task.title} from today`, title: "Planned for today · Click to remove" }, [icon("sun", 11), "Today"]));
   if (footer.childNodes.length) card.append(footer);
   return card;
 }
 
-export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onQuickAdd = async () => {}, onSubtask = () => {}, onToday = () => {}, onBandwidth = () => {}, onMove = () => {}, onDragStart = () => {}, onLocateParent = null, onAgent = () => {}, onNewAgent = () => {}, runFor = () => null }) {
+export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDrop, onAdd, onError, onQuickAdd = async () => {}, onSubtask = () => {}, onToday = () => {}, onBandwidth = () => {}, onMove = () => {}, onDragStart = () => {}, onLocateParent = null, onAgent = () => {}, onNewAgent = () => {}, onAgentHistory = () => {}, runFor = () => null }) {
   let view = null;
   let drag = null;
   let lastPlan = null;
@@ -267,6 +274,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
     else if (["deliver", "reopen"].includes(action?.dataset.action)) Promise.resolve(onMove(id, action.dataset.action === "deliver" ? "delivering" : "in_progress")).catch(onError);
     else if (action?.dataset.action === "agent") Promise.resolve(onAgent(id)).catch(onError);
     else if (action?.dataset.action === "agent-new") Promise.resolve(onNewAgent(id)).catch(onError);
+    else if (action?.dataset.action === "agent-history") Promise.resolve(onAgentHistory(id)).catch(onError);
     else if (action?.dataset.action === "bandwidth") Promise.resolve(onBandwidth(id)).catch(onError);
     else if (action?.dataset.action === "toggle-today") Promise.resolve(onToday(id, !todayTaskIds(view.project).has(id))).catch(onError);
     else if (action?.dataset.action === "children") { expanded.has(id) ? expanded.delete(id) : expanded.add(id); render(view); }

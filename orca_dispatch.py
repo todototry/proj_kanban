@@ -240,8 +240,8 @@ def task_context(state, project_id, task_id):
     if not task:
         raise Refusal("Task no longer exists in the selected project")
     fields = ("id", "title", "description", "alias", "status", "priority", "parent_id", "checks", "attention_action",
-              "attention_note", "deadline", "started_at", "estimate_hours", "ticket_url", "progress")
-    snapshot = {key: task.get(key) for key in fields}
+              "attention_note", "deadline", "started_at", "estimate_hours", "ticket_url", "progress", "artifacts")
+    snapshot = {key: copy.deepcopy(task.get(key)) for key in fields}
     relatives = [t for t in project.get("tasks", []) if t.get("id") == task.get("parent_id") or t.get("parent_id") == task_id]
     family = [{key: t.get(key) for key in ("id", "title", "status", "parent_id", "checks")} for t in relatives]
     return {"project_id": project_id, "project": project.get("name", project_id), "task": snapshot,
@@ -601,6 +601,8 @@ def options_for_task(state, local_config, directory, task_id, runner):
         templates_error = str(exc)
         footer = agent_workflow.DEFAULT_FOOTER
     default_prompt = agent_workflow.compose_prompt(agent_workflow.render_launch_prompt(context, None), footer)
+    recommended_template = next((item["id"] for item in templates if item.get("stage") == task.get("status")), None)
+    recent_artifacts = agent_workflow.recent_artifacts(task, limit=5)
     agents, orca_error = [], None
     try:
         agents = installed_agents(runner)
@@ -629,11 +631,16 @@ def options_for_task(state, local_config, directory, task_id, runner):
         "templates": templates,
         "templates_error": templates_error,
         "task_snapshot": agent_workflow.render_task_snapshot(context),
+        "task_status": task.get("status"),
+        "template_recommendation": recommended_template,
+        "recent_artifacts": recent_artifacts,
         "prompt_footer": footer,
         "default_prompt": default_prompt,
         "result_schema": agent_workflow.RESULT_SCHEMA,
         "fields": list(agent_workflow.TARGET_FIELDS),
         "field_guidance": dict(agent_results.FIELD_GUIDANCE),
+        "artifact_kinds": list(agent_workflow.ARTIFACT_KINDS),
+        "stages": list(agent_workflow.STAGES),
         "targets": targets,
         "selected_target": selected_target,
         "target_selection": target_selection,
@@ -724,7 +731,11 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
             "context": context, "context_hash": digest(context), "config_hash": digest(config),
             "source": "board", "target": target, "agent": agent,
             "template_id": template_id, "template_label": template_label,
-            "template_target_field": template.get("target_field") if template else None,
+            "template_stage": template.get("stage") if template else None,
+            "template_objective": template.get("objective") if template else None,
+            "template_target_field": (template.get("target_fields") or [None])[0] if template else None,
+            "target_fields": list(template.get("target_fields") or []) if template else [],
+            "expected_artifacts": list(template.get("expected_artifacts") or []) if template else [],
             "branch": branch, "worktree_name": worktree_name, "worktree_state": worktree_state,
             "worktree_path": worktree_path, "worktree_backend": "git",
             "base_ref": base_ref, "base_commit": base_commit, "language": "zh-CN",
@@ -855,7 +866,8 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
                "state": "reserved", "created_at": timestamp(), "updated_at": timestamp(), "target": target,
                "context_hash": plan["context_hash"], "receipts": []}
         for key in ("prompt", "prompt_body", "prompt_footer", "prompt_hash", "input_hash", "template_id", "template_label",
-                    "template_target_field", "base_ref", "base_commit", "result_schema"):
+                    "template_stage", "template_objective", "template_target_field", "target_fields", "expected_artifacts",
+                    "base_ref", "base_commit", "result_schema"):
             if plan.get(key) is not None:
                 run[key] = plan[key]
         run["dispatch_core"] = plan.get("dispatch_core")
@@ -954,13 +966,21 @@ def public_run(run):
             "agent_handle", "agent_kind", "prompt_outcome", "error", "final_message",
             "final_state", "result_collected_at", "phase", "prompt", "prompt_body", "prompt_footer", "prompt_mode", "prompt_hash", "input_hash",
             "operation_type", "source_run_id", "round_goal", "focus_fields", "task_stage",
-            "template_id", "template_label", "template_target_field", "agent_model", "agent_effort",
+            "template_id", "template_label", "template_stage", "template_objective", "template_target_field",
+            "target_fields", "expected_artifacts", "agent_model", "agent_effort",
             "base_ref", "base_commit", "decision", "result_schema", "dispatch_core")
     result = {key: run.get(key) for key in keys if run.get(key) is not None}
     result["state"] = run.get("state", "unknown")
     for key in ("agent_model", "agent_effort", "template_id", "template_label",
-                "template_target_field", "base_ref", "base_commit", "prompt_footer"):
+                "template_stage", "template_objective", "template_target_field", "base_ref", "base_commit", "prompt_footer"):
         result.setdefault(key, run.get(key))
+    result["target_fields"] = list(run.get("target_fields") or run.get("focus_fields") or [])
+    result["expected_artifacts"] = list(run.get("expected_artifacts") or [])
+    result["result_schema"] = run.get("result_schema") if run.get("result_schema") is not None else None
+    decision = agent_results.normalize_decision(run.get("decision"))
+    result["decision"] = decision
+    result["decision_status"] = decision.get("status") if decision else "pending"
+    result["adopted_fields"] = agent_results.decision_adopted_fields(decision)
     return result
 
 
@@ -1028,19 +1048,55 @@ def list_runs(directory, runner=None, project_id=None, task_id=None, include_liv
         item = public_run(run)
         sid = _session_id(run.get("agent_handle"))
         agent = live_index.get(sid) if sid else None
+        candidate_message = None
         if agent:
             item.update({
                 "live_state": agent.get("state"),
                 "live_title": agent.get("title"),
                 "live_updated_at": agent.get("updatedAt"),
-                "last_message": agent.get("lastAssistantMessage"),
             })
             if (agent.get("state") in {"done", "failed"} and isinstance(agent.get("lastAssistantMessage"), str)
                     and agent["lastAssistantMessage"].strip() and not run.get("final_message")):
                 remembered.append((run.get("id"), agent["lastAssistantMessage"], agent.get("state")))
+                candidate_message = agent["lastAssistantMessage"]
         elif run.get("final_message"):
-            item["last_message"] = run.get("final_message")
             item["live_state"] = run.get("final_state")
+        if not candidate_message and isinstance(run.get("final_message"), str):
+            candidate_message = run.get("final_message")
+        parsed = None
+        state_for_parse = (agent.get("state") if agent else None) or (run.get("final_state") if run.get("final_state") == "done" else None)
+        if state_for_parse == "done" and candidate_message:
+            parsed, _issue = agent_results.parse_result(candidate_message, "done")
+        item["result_parsed"] = parsed is not None
+        item["result_schema"] = (parsed.get("schema") if parsed else None) or run.get("result_schema") or (item.get("decision") or {}).get("schema")
+        decision = item.get("decision") or {}
+        fields_map = decision.get("fields") if isinstance(decision.get("fields"), dict) else {}
+        artifacts_map = decision.get("artifacts") if isinstance(decision.get("artifacts"), dict) else {}
+        if parsed:
+            fallback_fields = len(parsed.get("field_proposals") or [])
+            fallback_artifacts = len(parsed.get("artifacts") or [])
+        else:
+            fallback_fields = 0
+            fallback_artifacts = 0
+        item["fields_total"] = len(fields_map) if fields_map else fallback_fields
+        item["artifacts_total"] = len(artifacts_map) if artifacts_map else fallback_artifacts
+        item["fields_adopted"] = sum(1 for entry in fields_map.values() if isinstance(entry, dict) and entry.get("status") == "adopted")
+        item["fields_conflict"] = sum(1 for entry in fields_map.values() if isinstance(entry, dict) and entry.get("status") == "conflict")
+        item["artifacts_adopted"] = sum(1 for entry in artifacts_map.values() if isinstance(entry, dict) and entry.get("status") == "adopted")
+        item["fieldsAdopted"] = item["fields_adopted"]
+        item["fieldsTotal"] = item["fields_total"]
+        item["artifactsAdopted"] = item["artifacts_adopted"]
+        item["artifactsTotal"] = item["artifacts_total"]
+        kinds = []
+        if parsed:
+            for artifact in parsed.get("artifacts") or []:
+                if artifact.get("kind") and artifact["kind"] not in kinds:
+                    kinds.append(artifact["kind"])
+        item["artifact_kinds"] = kinds
+        item.pop("final_message", None)
+        item.pop("last_message", None)
+        item.pop("prompt", None)
+        item.pop("prompt_body", None)
         item["active"] = (run.get("state") in {"reserved", "worktree_created", "unknown"}
                           or (run.get("state") == "launched" and item.get("live_state") == "working"))
         if orca_error and run.get("state") == "launched" and not agent:
@@ -1127,14 +1183,20 @@ def get_run_detail(directory, run_id, runner):
                         or (run.get("state") == "launched" and live.get("state") == "working"))
     state = live.get("state") if live["available"] and live.get("state") is not None else run.get("final_state")
     result, issue = parse_run_result(directory, run, detail.get("final_message"), state)
-    detail["structured_result"] = result
+    structured = copy.deepcopy(result) if result else None
+    if structured:
+        for index, artifact in enumerate(structured.get("artifacts") or []):
+            if isinstance(artifact, dict):
+                artifact["index"] = index
+    detail["structured_result"] = structured
     detail["result_issue"] = issue
     detail["result_hash"] = agent_results.result_digest(result) if result else None
     detail["result_parsed"] = result is not None
-    decision = run.get("decision") if isinstance(run.get("decision"), dict) else None
+    detail["result_schema"] = (result.get("schema") if result else None) or detail.get("result_schema")
+    decision = agent_results.normalize_decision(run.get("decision"))
     detail["decision"] = decision
     detail["decision_status"] = (decision or {}).get("status") or "pending"
-    detail["adopted_fields"] = [(decision or {}).get("field")] if detail["decision_status"] == "adopted" and (decision or {}).get("field") else []
+    detail["adopted_fields"] = agent_results.decision_adopted_fields(decision)
     detail["result_adoptable"] = result is not None and detail["decision_status"] == "pending"
     detail["legacy"] = run.get("dispatch_core") != 3
     changes = run_changes(directory, run, runner)
@@ -1157,7 +1219,8 @@ def frozen_run_metadata(directory, run):
         if not isinstance(plan, dict) or envelope.get("hash") != digest(plan):
             return {}
         values = {"task_stage": plan.get("context", {}).get("task", {}).get("status")}
-        for key in ("template_id", "template_label", "template_target_field", "base_ref", "base_commit", "result_schema", "prompt_footer"):
+        for key in ("template_id", "template_label", "template_stage", "template_objective", "template_target_field",
+                    "target_fields", "expected_artifacts", "base_ref", "base_commit", "result_schema", "prompt_footer"):
             if plan.get(key) is not None:
                 values[key] = plan.get(key)
         agent = plan.get("agent") if isinstance(plan.get("agent"), dict) else {}
@@ -1190,9 +1253,9 @@ def _load_plan(directory, run):
 
 
 def parse_run_result(directory, run, message=None, state=None):
-    """Parse the run's final kanban.result.v1 and add launch-time before text."""
+    """Parse the run's final kanban.result.v2/v1 and add launch-time before text."""
     if run.get("dispatch_core", 0) != 3:
-        return None, "Legacy run output is read-only and not adoptable. Start a new run for kanban.result.v1 adoption."
+        return None, "Legacy run output is read-only and not adoptable. Start a new run for result adoption."
     plan, plan_issue = _load_plan(directory, run)
     if plan_issue:
         return None, plan_issue
@@ -1202,7 +1265,14 @@ def parse_run_result(directory, run, message=None, state=None):
     if result is None:
         return None, issue
     launch_task = (plan or {}).get("context", {}).get("task") or {}
-    result = {**result, "before": agent_results.field_value(launch_task, result["target_field"])}
+    proposals = []
+    for proposal in result.get("field_proposals", []):
+        enriched = copy.deepcopy(proposal)
+        enriched["before"] = agent_results.field_value(launch_task, enriched["field"])
+        proposals.append(enriched)
+    result = {**result, "field_proposals": proposals}
+    if result.get("schema") == agent_results.LEGACY_RESULT_SCHEMA and proposals:
+        result["before"] = proposals[0]["before"]
     return result, None
 
 
