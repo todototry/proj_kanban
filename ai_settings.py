@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import re
+import threading
 import tempfile
 import uuid
 from datetime import datetime
@@ -19,6 +20,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 CONFIG_PATH = Path(os.environ.get("KANBAN_AI_CONFIG") or (Path.home() / ".config" / "proj-kanban" / "ai.json"))
+CONFIG_LOCK = threading.RLock()
 AUTH_ENV = "KANBAN_AI_API_KEY"
 PROTOCOLS = ("anthropic", "openai_responses", "openai_chat")
 PROTOCOL_LABELS = {
@@ -34,7 +36,7 @@ ALIASES_MAX = 100
 ALIAS_NAME_MAX = 40
 ALIAS_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ENDPOINT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,64}$")
-DEFAULT_MODEL_ALIASES = {
+LEGACY_MODEL_ALIASES = {
     "claude": "claude-sonnet-4-20250514",
     "sonnet": "claude-sonnet-4-20250514",
     "opus": "claude-opus-4-1",
@@ -43,6 +45,14 @@ DEFAULT_MODEL_ALIASES = {
     "gemini": "gemini-2.5-pro",
     "deepseek": "deepseek-chat",
     "qwen": "qwen2.5-32b",
+}
+DEFAULT_MODEL_ALIASES = {
+    "gpt-6.1-sol": "gpt-6.1-sol",
+    "gpt-6.2-sol": "gpt-6.2-sol",
+    "gpt-6.3-sol": "gpt-6.3-sol",
+    "gpt-6.1-luna": "gpt-6.1-luna",
+    **LEGACY_MODEL_ALIASES,
+    "deepseek": "deepseek-v4.1-flash",
 }
 
 
@@ -223,7 +233,7 @@ def normalize_document(data) -> dict:
         return {
             "version": 2,
             "default_endpoint_id": "ep_default",
-            "model_aliases": dict(DEFAULT_MODEL_ALIASES),
+            "model_aliases": dict(LEGACY_MODEL_ALIASES),
             "endpoints": [endpoint],
             "_last_test": {"ep_default": last_test},
         }
@@ -242,6 +252,9 @@ def _normalize_with_tests(data) -> dict:
     version = data.get("version") if isinstance(data, dict) else None
     if version in (1, None) and isinstance(data, dict) and {"protocol", "base_url", "model"} <= set(data):
         return normalize_document(data)
+    # Documents written before alias presets existed must retain their implicit mapping.
+    if isinstance(data, dict) and "model_aliases" not in data:
+        data = {**data, "model_aliases": dict(LEGACY_MODEL_ALIASES)}
     tests = {}
     cleaned = data
     if isinstance(data, dict):
@@ -363,6 +376,11 @@ def load_document() -> dict | None:
 
 
 def save_configuration(payload: dict) -> dict:
+    with CONFIG_LOCK:
+        return _save_configuration(payload)
+
+
+def _save_configuration(payload: dict) -> dict:
     """Validate and atomically replace the whole private configuration."""
     if not isinstance(payload, dict):
         raise ValueError("AI settings must be a JSON object.")
@@ -382,6 +400,12 @@ def save_configuration(payload: dict) -> dict:
         previous = _read_document()
     except ValueError:
         previous = None
+    _preserve_tests(candidate, previous)
+    _atomic_write(candidate)
+    return candidate
+
+
+def _preserve_tests(candidate: dict, previous: dict | None) -> None:
     previous_by_id = {item["id"]: item for item in (previous or {}).get("endpoints", [])}
     previous_aliases = (previous or {}).get("model_aliases", {})
     for endpoint in candidate["endpoints"]:
@@ -393,11 +417,14 @@ def save_configuration(payload: dict) -> dict:
             except ValueError:
                 same = False
         endpoint["last_test"] = old.get("last_test") if same else None
-    _atomic_write(candidate)
-    return candidate
 
 
-def record_endpoint_test(endpoint_id: str | None, candidate: dict, ok: bool, message: str | None = None) -> dict | None:
+def record_endpoint_test(endpoint_id: str | None, candidate: dict, ok: bool, message: str | None = None, *, tested_profile: dict | None = None) -> dict | None:
+    with CONFIG_LOCK:
+        return _record_endpoint_test(endpoint_id, candidate, ok, message, tested_profile=tested_profile)
+
+
+def _record_endpoint_test(endpoint_id: str | None, candidate: dict, ok: bool, message: str | None = None, *, tested_profile: dict | None = None) -> dict | None:
     """Record a test only when the candidate matches a saved endpoint."""
     if not endpoint_id:
         return None
@@ -411,6 +438,9 @@ def record_endpoint_test(endpoint_id: str | None, candidate: dict, ok: bool, mes
     normalized = normalize_endpoint(candidate, existing_id=endpoint_id)
     if any(stored.get(key) != normalized.get(key) for key in ("protocol", "base_url", "model")):
         return None
+    # Recheck the resolved model after the request: aliases may change in another tab.
+    if tested_profile is not None and profile_for_endpoint(stored, document.get("model_aliases", {})) != tested_profile:
+        return None
     entry = {"ok": bool(ok), "at": now_iso()}
     if not ok and isinstance(message, str) and message.strip():
         entry["message"] = message.strip()[:300]
@@ -419,15 +449,129 @@ def record_endpoint_test(endpoint_id: str | None, candidate: dict, ok: bool, mes
     return entry
 
 
+def add_custom_model_alias(model: str, aliases: dict, *, reserved_names=()) -> None:
+    """Add one discoverable alias without changing existing names or targets."""
+    if model.startswith("@") or model in aliases.values():
+        return
+    base = re.sub(r"[^A-Za-z0-9._-]+", "-", model).strip("._-")[:ALIAS_NAME_MAX] or "model"
+    name = base
+    counter = 2
+    while name in aliases or name in reserved_names:
+        suffix = f"-{counter}"
+        name = base[:ALIAS_NAME_MAX - len(suffix)] + suffix
+        counter += 1
+    aliases[name] = model
+
+
+def prepare_endpoint_save(payload: dict) -> dict:
+    """Prepare a scoped endpoint operation; no private configuration writes yet."""
+    if not isinstance(payload, dict) or set(payload) - {"endpoint_id", "endpoint", "model_aliases"}:
+        raise ValueError("Provide endpoint_id, endpoint and model_aliases only.")
+    raw = payload.get("endpoint")
+    if not isinstance(raw, dict) or set(raw) != {"name", "protocol", "base_url", "model"}:
+        raise ValueError("Provide a complete endpoint with name, protocol, base_url and model only.")
+    with CONFIG_LOCK:
+        previous = _read_document()
+        target = resolve_test_target(payload)
+        endpoint = target["candidate"]
+        aliases = dict((previous or {}).get("model_aliases", DEFAULT_MODEL_ALIASES))
+        if endpoint["model"].startswith("@"):
+            name = endpoint["model"][1:]
+            aliases[name] = target["profile"]["model"]
+        else:
+            draft_aliases = normalize_aliases(payload["model_aliases"]) if "model_aliases" in payload else {}
+            reserved = {name for name, model in draft_aliases.items() if name not in aliases and model != endpoint["model"]}
+            add_custom_model_alias(endpoint["model"], aliases, reserved_names=reserved)
+        endpoints = [
+            {key: item[key] for key in ("id", "name", "protocol", "base_url", "model")}
+            for item in (previous or {}).get("endpoints", []) if item["id"] != endpoint["id"]
+        ]
+        # Keep the original row position when editing an existing endpoint.
+        index = next((index for index, item in enumerate((previous or {}).get("endpoints", [])) if item["id"] == endpoint["id"]), len(endpoints))
+        endpoints.insert(index, endpoint)
+        document = normalize_document({
+            "version": 2, "endpoints": endpoints, "model_aliases": aliases,
+            "default_endpoint_id": (previous or {}).get("default_endpoint_id") or endpoint["id"],
+        })
+        _preserve_tests(document, previous)
+        return {"previous": previous, "document": document, "candidate": endpoint, "profile": target["profile"]}
+
+
+def commit_endpoint_save(prepared: dict) -> dict:
+    """Atomically save only the prepared endpoint, refusing concurrent configuration changes."""
+    with CONFIG_LOCK:
+        if _read_document() != prepared["previous"]:
+            raise ValueError("AI settings changed during this operation. Refresh and try again; nothing was saved.")
+        document = prepared["document"]
+        endpoint = endpoint_by_id(document, prepared["candidate"]["id"])
+        endpoint["last_test"] = {"ok": True, "at": now_iso()}
+        _atomic_write(document)
+        return endpoint
+
+
+def apply_settings_action(payload: dict) -> None:
+    """Apply one explicit management action, never an endpoint connection edit."""
+    if not isinstance(payload, dict):
+        raise ValueError("Provide one AI settings action.")
+    action = payload.get("action")
+    allowed = {
+        "set_default": {"action", "endpoint_id"},
+        "delete_endpoint": {"action", "endpoint_id"},
+        "save_alias": {"action", "name", "target", "original_name", "expected_target"},
+        "delete_alias": {"action", "name", "expected_target"},
+    }
+    if not isinstance(action, str) or action not in allowed or set(payload) - allowed[action]:
+        raise ValueError("Choose one supported AI settings action with its fields only.")
+    with CONFIG_LOCK:
+        previous = _read_document()
+        endpoints = [{key: item[key] for key in ("id", "name", "protocol", "base_url", "model")} for item in (previous or {}).get("endpoints", [])]
+        aliases = dict((previous or {}).get("model_aliases", DEFAULT_MODEL_ALIASES))
+        default_id = (previous or {}).get("default_endpoint_id")
+        if action in {"set_default", "delete_endpoint"}:
+            endpoint_id = payload.get("endpoint_id")
+            if not isinstance(endpoint_id, str) or endpoint_by_id(previous, endpoint_id) is None:
+                raise ValueError("That endpoint is no longer saved. Refresh and try again.")
+            if action == "set_default":
+                default_id = endpoint_id
+            else:
+                endpoints = [item for item in endpoints if item["id"] != endpoint_id]
+                if default_id == endpoint_id:
+                    default_id = endpoints[0]["id"] if endpoints else None
+        else:
+            raw_name = payload.get("name")
+            name = next(iter(normalize_aliases({raw_name: payload.get("target") if action == "save_alias" else "placeholder"})))
+            original = payload.get("original_name") if action == "save_alias" else name
+            if original is not None:
+                if not isinstance(original, str) or original not in aliases or payload.get("expected_target") != aliases[original]:
+                    raise ValueError("That model alias changed or was deleted. Refresh and try again; nothing was saved.")
+            if action == "delete_alias":
+                if any(item["model"] == f"@{name}" for item in endpoints):
+                    raise ValueError(f"Model alias @{name} is in use. Change those endpoints first.")
+                del aliases[name]
+            else:
+                if name != original and name in aliases:
+                    raise ValueError(f"Model alias @{name} already exists.")
+                target = normalize_aliases({name: payload.get("target")})[name]
+                if original is not None and original != name:
+                    del aliases[original]
+                    for item in endpoints:
+                        if item["model"] == f"@{original}":
+                            item["model"] = f"@{name}"
+                aliases[name] = target
+        document = normalize_document({"version": 2, "endpoints": endpoints, "model_aliases": aliases, "default_endpoint_id": default_id})
+        _preserve_tests(document, previous)
+        _atomic_write(document)
+
+
 def resolve_test_target(payload: dict | None) -> dict:
     """Resolve POST /api/ai/test body into a profile plus optional record target."""
     if payload is None:
         payload = {}
     if not isinstance(payload, dict):
         raise ValueError("The connection test body must be a JSON object.")
-    unknown = set(payload) - {"endpoint_id", "endpoint"}
+    unknown = set(payload) - {"endpoint_id", "endpoint", "model_aliases"}
     if unknown:
-        raise ValueError("Provide endpoint_id and/or endpoint only.")
+        raise ValueError("Provide endpoint_id, endpoint and/or model_aliases only.")
     endpoint_id = payload.get("endpoint_id")
     candidate_data = payload.get("endpoint")
     document = _read_document()
@@ -446,11 +590,6 @@ def resolve_test_target(payload: dict | None) -> dict:
         } if saved else {"name": "Test candidate", "protocol": "anthropic", "base_url": "http://127.0.0.1:1", "model": "placeholder"})
         merged = {**base, **candidate_data}
         candidate = normalize_endpoint(merged, existing_id=saved["id"] if saved else None)
-        if not saved:
-            # Unsaved candidate still needs a valid alias map when it uses @alias.
-            aliases = (document or {}).get("model_aliases", {})
-            if candidate["model"].startswith("@"):
-                resolve_model(candidate["model"], aliases)
         record_id = saved["id"] if saved else None
     else:
         if saved is None:
@@ -460,8 +599,13 @@ def resolve_test_target(payload: dict | None) -> dict:
         candidate = {key: saved[key] for key in ("id", "name", "protocol", "base_url", "model")}
         record_id = saved["id"]
     aliases = (document or {}).get("model_aliases", {})
+    if "model_aliases" in payload:
+        if not isinstance(payload["model_aliases"], dict):
+            raise ValueError("Model aliases must be a JSON object mapping alias names to model IDs.")
+        aliases = normalize_aliases(payload["model_aliases"])
     profile = profile_for_endpoint(candidate, aliases)
     matches_saved = bool(saved) and all(saved.get(key) == candidate.get(key) for key in ("protocol", "base_url", "model"))
+    matches_saved = matches_saved and profile_for_endpoint(saved, (document or {}).get("model_aliases", {})) == profile
     return {
         "profile": profile,
         "candidate": candidate,
@@ -501,7 +645,7 @@ def public_settings() -> dict:
             "configured": False,
             "default_endpoint_id": None,
             "endpoints": [],
-            "model_aliases": {},
+            "model_aliases": dict(DEFAULT_MODEL_ALIASES),
             "auth_configured": auth_configured(),
             "auth_env": AUTH_ENV,
             "config_error": error,

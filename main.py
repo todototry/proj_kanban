@@ -1712,22 +1712,37 @@ async def await_ai_request(request: Request, coroutine):
                 pass
 
 
+@app.post("/api/ai/settings/action")
+def ai_settings_action(request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    try:
+        ai_settings.apply_settings_action(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": str(exc)}) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail={"code": "save_failed", "message": "The change could not be saved. Your input is still here; retry saving."}) from exc
+    return ai_projection()
+
+
 @app.post("/api/ai/test")
 async def ai_test_connection(request: Request, body: dict | None = Body(default=None)) -> dict:
     require_ai_request(request)
     if body is not None and not isinstance(body, dict):
         raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "The connection test body must be a JSON object."})
     if isinstance(body, dict):
-        unknown = set(body) - {"endpoint_id", "endpoint"}
+        unknown = set(body) - {"endpoint_id", "endpoint", "model_aliases", "save_endpoint"}
         if unknown:
-            raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Provide endpoint_id and/or endpoint only. Keys stay in CC Switch and are not accepted here."})
+            raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Provide endpoint_id, endpoint and/or model_aliases only. Keys stay in CC Switch and are not accepted here."})
         candidate = body.get("endpoint")
         if candidate is not None and not isinstance(candidate, dict):
             raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "The endpoint candidate must be a JSON object."})
         if isinstance(candidate, dict) and set(candidate) - {"name", "protocol", "base_url", "model"}:
             raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Endpoint candidates accept name, protocol, base_url and model only."})
     try:
-        return await await_ai_request(request, AI_SERVICE.test_connection(body))
+        result = await await_ai_request(request, AI_SERVICE.test_connection(body))
+        if body and body.get("save_endpoint") is True:
+            result["settings"] = ai_projection()
+        return result
     except task_enrichment.AiError as exc:
         raise ai_failure(exc) from exc
 

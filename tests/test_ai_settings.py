@@ -166,6 +166,33 @@ class AiSettingsTests(unittest.IsolatedAsyncioTestCase):
         # Exposing the alias is enough; full model ID still appears only in the alias map, not as endpoint model.
         self.assertEqual(projected["endpoints"][0]["model"], "@sonnet")
 
+    def test_new_configuration_offers_model_presets_without_writing_or_overriding_saved_aliases(self):
+        presets = ai_settings.public_settings()["model_aliases"]
+        self.assertEqual(next(iter(presets)), "gpt-6.1-sol")
+        for model in ("gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-sol", "gpt-6.1-luna"):
+            self.assertEqual(presets[model], model)
+        self.assertEqual(presets["deepseek"], "deepseek-v4.1-flash")
+        self.assertFalse(ai_settings.CONFIG_PATH.exists())
+        presets["deepseek"] = "edited-draft"
+        self.assertEqual(ai_settings.DEFAULT_MODEL_ALIASES["deepseek"], "deepseek-v4.1-flash")
+
+        for aliases in ({}, {"deepseek": "existing-model", "custom": "custom-model"}):
+            with self.subTest(aliases=aliases):
+                ai_settings.save_configuration(self.configuration(model_aliases=aliases))
+                before = ai_settings.CONFIG_PATH.read_bytes()
+                self.assertEqual(ai_settings.public_settings()["model_aliases"], aliases)
+                self.assertEqual(ai_settings.CONFIG_PATH.read_bytes(), before)
+
+        # Old files with implicit presets keep their original resolved model, without migration writes.
+        for legacy in [
+            {"version": 1, **{key: value for key, value in self.endpoint(model="@deepseek").items() if key in ("protocol", "base_url", "model")}},
+            {"version": 2, "default_endpoint_id": "ep_local", "endpoints": [self.endpoint(model="@deepseek")]},
+        ]:
+            ai_settings.CONFIG_PATH.write_text(json.dumps(legacy), encoding="utf-8")
+            before = ai_settings.CONFIG_PATH.read_bytes()
+            self.assertEqual(ai_settings.load_active_profile()["model"], "deepseek-chat")
+            self.assertEqual(ai_settings.CONFIG_PATH.read_bytes(), before)
+
     def test_default_endpoint_must_exist_and_legacy_profile_migrates(self):
         with self.assertRaises(ValueError):
             ai_settings.save_configuration(self.configuration(
@@ -305,6 +332,117 @@ class AiSettingsTests(unittest.IsolatedAsyncioTestCase):
             failed = await client.post("/api/ai/test", json=candidate)
             self.assertEqual(failed.status_code, 502)
             self.assertEqual(failed.json()["detail"], {"code": "upstream_auth", "message": "The local proxy rejected authentication."})
+
+    async def test_scoped_endpoint_save_adds_custom_alias_without_saving_other_drafts(self):
+        class FakeLlm:
+            async def complete_json_text(self, *args, **kwargs):
+                return {"status": "ok"}
+
+        main.AI_SERVICE = task_enrichment.EnrichmentService(client=FakeLlm())
+        ai_settings.save_configuration(self.configuration(model_aliases={"custom-model": "existing-target", "other": "old-target"}))
+        async with self.client() as client:
+            response = await client.post("/api/ai/test", json={
+                "save_endpoint": True,
+                "endpoint": {key: value for key, value in self.endpoint(id="unused", name="New", model="custom-model").items() if key != "id"},
+                "model_aliases": {"other": "unsubmitted-draft", "new-alias": "another-draft"},
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            saved = response.json()["settings"]
+            self.assertEqual(len(saved["endpoints"]), 2)
+            self.assertEqual(saved["default_endpoint_id"], "ep_local")
+            self.assertEqual(saved["endpoints"][0]["name"], "CC Switch")
+            self.assertEqual(saved["model_aliases"], {"custom-model": "existing-target", "custom-model-2": "custom-model", "other": "old-target"})
+            new_id = saved["endpoints"][1]["id"]
+            self.assertTrue(saved["endpoints"][1]["last_test"]["ok"])
+            response = await client.post("/api/ai/test", json={
+                "save_endpoint": True,
+                "endpoint_id": new_id,
+                "endpoint": {key: value for key, value in self.endpoint(name="Renamed", model="custom-model").items() if key != "id"},
+                "model_aliases": {},
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(len(response.json()["settings"]["endpoints"]), 2)
+            self.assertEqual(response.json()["settings"]["model_aliases"], saved["model_aliases"])
+
+            before = ai_settings.CONFIG_PATH.read_bytes()
+            for body in [
+                {"endpoint_id": "ep_deleted", "endpoint": {key: value for key, value in self.endpoint().items() if key != "id"}},
+                {"endpoint": {key: value for key, value in self.endpoint(base_url="http://example.com:6553").items() if key != "id"}},
+                {"endpoint": {key: value for key, value in self.endpoint().items() if key != "id"}, "api_key": "secret"},
+            ]:
+                response = await client.post("/api/ai/test", json={**body, "save_endpoint": True})
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertEqual(ai_settings.CONFIG_PATH.read_bytes(), before)
+            denied = await client.post("/api/ai/settings/action", json={}, headers={"Origin": "http://evil.example"})
+            self.assertEqual(denied.status_code, 403)
+        self.assertFalse(main.BACKUP_DIR.exists())
+
+    async def test_settings_actions_save_independently_preserve_tests_and_reject_stale_aliases(self):
+        config = self.configuration(
+            endpoints=[self.endpoint(model="@local"), self.endpoint(id="ep_second", name="Second")],
+            model_aliases={"local": "original-model"},
+        )
+        ai_settings.save_configuration(config)
+        ai_settings.record_endpoint_test("ep_local", config["endpoints"][0], True)
+        main_before = main.DATA_PATH.read_bytes()
+        async with self.client() as client:
+            async def action(payload, status=200):
+                response = await client.post("/api/ai/settings/action", json=payload)
+                self.assertEqual(response.status_code, status, response.text)
+                return response.json()
+
+            saved = await action({"action": "set_default", "endpoint_id": "ep_second"})
+            self.assertEqual(saved["default_endpoint_id"], "ep_second")
+            self.assertTrue(saved["endpoints"][0]["last_test"]["ok"])
+            saved = await action({"action": "save_alias", "name": "extra", "target": "extra-model"})
+            self.assertEqual(saved["model_aliases"]["extra"], "extra-model")
+            self.assertTrue(saved["endpoints"][0]["last_test"]["ok"])
+            saved = await action({"action": "save_alias", "original_name": "local", "name": "local", "target": "updated-model", "expected_target": "original-model"})
+            self.assertIsNone(saved["endpoints"][0]["last_test"])
+            self.assertEqual(ai_settings.load_document()["model_aliases"]["local"], "updated-model")
+            before = ai_settings.CONFIG_PATH.read_bytes()
+            for payload in [
+                {"action": "delete_alias", "name": "local", "expected_target": "updated-model"},
+                {"action": "save_alias", "name": "local", "target": "duplicate-model"},
+                {"action": "save_alias", "original_name": "local", "name": "local", "target": "stale-model", "expected_target": "original-model"},
+                {"action": "delete_alias", "name": "extra", "expected_target": "stale-model"},
+                {"action": "set_default", "endpoint_id": "ep_missing"},
+                {"action": "save_alias", "name": "invalid", "target": "@nested"},
+                {"action": "set_default", "endpoint_id": "ep_local", "api_key": "secret"},
+                {"action": "save_endpoint", "endpoint": self.endpoint()},
+            ]:
+                await action(payload, 400)
+                self.assertEqual(ai_settings.CONFIG_PATH.read_bytes(), before)
+            saved = await action({"action": "save_alias", "original_name": "local", "name": "renamed", "target": "updated-model", "expected_target": "updated-model"})
+            self.assertEqual(saved["endpoints"][0]["model"], "@renamed")
+            self.assertNotIn("local", saved["model_aliases"])
+            saved = await action({"action": "delete_alias", "name": "extra", "expected_target": "extra-model"})
+            self.assertNotIn("extra", saved["model_aliases"])
+            saved = await action({"action": "delete_endpoint", "endpoint_id": "ep_second"})
+            self.assertEqual(saved["default_endpoint_id"], "ep_local")
+            self.assertEqual(len(saved["endpoints"]), 1)
+            before = ai_settings.CONFIG_PATH.read_bytes()
+            with patch.object(ai_settings, "_atomic_write", side_effect=OSError("disk unavailable")):
+                await action({"action": "delete_endpoint", "endpoint_id": "ep_local"}, 500)
+            self.assertEqual(ai_settings.CONFIG_PATH.read_bytes(), before)
+            denied = await client.post("/api/ai/settings/action", json={"action": "set_default", "endpoint_id": "ep_local"}, headers={"Origin": "http://evil.example"})
+            self.assertEqual(denied.status_code, 403)
+            untested_save = await client.post("/api/ai/endpoint", json={"endpoint": self.endpoint()})
+            self.assertEqual(untested_save.status_code, 404)
+        self.assertEqual(main.DATA_PATH.read_bytes(), main_before)
+        self.assertFalse(main.BACKUP_DIR.exists())
+
+    def test_custom_alias_names_are_bounded_and_existing_targets_are_reused(self):
+        aliases = {"existing": "deepseek-v4.1-flash"}
+        ai_settings.add_custom_model_alias("deepseek-v4.1-flash", aliases)
+        self.assertEqual(aliases, {"existing": "deepseek-v4.1-flash"})
+        for model in ("vendor/model-v1", "x" * 200, "中文模型"):
+            ai_settings.add_custom_model_alias(model, aliases)
+        self.assertEqual(len(aliases), 4)
+        self.assertEqual(ai_settings.normalize_aliases(aliases), aliases)
+        aliases = {}
+        ai_settings.add_custom_model_alias("new-model", aliases, reserved_names={"new-model"})
+        self.assertEqual(aliases, {"new-model-2": "new-model"})
 
     async def test_ai_configuration_is_separate_from_board_state_export_and_backup(self):
         async with self.client() as client:

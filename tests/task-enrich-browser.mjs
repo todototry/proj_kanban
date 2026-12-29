@@ -443,8 +443,11 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       equal(previewCalls[0].kind, "field");
       equal(previewCalls[0].request.field, "description");
       assert($("task-enrich-prompt-user").textContent.includes("USER PROMPT"), "User prompt is shown");
-      assert($("task-enrich-prompt-meta").textContent.includes("rev-preview"), "Prompt revision and endpoint are shown");
-      assert($("task-enrich-prompt-status").textContent.includes("prompts/task-ai-enrichment.json"), "Tracked config path is shown");
+      assert(!$("task-enrich-prompt-meta"), "Technical metadata row is removed");
+      equal($("task-enrich-prompt-status").textContent, "", "Successful preview does not show config-path metadata");
+      for (const metadata of ["task-enrich-v2", "rev-preview", "fictional-model", "http://127.0.0.1:15721/v1", "prompts/task-ai-enrichment.json"]) {
+        assert(!details.textContent.includes(metadata), "View prompt contains prompt text, not technical metadata");
+      }
       assert(!$("task-enrich-prompt-copy").disabled, "Loaded prompt can be copied");
       $("task-enrich-prompt-settings").click();
       equal(aiTest.promptSettingsCalls, 1, "Prompt settings entry opens from the prompt panel");
@@ -516,8 +519,42 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       configured: false, default_endpoint_id: null, endpoints: [], model_aliases: {},
     });
     const calls = [];
+    let failure = null, counter = 0;
+    function persist(payload, tested = false) {
+      const existing = state.endpoints.find((item) => item.id === payload.endpoint_id);
+      if (payload.endpoint_id && !existing) throw new Error("That endpoint is no longer saved. Save the endpoint, then test again.");
+      const endpoint = { ...payload.endpoint, id: existing?.id || `ep_${++counter}`, last_test: tested ? { ok: true, at: "2026-12-29T12:00:00Z" } : null };
+      if (existing) Object.assign(existing, endpoint);
+      else state.endpoints.push(endpoint);
+      if (!state.default_endpoint_id) state.default_endpoint_id = endpoint.id;
+      state.configured = true;
+      if (endpoint.model.startsWith("@")) state.model_aliases[endpoint.model.slice(1)] = payload.model_aliases[endpoint.model.slice(1)];
+      else if (!Object.values(state.model_aliases).includes(endpoint.model)) state.model_aliases[endpoint.model] = endpoint.model;
+      return endpoint;
+    }
     const request = {
       async load() { calls.push(["load"]); return structuredClone(state); },
+      async change(payload) {
+        calls.push(["change", structuredClone(payload)]);
+        if (failure) throw failure;
+        if (payload.action === "set_default") state.default_endpoint_id = payload.endpoint_id;
+        if (payload.action === "delete_endpoint") {
+          state.endpoints = state.endpoints.filter((item) => item.id !== payload.endpoint_id);
+          if (state.default_endpoint_id === payload.endpoint_id) state.default_endpoint_id = state.endpoints[0]?.id || null;
+        }
+        if (payload.action === "save_alias") {
+          if (payload.original_name && payload.original_name !== payload.name) delete state.model_aliases[payload.original_name];
+          state.model_aliases[payload.name] = payload.target;
+          for (const item of state.endpoints) {
+            if (item.model === `@${payload.original_name}`) {
+              item.model = `@${payload.name}`;
+              item.last_test = null;
+            }
+          }
+        }
+        if (payload.action === "delete_alias") delete state.model_aliases[payload.name];
+        return structuredClone(state);
+      },
       async save(payload) {
         calls.push(["save", structuredClone(payload)]);
         state.configured = payload.endpoints.length > 0;
@@ -532,13 +569,15 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       },
       async test(payload) {
         calls.push(["test", structuredClone(payload)]);
-        return { ok: true, tested_at: "2026-12-28T16:00:00+08:00", saved_endpoint: Boolean(payload.endpoint_id), endpoint_id: payload.endpoint_id || null };
+        if (failure) throw failure;
+        assert(payload.save_endpoint, "Test & Save explicitly requests scoped persistence");
+        const saved = persist(payload, true);
+        return { ok: true, tested_at: saved.last_test.at, saved_endpoint: true, endpoint_id: saved.id, settings: structuredClone(state) };
       },
     };
     const changes = [];
     const ui = createAiSettings({ request, onChange: (next) => changes.push(next.default_endpoint_id) });
     const dialog = $("ai-settings-dialog"), settingsForm = $("ai-settings-form");
-    let editorOpen = false;
     try {
       await ui.open();
       assert(dialog.open, "AI settings dialog opens");
@@ -548,6 +587,9 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       assert($("ai-auth-status").textContent.includes("KANBAN_AI_API_KEY"), "Auth status names only the server environment variable");
       equal(state.endpoints.length, 0, "Opening does not save a profile");
       assert(!$("ai-endpoint-editor").hidden, "Empty configuration opens the endpoint editor");
+      equal($("ai-endpoint-name").value, "CC Switch Codex", "New endpoints start with an editable CC Switch name");
+      equal($("ai-endpoint-protocol").value, "openai_chat", "New endpoints default to OpenAI Chat Completions");
+      equal($("ai-endpoint-base-url").value, "http://127.0.0.1:6555", "New endpoints start with an editable loopback proxy URL");
 
       setInput($("ai-endpoint-name"), "CC Switch");
       setInput($("ai-endpoint-base-url"), "http://127.0.0.1:15721/v1");
@@ -555,15 +597,26 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       $("ai-endpoint-protocol").dispatchEvent(new Event("change", { bubbles: true }));
       equal($("ai-endpoint-model-select").value, "__custom__", "With no aliases the model control uses custom input");
       setInput($("ai-endpoint-model-custom"), "fictional-model");
-      $("ai-endpoint-save").click();
-      equal($("ai-endpoint-list").querySelectorAll(".ai-endpoint-row").length, 1, "Endpoint is added to the draft");
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "new endpoint editor test");
+      assert(!calls.filter(([name]) => name === "test").at(-1)[1].endpoint_id, "New editor tests a candidate without any persisted ID");
+      equal($("ai-editor-status").textContent, "Connected · Saved", "Test success immediately saves and confirms");
+      equal(state.endpoints.length, 1, "Test success persists one endpoint without global Save");
+      equal(state.model_aliases["fictional-model"], "fictional-model", "Custom model is saved as an alias");
+      assert($("ai-alias-list").textContent.includes("fictional-model"), "Auto-added model appears immediately");
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "repeat endpoint test and save");
+      $("ai-endpoint-cancel").click();
+      equal($("ai-endpoint-list").querySelectorAll(".ai-endpoint-row").length, 1, "Endpoint is not duplicated");
       assert($("ai-endpoint-list").textContent.includes("CC Switch"), "Endpoint row appears");
-      assert(!calls.some(([name]) => name === "save"), "Saving an endpoint draft does not call the server yet");
+      assert(!calls.some(([name]) => name === "save"), "Endpoint operations never submit the whole configuration");
 
       $("ai-add-alias").click();
       setInput($("ai-alias-name"), "sonnet");
       setInput($("ai-alias-target"), "claude-sonnet-4-20250514");
       $("ai-alias-save").click();
+      await wait(() => !ui.busy, "immediate alias save");
+      equal(state.model_aliases.sonnet, "claude-sonnet-4-20250514", "Alias saves without a global action");
       assert($("ai-alias-list").textContent.includes("@sonnet"), "Alias appears in the alias list");
       assert($("ai-alias-list").textContent.includes("claude-sonnet-4-20250514"), "Full model ID is visible in the alias manager");
 
@@ -572,10 +625,13 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       setInput($("ai-endpoint-base-url"), "http://127.0.0.1:8000/v1");
       $("ai-endpoint-protocol").value = "openai_chat";
       $("ai-endpoint-protocol").dispatchEvent(new Event("change", { bubbles: true }));
-      equal($("ai-endpoint-model-select").value, "@sonnet", "New endpoints default to the first saved alias");
-      $("ai-endpoint-save").click();
+      $("ai-endpoint-model-select").value = "@sonnet";
+      $("ai-endpoint-model-select").dispatchEvent(new Event("change", { bubbles: true }));
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "save alias endpoint");
+      $("ai-endpoint-cancel").click();
       const rows = [...$("ai-endpoint-list").querySelectorAll(".ai-endpoint-row")];
-      equal(rows.length, 2, "Two endpoints are in the draft");
+      equal(rows.length, 2, "Two endpoints are saved independently");
       const aliasRow = rows.find((row) => row.textContent.includes("Local vLLM"));
       assert(aliasRow.textContent.includes("@sonnet"), "Endpoint row shows the alias");
       assert(!aliasRow.textContent.includes("claude-sonnet-4-20250514"), "Endpoint row never shows the resolved full model ID");
@@ -583,27 +639,157 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       const secondRadio = aliasRow.querySelector('input[type="radio"]');
       secondRadio.checked = true;
       secondRadio.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(() => !ui.busy, "immediate default selection");
       assert(aliasRow.classList.contains("ai-default") || $("ai-endpoint-list").querySelectorAll(".ai-default").length === 1, "Default selection is visible");
 
       const firstRow = [...$("ai-endpoint-list").querySelectorAll(".ai-endpoint-row")].find((row) => row.textContent.includes("CC Switch"));
-      const testButton = [...firstRow.querySelectorAll("button")].find((button) => button.textContent === "Test");
+      const testButton = [...firstRow.querySelectorAll("button")].find((button) => button.textContent === "Test & Save");
       testButton.click();
-      await wait(() => calls.some(([name]) => name === "test"), "row connection test");
-      assert(calls.find(([name]) => name === "test")[1].endpoint_id, "Row test targets the saved endpoint id");
+      await wait(() => !ui.busy, "row connection test");
+      const firstTest = calls.filter(([name]) => name === "test").at(-1)[1];
+      equal(firstTest.endpoint_id, state.endpoints[0].id, "Saved row uses its persisted identity");
+      equal(firstTest.endpoint, { name: "CC Switch", protocol: "openai_chat", base_url: "http://127.0.0.1:15721/v1", model: "fictional-model" });
+      equal(firstTest.model_aliases.sonnet, "claude-sonnet-4-20250514");
+      assert($("ai-endpoint-list").textContent.includes("Connected · Saved"), "Saved success replaces draft warnings");
+      equal(state.default_endpoint_id, state.endpoints[1].id, "Default selection is already saved independently");
+
+      const rowAction = (name, action) => [...[...$("ai-endpoint-list").querySelectorAll(".ai-endpoint-row")]
+        .find((row) => row.textContent.includes(name)).querySelectorAll("button")].find((button) => button.textContent === action);
+      rowAction("Local vLLM", "Edit").click();
+      equal($("ai-endpoint-name").value, "Local vLLM", "Editing preserves the existing endpoint name");
+      equal($("ai-endpoint-base-url").value, "http://127.0.0.1:8000/v1", "Editing preserves the existing endpoint URL");
+      setInput($("ai-endpoint-base-url"), "http://127.0.0.1:8001/v1");
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "unsaved row editor test");
+      const editorTest = calls.filter(([name]) => name === "test").at(-1)[1];
+      equal(editorTest.endpoint_id, state.endpoints[1].id, "Editor updates the existing saved endpoint");
+      equal(editorTest.endpoint.base_url, "http://127.0.0.1:8001/v1");
+      equal(editorTest.endpoint.model, "@sonnet");
+      equal(state.endpoints[1].base_url, "http://127.0.0.1:8001/v1", "Changed editor configuration is saved after testing");
+      equal($("ai-editor-status").textContent, "Connected · Saved");
+      $("ai-endpoint-cancel").click();
 
       settingsForm.requestSubmit();
-      await wait(() => calls.some(([name]) => name === "save"), "settings save");
-      const saved = calls.find(([name]) => name === "save")[1];
+      equal(calls.filter(([name]) => name === "save").length, 0, "There is no global save, even on form submission");
+      assert(!settingsForm.querySelector('footer button[type="submit"]'), "Global Save AI Settings button is removed");
+      assert(!$("ai-endpoint-save"), "Standalone endpoint save is removed; testing is required");
+      const saved = structuredClone(state);
       equal(saved.endpoints.length, 2);
       equal(saved.endpoints[0].name, "CC Switch");
       equal(saved.endpoints[0].model, "fictional-model");
       equal(saved.endpoints[1].model, "@sonnet");
+      assert(saved.endpoints.every((endpoint) => endpoint.last_test.ok), "All endpoint saves were tested successfully");
       assert(!JSON.stringify(saved.endpoints).includes("claude-sonnet-4-20250514"), "Saving endpoints never includes the resolved model ID for an alias");
-      equal(saved.model_aliases, { sonnet: "claude-sonnet-4-20250514" });
+      equal(saved.model_aliases, { "fictional-model": "fictional-model", sonnet: "claude-sonnet-4-20250514" });
       equal(saved.default_endpoint_id, saved.endpoints[1].id, "Selected endpoint is saved as the default");
-      assert($("ai-test-status").textContent.includes("AI settings saved"), "Saved status is shown without requiring verification");
       equal(changes.at(-1), saved.default_endpoint_id);
       equal($("open-ai-settings").getAttribute("title") || $("open-ai-settings").dataset.tooltip, "AI settings", "Entry tooltip never exposes connection status");
+
+      rowAction("Local vLLM", "Test & Save").click();
+      await wait(() => !ui.busy, "saved alias row test");
+      equal(calls.filter(([name]) => name === "test").at(-1)[1].endpoint_id, saved.endpoints[1].id);
+      assert(!$("ai-endpoint-list").textContent.includes("not recorded"), "No misleading unsaved verification warnings");
+      rowAction("Local vLLM", "Edit").click();
+      setInput($("ai-endpoint-base-url"), "http://127.0.0.1:8002/v1");
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "changed saved editor test");
+      equal($("ai-editor-status").textContent, "Connected · Saved");
+      equal(calls.filter(([name]) => name === "test").at(-1)[1].endpoint.base_url, "http://127.0.0.1:8002/v1");
+      setInput($("ai-endpoint-base-url"), "http://127.0.0.1:8003/v1");
+      equal($("ai-editor-status").textContent, "", "Editing clears stale candidate success");
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "save edited endpoint immediately");
+      $("ai-endpoint-cancel").click();
+      rowAction("Local vLLM", "Test & Save").click();
+      await wait(() => !ui.busy, "changed saved row test");
+      equal(calls.filter(([name]) => name === "test").at(-1)[1].endpoint.base_url, "http://127.0.0.1:8003/v1");
+      equal(state.endpoints[1].base_url, "http://127.0.0.1:8003/v1");
+
+      rowAction("Local vLLM", "Edit").click();
+      setInput($("ai-endpoint-base-url"), "http://127.0.0.1:8000/v1");
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "saved candidate with different row draft");
+      equal($("ai-editor-status").textContent, "Connected · Saved");
+      equal(state.endpoints[1].base_url, "http://127.0.0.1:8000/v1");
+      $("ai-endpoint-cancel").click();
+
+      rowAction("Local vLLM", "Edit").click();
+      setInput($("ai-endpoint-base-url"), "http://127.0.0.1:8000/v1");
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "save restored endpoint");
+      $("ai-endpoint-cancel").click();
+      rowAction("Local vLLM", "Test & Save").click();
+      await wait(() => !ui.busy, "restored saved row test");
+
+      const editAlias = (name) => [...$("ai-alias-list").querySelectorAll(".ai-alias-row")].find((row) => row.textContent.includes(`@${name}`)).querySelector("button").click();
+      editAlias("sonnet");
+      setInput($("ai-alias-target"), "draft-alias-model");
+      $("ai-alias-save").click();
+      await wait(() => !ui.busy, "immediate alias target save");
+      editAlias("fictional-model");
+      setInput($("ai-alias-target"), "unrelated-draft-model");
+      rowAction("Local vLLM", "Test & Save").click();
+      await wait(() => !ui.busy, "draft alias test");
+      equal(state.model_aliases.sonnet, "draft-alias-model", "Test & Save persists its referenced alias");
+      equal(state.model_aliases["fictional-model"], "fictional-model", "Unrelated alias drafts are not submitted");
+      equal($("ai-alias-target").value, "unrelated-draft-model", "Unrelated alias editor input stays in the UI");
+      $("ai-alias-cancel").click();
+      equal(calls.filter(([name]) => name === "save").length, 0, "Endpoint saves never call global Save");
+
+      rowAction("Local vLLM", "Edit").click();
+      setInput($("ai-endpoint-model-custom"), "retry-model");
+      $("ai-endpoint-model-select").value = "__custom__";
+      $("ai-endpoint-model-select").dispatchEvent(new Event("change", { bubbles: true }));
+      const beforeFailure = structuredClone(state);
+      failure = new Error("Proxy offline");
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "failed test keeps editor");
+      equal(state, beforeFailure, "Failed test changes no saved configuration");
+      equal($("ai-endpoint-model-custom").value, "retry-model", "Failed test preserves custom input");
+      failure = new Error("Save failed");
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "failed save keeps editor");
+      equal(state, beforeFailure);
+      assert(!$("ai-endpoint-editor").hidden, "Save failure keeps the editor open");
+      failure = null;
+      $("ai-endpoint-test").click();
+      await wait(() => !ui.busy, "retry test and save");
+      equal(state.model_aliases["retry-model"], "retry-model", "Retry saves the custom model alias");
+      $("ai-endpoint-cancel").click();
+
+      rowAction("Local vLLM", "Edit").click();
+      setInput($("ai-endpoint-base-url"), "http://127.0.0.1:9999/v1");
+      $("ai-add-alias").click();
+      setInput($("ai-alias-name"), "immediate");
+      setInput($("ai-alias-target"), "immediate-model");
+      failure = new Error("Alias save failed");
+      $("ai-alias-save").click();
+      await wait(() => !ui.busy, "failed alias save preserves input");
+      assert(!$("ai-alias-editor").hidden, "Failed alias save keeps editor open");
+      assert(!state.model_aliases.immediate, "Failed alias save writes nothing");
+      equal($("ai-alias-target").value, "immediate-model");
+      failure = null;
+      $("ai-alias-save").click();
+      await wait(() => !ui.busy, "alias retry saves immediately");
+      equal(state.model_aliases.immediate, "immediate-model");
+      equal($("ai-endpoint-base-url").value, "http://127.0.0.1:9999/v1", "Alias save preserves other editor input");
+      equal(state.endpoints[1].base_url, "http://127.0.0.1:8000/v1", "Alias save does not save untested endpoint edits");
+      $("ai-endpoint-cancel").click();
+      const aliasAction = (name, action) => [...[...$("ai-alias-list").querySelectorAll(".ai-alias-row")].find((row) => row.textContent.includes(`@${name}`)).querySelectorAll("button")].find((button) => button.textContent === action);
+      aliasAction("immediate", "Delete").click();
+      await wait(() => !ui.busy, "immediate alias deletion");
+      assert(!state.model_aliases.immediate, "Alias deletion persists immediately");
+      failure = new Error("Delete failed");
+      rowAction("CC Switch", "Delete").click();
+      await wait(() => !ui.busy, "failed endpoint deletion");
+      equal(state.endpoints.length, 2, "Failed deletion preserves saved endpoint");
+      failure = null;
+
+      state.endpoints = state.endpoints.filter((item) => item.id !== saved.endpoints[1].id);
+      rowAction("Local vLLM", "Test & Save").click();
+      await wait(() => !ui.busy, "deleted saved endpoint test");
+      assert($("ai-settings-error").textContent.includes("no longer saved"), "A genuinely deleted saved ID remains an error");
+      assert($("ai-endpoint-list").textContent.includes("Last test failed"), "Failure replaces stale success without discarding draft");
 
       request.load = async () => { throw new Error("Settings unavailable"); };
       await ui.refresh();

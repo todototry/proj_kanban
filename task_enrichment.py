@@ -890,7 +890,11 @@ class EnrichmentService:
 
     async def test_connection(self, request: dict | None = None) -> dict:
         try:
-            target = ai_settings.resolve_test_target(request)
+            save_endpoint = isinstance(request, dict) and request.get("save_endpoint") is True
+            if isinstance(request, dict) and "save_endpoint" in request and not isinstance(request["save_endpoint"], bool):
+                raise ValueError("save_endpoint must be a boolean.")
+            payload = {key: value for key, value in (request or {}).items() if key != "save_endpoint"} if isinstance(request, dict) else request
+            target = ai_settings.prepare_endpoint_save(payload) if save_endpoint else ai_settings.resolve_test_target(payload)
         except ValueError as exc:
             raise AiError("invalid_configuration", str(exc), 400) from exc
         profile = target["profile"]
@@ -898,18 +902,28 @@ class EnrichmentService:
             value = await self.client.complete_json_text(profile, SYNTHETIC_SYSTEM, SYNTHETIC_USER, timeout=15.0)
             validate_synthetic_output(value)
         except AiError as exc:
+            if save_endpoint:
+                raise
             try:
-                ai_settings.record_endpoint_test(target.get("endpoint_id"), target["candidate"], False, exc.message)
+                ai_settings.record_endpoint_test(target.get("endpoint_id"), target["candidate"], False, exc.message, tested_profile=profile)
             except (OSError, ValueError):
                 pass
             raise
-        recorded = ai_settings.record_endpoint_test(target.get("endpoint_id"), target["candidate"], True)
+        if save_endpoint:
+            try:
+                saved = ai_settings.commit_endpoint_save(target)
+            except ValueError as exc:
+                raise AiError("configuration_changed", str(exc), 409) from exc
+            except OSError as exc:
+                raise AiError("save_failed", "Connection works, but the endpoint could not be saved. Your input is still here; retry saving.", 500) from exc
+            return {"ok": True, "tested_at": saved["last_test"]["at"], "saved_endpoint": True, "endpoint_id": saved["id"]}
+        recorded = ai_settings.record_endpoint_test(target.get("endpoint_id"), target["candidate"], True, tested_profile=profile)
         tested_at = (recorded or {}).get("at") or ai_settings.now_iso()
         return {
             "ok": True,
             "tested_at": tested_at,
             "saved_endpoint": bool(recorded),
-            "endpoint_id": target.get("endpoint_id"),
+            "endpoint_id": target.get("endpoint_id") if recorded else None,
         }
 
     async def improve(self, raw: dict) -> dict:

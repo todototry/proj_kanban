@@ -87,7 +87,7 @@ export function createTaskEnrichPopup({
   const refineText = $("task-enrich-refine-text"), refineError = $("task-enrich-refine-error");
   const refineClose = $("task-enrich-refine-close"), refineCancel = $("task-enrich-refine-cancel");
   const openSettingsButton = $("task-enrich-open-settings"), regenerateButton = $("task-enrich-regenerate"), applyButton = $("task-enrich-apply");
-  const promptDetails = $("task-enrich-prompt-details"), promptMeta = $("task-enrich-prompt-meta");
+  const promptDetails = $("task-enrich-prompt-details");
   const promptStatus = $("task-enrich-prompt-status"), promptError = $("task-enrich-prompt-error");
   const promptSystem = $("task-enrich-prompt-system"), promptUser = $("task-enrich-prompt-user");
   const promptCopy = $("task-enrich-prompt-copy"), promptSettings = $("task-enrich-prompt-settings");
@@ -149,7 +149,6 @@ export function createTaskEnrichPopup({
     if (promptDetails) promptDetails.open = false;
     if (promptSystem) promptSystem.textContent = "";
     if (promptUser) promptUser.textContent = "";
-    if (promptMeta) promptMeta.textContent = "";
     if (promptStatus) promptStatus.textContent = "";
     if (promptError) { promptError.textContent = ""; promptError.hidden = true; }
     if (promptCopy) promptCopy.disabled = true;
@@ -163,7 +162,6 @@ export function createTaskEnrichPopup({
     previewResult = null;
     promptError.textContent = "";
     promptError.hidden = true;
-    promptMeta.textContent = "";
     promptSystem.textContent = "";
     promptUser.textContent = "";
     promptCopy.disabled = true;
@@ -174,12 +172,7 @@ export function createTaskEnrichPopup({
       previewResult = response;
       promptSystem.textContent = String(response.system_prompt ?? "");
       promptUser.textContent = String(response.user_prompt ?? "");
-      const endpoint = response.endpoint;
-      const endpointText = endpoint
-        ? `${endpoint.protocol} · ${endpoint.model} · ${endpoint.base_url}`
-        : "No endpoint configured";
-      promptMeta.textContent = `Prompt ${response.prompt_version} · revision ${response.prompt_revision} · ${endpointText}`;
-      promptStatus.textContent = `Editable config: ${response.prompt_path || "prompts/task-ai-enrichment.json"}`;
+      promptStatus.textContent = "";
       promptCopy.disabled = false;
     } catch (error) {
       if (disposed || active !== previewSequence) return;

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   AiRequestError, aiRequest, improveTaskField, improveWholeTask, planSubtasks, generateTaskAlias, loadAiSettings,
-  saveAiSettings, testAiConnection, loadAiPrompts, saveAiPrompts, previewAiPrompt,
+  saveAiSettings, changeAiSettings, testAiConnection, loadAiPrompts, saveAiPrompts, previewAiPrompt,
   AI_GENERATION_TIMEOUT_MS, AI_ALIAS_TIMEOUT_MS,
 } from "../static/js/ai-api.mjs";
 
@@ -109,6 +109,22 @@ test("AI helper calls use dedicated methods, bodies and generation budget", asyn
   assert.equal(JSON.parse(calls[9].options.body).request.request_id, "r4");
   assert.equal(AI_GENERATION_TIMEOUT_MS, 70000);
   assert.equal(AI_ALIAS_TIMEOUT_MS, 30000);
+});
+
+test("settings actions and test-and-save use explicit scoped payloads", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, method: options.method, body: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+  const candidate = { endpoint: { name: "Local", protocol: "openai_chat", base_url: "http://127.0.0.1:6555", model: "custom-model" }, model_aliases: {} };
+  const action = { action: "set_default", endpoint_id: "ep_local" };
+  await changeAiSettings(action);
+  await testAiConnection({ ...candidate, save_endpoint: true });
+  assert.deepEqual(calls, [
+    { url: "/api/ai/settings/action", method: "POST", body: action },
+    { url: "/api/ai/test", method: "POST", body: { ...candidate, save_endpoint: true } },
+  ]);
 });
 
 test("metadata errors use the safe generic message for non-structured failures", async () => {

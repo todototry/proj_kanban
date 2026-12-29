@@ -611,6 +611,159 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(last_test["ok"])
         self.assertIn("unexpected response", last_test["message"])
 
+    async def test_draft_connection_targets_and_aliases_never_publish_configuration(self):
+        llm = FakeLlm({"status": "ok"})
+        main.AI_SERVICE = task_enrichment.EnrichmentService(client=llm)
+        config = {
+            "default_endpoint_id": "ep_test",
+            "endpoints": [{"id": "ep_test", "name": "Saved", **self.profile, "model": "@local"}],
+            "model_aliases": {"local": "saved-model"},
+        }
+        ai_settings.save_configuration(config)
+        before = ai_settings.CONFIG_PATH.read_bytes()
+        main.DATA_PATH.write_text('{"sentinel": true}', encoding="utf-8")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://127.0.0.1:12345") as client:
+            for endpoint_id, overrides, aliases in [
+                (None, {}, {"local": "new-draft-model"}),
+                ("ep_test", {}, {"local": "changed-alias-model"}),
+                ("ep_test", {"protocol": "openai_chat", "base_url": "http://127.0.0.1:8000/v1", "model": "editor-model"}, {}),
+            ]:
+                with self.subTest(endpoint_id=endpoint_id, overrides=overrides):
+                    endpoint = {"name": "Draft", **self.profile, "model": "@local", **overrides}
+                    payload = {"endpoint": endpoint, "model_aliases": aliases}
+                    if endpoint_id:
+                        payload["endpoint_id"] = endpoint_id
+                    response = await client.post("/api/ai/test", json=payload)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertFalse(response.json()["saved_endpoint"])
+                    self.assertIsNone(response.json()["endpoint_id"])
+                    self.assertEqual(llm.calls[-1]["profile"], {
+                        "protocol": endpoint["protocol"], "base_url": endpoint["base_url"],
+                        "model": aliases["local"] if endpoint["model"] == "@local" else endpoint["model"],
+                    })
+                    self.assertEqual(ai_settings.CONFIG_PATH.read_bytes(), before)
+
+            # Missing persisted IDs remain errors, even with a candidate supplied.
+            calls = len(llm.calls)
+            for payload in [{"endpoint_id": "ep_deleted"}, {"endpoint_id": "ep_deleted", "endpoint": self.profile}]:
+                response = await client.post("/api/ai/test", json=payload)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("no longer saved", response.json()["detail"]["message"])
+            for payload in [
+                {"endpoint": {**self.profile, "base_url": "http://example.com:8000"}},
+                {"endpoint": {**self.profile, "base_url": "http://user:secret@127.0.0.1:8000"}},
+                {"endpoint": {**self.profile, "api_key": "secret"}},
+                {"endpoint": {**self.profile, "model": "@local"}, "model_aliases": {}},
+                {"endpoint": self.profile, "model_aliases": {"local": "@nested"}},
+                {"endpoint": self.profile, "model_aliases": None},
+            ]:
+                response = await client.post("/api/ai/test", json=payload)
+                self.assertEqual(response.status_code, 400, response.text)
+            self.assertEqual(len(llm.calls), calls)
+            self.assertEqual(ai_settings.CONFIG_PATH.read_bytes(), before)
+            response = await client.post("/api/ai/test", json={
+                "endpoint_id": "ep_test", "endpoint": {"name": "Saved", **self.profile, "model": "@local"},
+                "model_aliases": {"local": "saved-model", "unrelated": "unused-draft-model"},
+            })
+            self.assertTrue(response.json()["saved_endpoint"])
+        self.assertEqual(ai_settings.load_document()["model_aliases"], config["model_aliases"])
+        self.assertEqual(main.DATA_PATH.read_text(), '{"sentinel": true}')
+        self.assertFalse(main.BACKUP_DIR.exists())
+
+    async def test_test_and_save_persists_the_tested_endpoint_and_custom_model_only_on_success(self):
+        llm = FakeLlm({"status": "ok"})
+        main.AI_SERVICE = task_enrichment.EnrichmentService(client=llm)
+        payload = {"endpoint": {"name": "DeepSeek", **self.profile, "model": "deepseek-v4.1-flash"}, "model_aliases": {"unrelated": "unsaved"}, "save_endpoint": True}
+        main.DATA_PATH.write_text('{"sentinel": true}', encoding="utf-8")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://127.0.0.1:12345") as client:
+            response = await client.post("/api/ai/test", json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            self.assertTrue(result["saved_endpoint"])
+            saved = result["settings"]
+            endpoint_id = result["endpoint_id"]
+            self.assertEqual(saved["default_endpoint_id"], "ep_test")
+            self.assertEqual(saved["endpoints"][0]["model"], "fictional-model")
+            self.assertEqual(saved["model_aliases"], {"deepseek-v4.1-flash": "deepseek-v4.1-flash"})
+            self.assertEqual(saved["endpoints"][1]["last_test"], {"ok": True, "at": result["tested_at"]})
+            self.assertEqual(llm.calls[-1]["profile"]["model"], "deepseek-v4.1-flash")
+
+            before = ai_settings.CONFIG_PATH.read_bytes()
+            main.AI_SERVICE = task_enrichment.EnrichmentService(client=FakeLlm(error=AiError("proxy_offline", "Proxy offline", 503)))
+            payload["endpoint_id"] = endpoint_id
+            payload["endpoint"]["model"] = "failed-new-model"
+            failed = await client.post("/api/ai/test", json=payload)
+            self.assertEqual(failed.status_code, 503)
+            self.assertEqual(ai_settings.CONFIG_PATH.read_bytes(), before)
+            main.AI_SERVICE = task_enrichment.EnrichmentService(client=llm)
+            with patch.object(ai_settings, "_atomic_write", side_effect=OSError("disk unavailable")):
+                failed = await client.post("/api/ai/test", json=payload)
+            self.assertEqual(failed.status_code, 500)
+            self.assertEqual(failed.json()["detail"]["code"], "save_failed")
+            self.assertEqual(ai_settings.CONFIG_PATH.read_bytes(), before)
+        self.assertEqual(main.DATA_PATH.read_text(), '{"sentinel": true}')
+        self.assertFalse(main.BACKUP_DIR.exists())
+
+    async def test_test_and_save_refuses_changes_during_request_without_overwriting_them(self):
+        config = {"default_endpoint_id": "ep_test", "endpoints": [{"id": "ep_test", "name": "Saved", **self.profile}], "model_aliases": {}}
+
+        class ChangingLlm(FakeLlm):
+            async def complete_json_text(inner, *args, **kwargs):
+                config["endpoints"][0]["model"] = "concurrent-model"
+                ai_settings.save_configuration(config)
+                return await super().complete_json_text(*args, **kwargs)
+
+        service = task_enrichment.EnrichmentService(client=ChangingLlm({"status": "ok"}))
+        with self.assertRaises(AiError) as caught:
+            await service.test_connection({"endpoint_id": "ep_test", "endpoint": {"name": "Candidate", **self.profile}, "save_endpoint": True})
+        self.assertEqual(caught.exception.code, "configuration_changed")
+        self.assertEqual(ai_settings.load_settings()["model"], "concurrent-model")
+        self.assertIsNone(ai_settings.public_settings()["endpoints"][0]["last_test"])
+
+    async def test_new_candidate_reaches_protocol_transport_without_creating_private_config(self):
+        ai_settings.CONFIG_PATH.unlink()
+        transport = FakeTransport([TransportResponse(200, json.dumps(chat_envelope('{"status":"ok"}')).encode())])
+        service = task_enrichment.EnrichmentService(client=LlmClient(transport))
+        result = await service.test_connection({
+            "endpoint": {"name": "New draft", "protocol": "openai_chat", "base_url": "http://127.0.0.1:8000/openai/v1", "model": "@draft"},
+            "model_aliases": {"draft": "new-model"},
+        })
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["saved_endpoint"])
+        self.assertEqual(len(transport.calls), 1)
+        self.assertEqual(transport.calls[0]["url"], "http://127.0.0.1:8000/openai/v1/chat/completions")
+        self.assertEqual(transport.calls[0]["payload"]["model"], "new-model")
+        self.assertFalse(ai_settings.CONFIG_PATH.exists())
+        self.assertFalse(main.DATA_PATH.exists())
+        self.assertFalse(main.BACKUP_DIR.exists())
+
+    async def test_alias_change_during_connection_cannot_verify_saved_endpoint(self):
+        config = {
+            "default_endpoint_id": "ep_test",
+            "endpoints": [{"id": "ep_test", "name": "Saved", **self.profile, "model": "@local"}],
+            "model_aliases": {"local": "first-model"},
+        }
+        ai_settings.save_configuration(config)
+
+        class ChangingLlm(FakeLlm):
+            async def complete_json_text(inner, *args, **kwargs):
+                config["model_aliases"]["local"] = "second-model"
+                ai_settings.save_configuration(config)
+                return await super().complete_json_text(*args, **kwargs)
+
+        for error in [None, AiError("proxy_offline", "Proxy offline", 502)]:
+            config["model_aliases"]["local"] = "first-model"
+            ai_settings.save_configuration(config)
+            service = task_enrichment.EnrichmentService(client=ChangingLlm({"status": "ok"}, error))
+            if error:
+                with self.assertRaises(AiError):
+                    await service.test_connection({"endpoint_id": "ep_test"})
+            else:
+                result = await service.test_connection({"endpoint_id": "ep_test"})
+                self.assertFalse(result["saved_endpoint"])
+                self.assertIsNone(result["endpoint_id"])
+            self.assertIsNone(ai_settings.public_settings()["endpoints"][0]["last_test"])
+
     async def test_field_improve_route_does_not_touch_board_files_or_publish_state(self):
         main.DATA_PATH.write_text(json.dumps({"sentinel": "unchanged", "projects": []}), encoding="utf-8")
         before = main.DATA_PATH.read_bytes()

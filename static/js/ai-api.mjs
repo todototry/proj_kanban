@@ -81,6 +81,10 @@ export function testAiConnection(candidate = undefined) {
   return aiRequest("/api/ai/test", options);
 }
 
+export function changeAiSettings(action) {
+  return aiRequest("/api/ai/settings/action", { method: "POST", body: action, timeout: AI_METADATA_TIMEOUT_MS });
+}
+
 export function loadAiPrompts() {
   return aiRequest("/api/ai/prompts");
 }

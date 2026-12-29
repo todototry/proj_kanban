@@ -1,5 +1,5 @@
 import { openDialog, showError } from "./ui.mjs";
-import { loadAiSettings, saveAiSettings, testAiConnection } from "./ai-api.mjs";
+import { loadAiSettings, changeAiSettings, testAiConnection } from "./ai-api.mjs";
 
 const $ = (id) => document.getElementById(id);
 const ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -24,12 +24,11 @@ function cleanTest(test) {
 }
 
 /** Global Settings → AI: loopback endpoints, a default selection and editable model aliases. */
-export function createAiSettings({ request = { load: loadAiSettings, save: saveAiSettings, test: testAiConnection }, onChange = () => {} } = {}) {
+export function createAiSettings({ request = { load: loadAiSettings, change: changeAiSettings, test: testAiConnection }, onChange = () => {} } = {}) {
   const dialog = $("ai-settings-dialog"), form = $("ai-settings-form");
-  let projection = null, busy = false, dirty = false;
+  let projection = null, busy = false;
   let draft = null;
   let editing = null, aliasEditing = null;
-  let newEndpointCounter = 0;
 
   const endpointList = $("ai-endpoint-list"), endpointEmpty = $("ai-endpoint-empty");
   const editor = $("ai-endpoint-editor"), editorTitle = $("ai-endpoint-editor-title");
@@ -45,12 +44,6 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
     for (const control of dialog.querySelectorAll("button, input, select")) control.disabled = value;
   }
 
-  function markDirty(value = true) {
-    dirty = value;
-    form.dataset.edited = String(value);
-    renderGlobalStatus();
-  }
-
   function defaultEndpoint() {
     if (!draft) return null;
     return draft.endpoints.find((item) => item.id === draft.default_endpoint_id) || null;
@@ -60,15 +53,10 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
     return draft?.endpoints.find((item) => item.id === id) || null;
   }
 
-  function nextEndpointId() {
-    newEndpointCounter += 1;
-    return `ep_local_${Date.now().toString(36)}_${newEndpointCounter}`;
-  }
-
   function testStatusText(endpoint) {
     const test = endpoint.last_test;
     if (!test) return { text: "Never tested", className: "" };
-    if (test.ok) return { text: `Tested at ${test.at}`, className: "ok" };
+    if (test.ok) return { text: `Connected · Saved · ${test.at}`, className: "ok" };
     return { text: `Last test failed${test.message ? `: ${test.message}` : ""}`, className: "fail" };
   }
 
@@ -91,9 +79,7 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
       radio.setAttribute("aria-label", `Use ${endpoint.name} as the default endpoint`);
       radio.addEventListener("change", () => {
         if (!radio.checked) return;
-        draft.default_endpoint_id = endpoint.id;
-        markDirty(true);
-        renderEndpoints();
+        changeSettings({ action: "set_default", endpoint_id: endpoint.id });
       });
       row.appendChild(radio);
 
@@ -116,7 +102,7 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
       const actions = document.createElement("div");
       actions.className = "ai-row-actions";
       actions.append(
-        button("Test", "button secondary", () => testRow(endpoint.id)),
+        button("Test & Save", "button secondary", () => testRow(endpoint.id)),
         button("Edit", "button secondary", () => openEndpointEditor(endpoint.id)),
         button("Delete", "button quiet danger-link", () => deleteEndpoint(endpoint.id)),
       );
@@ -148,7 +134,7 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
   function renderGlobalStatus() {
     const active = defaultEndpoint();
     $("ai-test-status").textContent = draft?.endpoints?.length
-      ? `Default: ${active ? active.name : "none"} — used for ✨ improvements and aliases.${dirty ? " Unsaved changes." : ""}`
+      ? `Default: ${active ? active.name : "none"} — used for ✨ improvements and aliases.`
       : "No endpoints configured yet.";
     $("ai-auth-status").textContent = projection?.auth_configured
       ? `Proxy auth: configured from the server environment (${projection.auth_env || "KANBAN_AI_API_KEY"}). No key is stored in AI settings.`
@@ -204,9 +190,9 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
     if (endpointId && !endpoint) return;
     editing = { originalId: endpoint ? endpoint.id : null };
     editorTitle.textContent = endpoint ? `Edit endpoint · ${endpoint.name}` : "Add endpoint";
-    nameInput.value = endpoint?.name || "";
-    protocolInput.value = endpoint?.protocol || "anthropic";
-    baseUrlInput.value = endpoint?.base_url || "";
+    nameInput.value = endpoint?.name || "CC Switch Codex";
+    protocolInput.value = endpoint?.protocol || "openai_chat";
+    baseUrlInput.value = endpoint?.base_url || "http://127.0.0.1:6555";
     const initialModel = endpoint?.model || (Object.keys(draft.model_aliases)[0] ? `@${Object.keys(draft.model_aliases)[0]}` : "");
     syncModelOptions(initialModel);
     editorStatus.textContent = "";
@@ -233,37 +219,12 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
     return { candidate: { name, protocol: protocolInput.value, base_url: baseUrl, model } };
   }
 
-  function saveEndpointToDraft() {
-    const result = validateEditorFields();
-    if (result.error) { showError("ai-settings-error", result.error); return false; }
-    const candidate = result.candidate;
-    if (editing?.originalId) {
-      const existing = endpointById(editing.originalId);
-      if (!existing) { showError("ai-settings-error", "The endpoint being edited no longer exists."); return false; }
-      const changed = ["protocol", "base_url", "model"].some((key) => existing[key] !== candidate[key]);
-      Object.assign(existing, candidate);
-      if (changed) existing.last_test = null;
-    } else {
-      const endpoint = { id: nextEndpointId(), ...candidate, last_test: null };
-      draft.endpoints.push(endpoint);
-      if (!draft.default_endpoint_id) draft.default_endpoint_id = endpoint.id;
-    }
-    markDirty(true);
-    closeEndpointEditor();
-    renderAll();
-    return true;
-  }
-
   function deleteEndpoint(endpointId) {
     const endpoint = endpointById(endpointId);
     if (!endpoint) return;
-    draft.endpoints = draft.endpoints.filter((item) => item.id !== endpointId);
-    if (draft.default_endpoint_id === endpointId) {
-      draft.default_endpoint_id = draft.endpoints[0]?.id || null;
-    }
-    if (editing?.originalId === endpointId) closeEndpointEditor();
-    markDirty(true);
-    renderAll();
+    changeSettings({ action: "delete_endpoint", endpoint_id: endpointId }).then((saved) => {
+      if (saved && editing?.originalId === endpointId) closeEndpointEditor();
+    });
   }
 
   async function testRow(endpointId) {
@@ -274,12 +235,10 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
     setBusy(true);
     $("ai-test-status").textContent = `Testing ${endpoint.name} with a synthetic prompt…`;
     try {
-      const result = await request.test({ endpoint_id: endpointId });
-      endpoint.last_test = { ok: true, at: result.tested_at };
-      renderEndpoints();
-      renderGlobalStatus();
+      const result = await request.test({ ...testPayload(endpoint, endpointId), save_endpoint: true });
+      adoptSavedEndpoint(result.settings, result.endpoint_id);
     } catch (error) {
-      endpoint.last_test = { ok: false, at: new Date().toISOString(), message: error?.message || String(error) };
+      endpoint.last_test = { ok: false, at: new Date().toISOString(), message: error?.message || String(error), draft: true };
       renderEndpoints();
       showError("ai-settings-error", error?.message || String(error));
     } finally {
@@ -288,27 +247,64 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
     }
   }
 
+  function testPayload(candidate, endpointId = null) {
+    const { name, protocol, base_url, model } = candidate;
+    const payload = { endpoint: { name, protocol, base_url, model }, model_aliases: { ...draft.model_aliases } };
+    // Local IDs identify draft rows, not necessarily persisted endpoints.
+    if (projection?.endpoints?.some((item) => item.id === endpointId)) payload.endpoint_id = endpointId;
+    return payload;
+  }
+
+  function adoptSavedEndpoint(next, savedId) {
+    const saved = next?.endpoints?.find((item) => item.id === savedId);
+    if (!saved) throw new Error("The server did not confirm the endpoint was saved. Your input is still here.");
+    adoptSettings(next);
+    return saved;
+  }
+
+  function adoptSettings(next, selectedModel = null) {
+    const model = selectedModel ?? (editing ? currentEditorModel() : "");
+    projection = next;
+    draft = draftFrom(next);
+    renderAll();
+    if (editing) syncModelOptions(model);
+    onChange(next);
+  }
+
+  async function changeSettings(payload, selectedModel = null) {
+    if (busy) return false;
+    showError("ai-settings-error");
+    setBusy(true);
+    try {
+      adoptSettings(await request.change(payload), selectedModel);
+      return true;
+    } catch (error) {
+      showError("ai-settings-error", error?.message || String(error));
+      renderEndpoints();
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function testEditor() {
     if (busy) return;
     const result = validateEditorFields();
     if (result.error) { showError("ai-settings-error", result.error); return; }
     showError("ai-settings-error");
-    const payload = { endpoint: result.candidate };
-    if (editing?.originalId) payload.endpoint_id = editing.originalId;
+    const originalId = editing?.originalId;
+    const payload = { ...testPayload(result.candidate, originalId), save_endpoint: true };
     setBusy(true);
     editorStatus.textContent = "Testing the selected protocol and model with a synthetic prompt…";
     try {
       const response = await request.test(payload);
-      if (response.saved_endpoint) {
-        const endpoint = editing?.originalId ? endpointById(editing.originalId) : null;
-        if (endpoint) {
-          endpoint.last_test = { ok: true, at: response.tested_at };
-          renderEndpoints();
-        }
-        editorStatus.textContent = `Tested at ${response.tested_at}. Connection works and the saved endpoint is verified.`;
-      } else {
-        editorStatus.textContent = "Connection works for this candidate. Save the endpoint to record this result.";
-      }
+      const saved = adoptSavedEndpoint(response.settings, response.endpoint_id);
+      editing.originalId = saved.id;
+      nameInput.value = saved.name;
+      protocolInput.value = saved.protocol;
+      baseUrlInput.value = saved.base_url;
+      syncModelOptions(saved.model);
+      editorStatus.textContent = "Connected · Saved";
     } catch (error) {
       editorStatus.textContent = "Connection test failed. The saved endpoint is unchanged.";
       showError("ai-settings-error", error?.message || String(error));
@@ -319,7 +315,7 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
 
   function openAliasEditor(name = null) {
     showError("ai-settings-error");
-    aliasEditing = { originalName: name };
+    aliasEditing = { originalName: name, expectedTarget: name ? draft.model_aliases[name] : null };
     aliasNameInput.value = name || "";
     aliasTargetInput.value = name ? draft.model_aliases[name] : "";
     aliasEditor.hidden = false;
@@ -331,7 +327,8 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
     aliasEditor.hidden = true;
   }
 
-  function saveAliasEditor() {
+  async function saveAliasEditor() {
+    if (busy) return false;
     const original = aliasEditing?.originalName || null;
     const name = aliasNameInput.value.trim().replace(/^@/, "");
     const target = aliasTargetInput.value.trim();
@@ -345,32 +342,11 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
       showError("ai-settings-error", `Model alias @${name} already exists.`);
       return false;
     }
-    const previousModel = editing ? currentEditorModel() : "";
-    if (original && original !== name) {
-      delete draft.model_aliases[original];
-      for (const endpoint of draft.endpoints) {
-        if (endpoint.model === `@${original}`) {
-          endpoint.model = `@${name}`;
-          endpoint.last_test = null;
-        }
-      }
-    }
-    const changingTarget = original && draft.model_aliases[original] !== undefined && draft.model_aliases[original] !== target;
-    if (changingTarget) {
-      for (const endpoint of draft.endpoints) {
-        if (endpoint.model === `@${name}`) endpoint.last_test = null;
-      }
-    }
-    draft.model_aliases[name] = target;
-    if (editing) {
-      let selected = previousModel;
-      if (original && original !== name && previousModel === `@${original}`) selected = `@${name}`;
-      syncModelOptions(selected);
-    }
-    markDirty(true);
+    const model = editing ? currentEditorModel() : "";
+    const payload = { action: "save_alias", name, target, original_name: original, expected_target: aliasEditing?.expectedTarget };
+    if (!await changeSettings(payload, original && model === `@${original}` ? `@${name}` : model)) return false;
     closeAliasEditor();
-    renderAliases();
-    renderGlobalStatus();
+    editorStatus.textContent = "";
     return true;
   }
 
@@ -381,11 +357,7 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
       showError("ai-settings-error", `Model alias @${name} is used by ${usedBy.join(", ")}. Change those endpoints first.`);
       return;
     }
-    delete draft.model_aliases[name];
-    if (editing) syncModelOptions(currentEditorModel());
-    markDirty(true);
-    renderAliases();
-    renderGlobalStatus();
+    changeSettings({ action: "delete_alias", name, expected_target: draft.model_aliases[name] });
   }
 
   function draftFrom(next) {
@@ -399,7 +371,6 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
   function populate(next) {
     projection = next;
     draft = draftFrom(next);
-    dirty = false;
     form.dataset.edited = "false";
     editing = null; aliasEditing = null;
     editor.hidden = true;
@@ -414,9 +385,8 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
     if (!preserveForm) renderGlobalStatus();
     try {
       const next = await request.load();
-      if (preserveForm && dirty && dialog.open) {
-        projection = next;
-        renderGlobalStatus();
+      if (preserveForm && dialog.open && (editing || aliasEditing || busy)) {
+        return next;
       } else if (dialog.open) {
         populate(next);
       } else {
@@ -427,36 +397,6 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
     } catch (error) {
       showError("ai-settings-error", error.message || String(error));
       throw error;
-    }
-  }
-
-  async function saveAll() {
-    if (busy) return;
-    showError("ai-settings-error");
-    if (!editor.hidden && !saveEndpointToDraft()) return;
-    if (!aliasEditor.hidden && !saveAliasEditor()) return;
-    if (draft.endpoints.length && !endpointById(draft.default_endpoint_id)) {
-      draft.default_endpoint_id = draft.endpoints[0].id;
-    }
-    const payload = {
-      default_endpoint_id: draft.default_endpoint_id,
-      endpoints: draft.endpoints.map(({ id, name, protocol, base_url, model }) => ({ id, name, protocol, base_url, model })),
-      model_aliases: { ...draft.model_aliases },
-    };
-    setBusy(true);
-    try {
-      const next = await request.save(payload);
-      projection = next;
-      draft = draftFrom(next);
-      dirty = false;
-      form.dataset.edited = "false";
-      renderAll();
-      $("ai-test-status").textContent = `AI settings saved. ${draft.endpoints.length ? `Default: ${defaultEndpoint()?.name}.` : "No endpoints configured."}`;
-      onChange(next);
-    } catch (error) {
-      showError("ai-settings-error", error.message || String(error));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -480,17 +420,18 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
   }
 
   form.addEventListener("input", () => {
-    if (editor.hidden && aliasEditor.hidden) markDirty(true);
+    if (!editor.hidden) editorStatus.textContent = "";
     showError("ai-settings-error");
   });
   form.addEventListener("change", () => {
-    if (editor.hidden && aliasEditor.hidden) markDirty(true);
+    if (!editor.hidden) editorStatus.textContent = "";
     showError("ai-settings-error");
   });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    saveAll();
+    if (!aliasEditor.hidden) saveAliasEditor();
+    else if (!editor.hidden) testEditor();
   });
 
   modelSelect.addEventListener("change", () => {
@@ -502,7 +443,6 @@ export function createAiSettings({ request = { load: loadAiSettings, save: saveA
 
   $("ai-add-endpoint").addEventListener("click", () => openEndpointEditor(null));
   $("ai-endpoint-cancel").addEventListener("click", closeEndpointEditor);
-  $("ai-endpoint-save").addEventListener("click", saveEndpointToDraft);
   $("ai-endpoint-test").addEventListener("click", testEditor);
   $("ai-add-alias").addEventListener("click", () => openAliasEditor(null));
   $("ai-alias-cancel").addEventListener("click", closeAliasEditor);

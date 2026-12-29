@@ -14,19 +14,36 @@ history files remain local; AI configuration is kept in a separate private file.
 3. Add one or more named loopback endpoints. Each endpoint has a name, Anthropic Messages / OpenAI
    Responses / OpenAI Chat Completions protocol, a loopback base URL such as
    `http://127.0.0.1:15721` (optionally ending in `/v1`, `/openai/v1`, `/anthropic/v1` or
-   `/litellm/v1`) and a model. Only loopback URLs are accepted.
+    `/litellm/v1`) and a model. Only loopback URLs are accepted.
+   New endpoints default to **CC Switch Codex**, **OpenAI Chat Completions** and
+   `http://127.0.0.1:6555`; all are editable. Existing endpoint URLs are preserved.
+   A new configuration offers aliases for `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.3-sol`,
+   `gpt-6.1-luna` and `deepseek` → `deepseek-v4.1-flash`, alongside the existing presets.
+    Presets do not imply proxy support. Existing saved endpoints and alias maps are not
+    overwritten when opening settings.
 4. Pick the **default** endpoint with the radio control in the endpoint list. Generation, alias
-   generation and connection tests use that default endpoint. If there are no endpoints, clicking
+   generation use that default endpoint. Connection tests use the selected row or editor candidate.
+   If there are no endpoints, clicking
    a task's ✨ entry opens AI settings directly while preserving the task draft and improvement popup.
 5. Optionally manage **Model aliases**: map a short name such as `sonnet` to a full model ID, then
    choose `@sonnet` in an endpoint's Model control. Endpoint rows and editors show only the alias;
    the resolver expands it to the full ID on the server for each request. Alias changes apply to
    every endpoint that references them; an alias in use cannot be deleted until those endpoints
    change. There is no automatic provider-catalog or "latest version" lookup.
-6. **Save AI settings**. **Test connection** is optional: it uses a synthetic prompt only and
-   does not send task text. A test failure or an untested endpoint never blocks generation or
-   saving; runtime failures are reported in the improvement popup. Changing an endpoint's protocol,
-   base URL or model clears its recorded last-test status until it is tested again.
+6. **Test & Save** is the endpoint editor's only save action. It uses a synthetic prompt
+   (never task text), then atomically saves the tested candidate and shows **Connected · Saved**.
+   It saves only that endpoint and its referenced alias, not another editor's input.
+   Failed tests do not change saved settings;
+   failed saves preserve editor input. Concurrent configuration changes refuse publication rather
+   than overwriting another tab. A deleted saved ID still reports an error.
+   A **Custom model ID** automatically appears in Model aliases when its endpoint is saved.
+   An existing alias for the same full model ID is reused; otherwise a bounded name is generated
+   from the model ID, adding a numeric suffix on a name collision without overwriting any alias.
+   Changing protocol, URL, model or a referenced alias clears stale test metadata. Testing remains
+   required before saving a new or edited endpoint; existing generation is never gated on testing.
+   **Save alias**, alias/endpoint deletion and default selection each persist immediately.
+   There is no global **Save AI Settings** or **Save remaining changes** button.
+   API callers can still use `POST /api/ai/test` without `save_endpoint: true` for diagnostic-only tests.
 7. Keys are not entered or stored in AI settings. Let CC Switch handle forwarding credentials, or
    optionally set `KANBAN_AI_API_KEY` in the server process environment before starting
    `./start.sh`. Do not put credentials in the base URL or create `.env*` files in this repository.
@@ -39,8 +56,8 @@ atomically with owner-only permissions and is not included in board backups, exp
 ## Prompt visibility and editable instructions
 
 The **AI improve** popup includes a collapsed **View prompt** section. Expanding it shows the exact
-rendered **System prompt** and **User prompt** that the current request sends, plus the prompt
-version/revision, selected endpoint/model and config path. The preview uses the same server-side
+rendered **System prompt** and **User prompt** that the current request sends. Technical metadata
+(version/revision, endpoint/model/URL and config path) stays out of this panel. The preview uses the same server-side
 prompt assembly as generation through `POST /api/ai/prompt-preview`; it does not call the model,
 write board state, take the busy slot or log prompt bodies. Keeping the preview collapsed avoids
 loading it until you ask to inspect it.
