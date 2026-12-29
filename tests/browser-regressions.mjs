@@ -1678,8 +1678,9 @@ test("Defining uses one permanent definition editor without a duplicate summary;
     equal(form.querySelectorAll('[data-check="class"]').length, 3);
     const who = form.querySelector('[data-check="who"]');
     equal(who.tagName, "INPUT");
-    assert(who.closest("label").classList.contains("missing-required"), "Who field uses the same missing style as other text fields");
-    equal(getComputedStyle(who).borderTopColor, "rgb(217, 45, 32)");
+    assert(who.closest("label").classList.contains("missing-required"), "Who field keeps its missing marker without tinting the input");
+    assert(getComputedStyle(who).borderTopColor !== "rgb(217, 45, 32)", "Missing input is not painted red");
+    equal(getComputedStyle(who.closest(".current-check").querySelector(".check-tag")).borderTopColor, "rgb(217, 45, 32)");
     equal(who.getAttribute("aria-required"), "true");
     equal(who.getAttribute("aria-invalid"), "true");
     assert(who.closest(".current-check").querySelector(".required-star"), "Who tag explicitly marks required");
@@ -2109,7 +2110,7 @@ test("Current checks are directly editable while Other checks remain collapsed",
   assert(form.querySelector(".work-agreement").matches("section"), "Work agreement is always expanded, not collapsible");
   equal([...form.querySelector(".detail-checks").children].filter((node) => node.matches(".detail-section")).map((node) => node.querySelector("h3").textContent), ["Task definition", "Current checks", "Other checks", "Subtasks"]);
   assert(!form.querySelector(".agreement-preview, .scope-reference, .subtask-create button:not(.subtask-plan-button)"), "Redundant summaries and Add button are absent");
-  assert(form.querySelector(".subtask-plan-button"), "AI subtask planning entry sits beside Enter-only subtask creation");
+  assert(form.querySelector(".detail-subtasks .detail-section-heading .subtask-plan-button"), "AI subtask planning entry sits in the Subtasks heading");
   assert([...form.querySelectorAll(".required-check-hint")].every(node => node.hidden === (!node.textContent || !node.parentElement.classList.contains("missing-required"))), "Only meaningful validation hints are shown");
   assert(!form.textContent.includes("Required in Work agreement in every status. Saving and closing are not blocked."), "Agreement fields do not repeat required-field instructions");
   for (const field of form.querySelectorAll(".work-agreement .missing-required")) {

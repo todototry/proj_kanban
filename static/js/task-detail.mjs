@@ -437,11 +437,13 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       finally { creatingChild = false; childInput.disabled = false; if (taskId === id) childInput.focus(); }
     };
     childInput.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); addChild(); } });
-    subtasks.append(el("h3", {}, ["Subtasks"]), childSummary, childList);
+    const subtasksHeading = el("div", { class: "detail-section-heading" }, [el("h3", {}, ["Subtasks"])]);
+    subtasks.append(subtasksHeading, childSummary, childList);
     if (canAddSubtask(task)) {
       const planButton = el("button", { type: "button", class: "button quiet field-ai-button subtask-plan-button", "aria-haspopup": "dialog", title: "AI plan subtasks", "aria-label": "AI plan subtasks" }, [el("span", { "aria-hidden": "true" }, ["✨"]), " AI plan subtasks"]);
       planButton.addEventListener("click", (event) => { event.preventDefault(); if (!aiApplying) openSubtaskPlan(); });
-      subtasks.append(el("div", { class: "subtask-create" }, [childInput, planButton]), childError);
+      subtasksHeading.append(planButton);
+      subtasks.append(el("div", { class: "subtask-create" }, [childInput]), childError);
     }
     refreshChildren();
     const other = el("section", { class: "detail-section other-checks" }, [el("h3", {}, ["Other checks"])]);
