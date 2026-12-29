@@ -169,3 +169,75 @@ export function latestPendingRun(runs = []) {
 export function latestRun(runs = []) {
   return (runs || [])[0] || null;
 }
+
+export function runActivityValue(run = {}) {
+  return run?.result_collected_at || run?.updated_at || run?.created_at || null;
+}
+
+export function runActivityTime(run = {}) {
+  const value = runActivityValue(run);
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+export function localDateKey(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/** Filter runs by local calendar activity time: today, specific date, or last 1/3/5/7 calendar days. */
+export function filterRunsByRecentRange(runs = [], preset = "7d", dateValue = "", now = new Date()) {
+  const list = Array.isArray(runs) ? runs : [];
+  const todayKey = localDateKey(now);
+  if (preset === "today") {
+    return list.filter((run) => localDateKey(runActivityValue(run)) === todayKey);
+  }
+  if (preset === "date") {
+    const target = /^\d{4}-\d{2}-\d{2}$/.test(String(dateValue || "")) ? String(dateValue) : todayKey;
+    return list.filter((run) => localDateKey(runActivityValue(run)) === target);
+  }
+  const days = { "1d": 1, "3d": 3, "5d": 5, "7d": 7 }[preset] || 7;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const startMs = start.getTime();
+  const endMs = end.getTime();
+  return list.filter((run) => {
+    const timestamp = runActivityTime(run);
+    return timestamp > 0 && timestamp >= startMs && timestamp < endMs;
+  });
+}
+
+export function groupRunsByTask(runs = [], { projectNames = {} } = {}) {
+  const groups = new Map();
+  for (const run of runs || []) {
+    if (!run || !run.id) continue;
+    const projectId = run.project_id || "";
+    const taskId = run.task_id || "";
+    const key = `${projectId}::${taskId}`;
+    let entry = groups.get(key);
+    if (!entry) {
+      entry = {
+        key,
+        projectId,
+        taskId,
+        title: run.task_title || taskId || "Untitled task",
+        projectName: projectNames[projectId] || projectId || "",
+        runs: [],
+        latestAt: 0,
+      };
+      groups.set(key, entry);
+    }
+    entry.runs.push(run);
+    entry.latestAt = Math.max(entry.latestAt, runActivityTime(run));
+    if (!entry.title || entry.title === taskId) entry.title = run.task_title || entry.title;
+  }
+  for (const entry of groups.values()) {
+    entry.runs.sort((a, b) => (runActivityTime(b) - runActivityTime(a)) || String(b.created_at || "").localeCompare(String(a.created_at || "")));
+  }
+  return [...groups.values()].sort((a, b) => (b.latestAt - a.latestAt) || a.title.localeCompare(b.title));
+}

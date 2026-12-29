@@ -13,6 +13,7 @@ import { registerGanttTests } from "./gantt-browser.mjs?v=independent-subtasks-2
 import { registerProjectSettingsTests } from "./project-settings-browser.mjs";
 import { registerTaskEnrichTests } from "./task-enrich-browser.mjs";
 import { registerSubtaskPlanTests, registerSubtaskPlanScrollTests } from "./subtask-plan-browser.mjs";
+import { createRecentRuns } from "../static/js/recent-runs.mjs";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -3018,6 +3019,93 @@ test("Task detail loads adopted artifacts from the run endpoint and artifact pop
     delete store.artifacts;
     store.state.projects[0].tasks = originalTasks;
     await detail.close();
+  }
+});
+
+test("Recent Agent Run history filters by date presets and jumps to Run detail", async () => {
+  const now = new Date();
+  const at = (daysAgo) => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, 10, 0, 0);
+    return date.toISOString();
+  };
+  const dateKey = (daysAgo) => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${date.getFullYear()}-${month}-${day}`;
+  };
+  const makeRun = (id, taskId, title, projectId, daysAgo, extra = {}) => ({
+    id, task_id: taskId, task_title: title, project_id: projectId, template_id: "start-development",
+    template_label: "Start development", template_stage: "in_progress", state: "launched", live_state: "done",
+    created_at: at(daysAgo), updated_at: at(daysAgo), result_collected_at: at(daysAgo),
+    decision_status: "pending", result_parsed: true, result_schema: "kanban.result.v2",
+    fields_total: 2, artifacts_total: 1, artifact_kinds: ["commit"], ...extra,
+  });
+  const runs = [
+    makeRun("run-today", "t1", "Task One", "p1", 0, { decision: { status: "pending", fields: {}, artifacts: {} } }),
+    makeRun("run-yesterday", "t1", "Task One", "p1", 1, { decision_status: "adopted",
+      decision: { status: "adopted", fields: { scope: { status: "adopted" } }, artifacts: { "0": { status: "adopted" } } } }),
+    makeRun("run-two", "t2", "Task Two", "p2", 2, { decision_status: "partially_adopted",
+      decision: { status: "partially_adopted", fields: { scope: { status: "conflict" } }, artifacts: {} } }),
+    makeRun("run-four", "t1", "Task One", "p1", 4, { decision_status: "dismissed",
+      decision: { status: "dismissed", fields: {}, artifacts: {} } }),
+    makeRun("run-six", "t3", "Task Three", "p2", 6),
+    makeRun("run-old", "t4", "Old Task", "p1", 8),
+  ];
+  const request = async (path) => {
+    assert(path === "/api/dispatch/runs", `Unexpected recent runs request: ${path}`);
+    return { runs: structuredClone(runs) };
+  };
+  const store = { state: { projects: [
+    { id: "p1", name: "Project One", tasks: [] },
+    { id: "p2", name: "Project Two", tasks: [] },
+  ] } };
+  const opened = [];
+  const recent = createRecentRuns({ store, request, onOpenRun: (id) => opened.push(id) });
+  const dialog = document.getElementById("agent-runs-dialog");
+  const range = document.getElementById("agent-runs-range");
+  const dateInput = document.getElementById("agent-runs-date");
+  const list = document.getElementById("agent-runs-list");
+  const summary = document.getElementById("agent-runs-summary");
+  try {
+    recent.open();
+    for (let i = 0; i < 100 && !(dialog.open && summary.textContent.includes("Within 7 days")); i += 1) await pause(20);
+    assert(dialog.open && summary.textContent.includes("Within 7 days"), "Recent Agent Run history dialog did not open");
+    assert([...range.options].map((option) => option.value).join(",") === "today,1d,3d,5d,7d,date", "Time range options missing");
+    assert(range.value === "7d", "Default range should be within 7 days");
+    equal(summary.textContent, "3 tasks · 5 runs · Within 7 days");
+    equal(list.querySelectorAll(".recent-task-group").length, 3);
+    const firstGroup = list.querySelector(".recent-task-group");
+    assert(firstGroup.textContent.includes("Task One") && firstGroup.textContent.includes("Project One"), "Task group heading/project missing");
+    equal([...firstGroup.querySelectorAll(".recent-run-row")].map((row) => row.dataset.runId), ["run-today", "run-yesterday", "run-four"]);
+    assert(firstGroup.textContent.includes("Start development") && firstGroup.textContent.includes("Awaiting review") && firstGroup.textContent.includes("Adopted"), "Run row status/template missing");
+    assert(firstGroup.textContent.includes("1/1 fields · 0/0 artifacts") || firstGroup.textContent.includes("artifacts"), "Run row counts missing");
+    // Preset filters update immediately without refetch.
+    range.value = "today"; range.dispatchEvent(new Event("change", { bubbles: true }));
+    equal(summary.textContent, "1 task · 1 run · Today");
+    equal([...list.querySelectorAll(".recent-run-row")].map((row) => row.dataset.runId), ["run-today"]);
+    range.value = "1d"; range.dispatchEvent(new Event("change", { bubbles: true }));
+    equal(summary.textContent, "1 task · 1 run · Within 1 day");
+    range.value = "3d"; range.dispatchEvent(new Event("change", { bubbles: true }));
+    equal(summary.textContent, "2 tasks · 3 runs · Within 3 days");
+    range.value = "5d"; range.dispatchEvent(new Event("change", { bubbles: true }));
+    equal(summary.textContent, "2 tasks · 4 runs · Within 5 days");
+    // Specific date input switches mode to date and filters exactly.
+    dateInput.value = dateKey(2);
+    dateInput.dispatchEvent(new Event("change", { bubbles: true }));
+    equal(range.value, "date");
+    equal(summary.textContent, `1 task · 1 run · ${dateKey(2)}`);
+    equal([...list.querySelectorAll(".recent-run-row")].map((row) => row.dataset.runId), ["run-two"]);
+    dateInput.value = dateKey(20);
+    dateInput.dispatchEvent(new Event("change", { bubbles: true }));
+    assert(list.textContent.includes("No Agent runs in this time range"), "Empty date state missing");
+    // Back to 7d and click a run -> closes dialog and opens Run detail.
+    range.value = "7d"; range.dispatchEvent(new Event("change", { bubbles: true }));
+    list.querySelector('[data-run-id="run-today"]').click();
+    equal(opened, ["run-today"]);
+    assert(!dialog.open, "Recent runs dialog should close before opening Run detail");
+  } finally {
+    if (dialog.open) dialog.close();
   }
 });
 

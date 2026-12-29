@@ -18,6 +18,7 @@ import { createDispatch } from "./dispatch.mjs";
 import { createAiSettings } from "./ai-settings.mjs";
 import { createAiPromptSettings } from "./ai-prompts.mjs";
 import { createAgentTemplates } from "./agent-templates.mjs";
+import { createRecentRuns } from "./recent-runs.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -86,6 +87,10 @@ dispatch = createDispatch({ store, onChange: () => { if (store.state?.projects?.
   onOpenTemplates: () => agentTemplates.open(),
   onTaskHistory: (id, runId) => showTaskHistory(id, null, runId),
   onOpenTask: (id, field) => safe(() => detail.open(id, { checks: Boolean(field && !["title", "description", "attention_note"].includes(field)), checkId: field, attention: field === "attention_note" })),
+});
+const recentRuns = createRecentRuns({
+  store,
+  onOpenRun: (runId) => safe(() => dispatch.openRun(runId, { view: "run" })),
 });
 document.addEventListener("kanban:open-agent-run", (event) => {
   if (!event.detail?.runId) return;
@@ -606,6 +611,8 @@ $("toggle-backlog").addEventListener("click", () => { showBacklog = !showBacklog
 $("toggle-archive").addEventListener("click", () => { showArchived = !showArchived; remember(KEYS.archive, showArchived ? "open" : "closed"); if (!showArchived && mobileStatus === "archived") mobileStatus = "defining"; render(); });
 $("mobile-status").addEventListener("change", (event) => { mobileStatus = event.target.value; remember(KEYS.status, mobileStatus); render(); });
 $("search-icon").append(icon("search", 15));
+$("agent-runs-icon").append(icon("history", 14));
+$("open-agent-runs").addEventListener("click", () => recentRuns.open());
 $("today-icon").append(icon("sun", 18));
 $("search").addEventListener("input", (event) => { filters.query = event.target.value; render(); });
 $("priority-filter").addEventListener("change", (event) => { filters.priority = event.target.value; render(); });
