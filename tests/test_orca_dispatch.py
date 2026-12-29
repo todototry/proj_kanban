@@ -810,7 +810,7 @@ class DispatchTests(unittest.TestCase):
         self.assertFalse(manifest_path.exists(), "failed board save must not publish run artifacts")
         self.assertEqual((main.dispatch_directory() / "ledger.json").read_bytes(), ledger)
 
-    def test_task_artifact_endpoint_reads_legacy_embedded_artifacts_as_fallback(self):
+    def test_legacy_embedded_task_artifacts_are_discarded(self):
         self.data["projects"][0]["tasks"][0]["artifacts"] = [{
             "id": "artifact_legacy_0", "kind": "note", "subtype": "", "label": "Legacy note",
             "location": "data.json", "summary": "old", "metrics": [], "tags": [], "attrs": {},
@@ -818,9 +818,9 @@ class DispatchTests(unittest.TestCase):
             "source": "agent_result",
         }]
         self.write()
-        artifacts = main.task_adopted_artifacts("t1", self.req)["artifacts"]
-        self.assertEqual(len(artifacts), 1)
-        self.assertEqual(artifacts[0]["label"], "Legacy note")
+        task = main.read_state()["projects"][0]["tasks"][0]
+        self.assertNotIn("artifacts", task)
+        self.assertEqual(main.task_adopted_artifacts("t1", self.req)["artifacts"], [])
 
     def test_v2_adopt_validation_requires_subset_and_nonempty_selection(self):
         _, run, detail = self.completed_v2_result()

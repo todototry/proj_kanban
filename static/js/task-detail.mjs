@@ -199,7 +199,7 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
     if (dialog.open && !await close({ restoreFocus: false })) return;
     const task = store.task(id);
     if (!task) return;
-    const embeddedArtifacts = Array.isArray(task.artifacts) ? task.artifacts.filter((artifact) => artifact && typeof artifact === "object") : [];
+    const embeddedArtifacts = [];
     taskId = id;
     detailGeneration += 1;
     const panelGeneration = detailGeneration;

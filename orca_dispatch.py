@@ -169,12 +169,8 @@ def write_run_artifacts(directory, run, artifacts, adopted_at=None):
     return manifest
 
 
-def list_task_artifacts(directory, task_id, legacy_artifacts=None):
-    """Aggregate adopted artifacts for a task from every run manifest.
-
-    Legacy ``task.artifacts`` entries from earlier boards remain readable as a
-    fallback without being copied into new task state.
-    """
+def list_task_artifacts(directory, task_id):
+    """Aggregate adopted artifacts for a task from every run manifest."""
     ledger = load_ledger(directory)
     collected = []
     seen = set()
@@ -200,15 +196,6 @@ def list_task_artifacts(directory, task_id, legacy_artifacts=None):
             if manifest.get("target", {}).get("key") and not item.get("target_key"):
                 item["target_key"] = manifest["target"].get("key")
             collected.append(item)
-    for artifact in legacy_artifacts or []:
-        if not isinstance(artifact, dict):
-            continue
-        artifact_id = artifact.get("id")
-        key = artifact_id or f"legacy:{len(collected)}"
-        if key in seen:
-            continue
-        seen.add(key)
-        collected.append(copy.deepcopy(artifact))
     return collected
 
 
@@ -379,9 +366,7 @@ def task_context(state, project_id, task_id, artifacts=None):
     fields = ("id", "title", "description", "alias", "status", "priority", "parent_id", "checks", "attention_action",
               "attention_note", "deadline", "started_at", "estimate_hours", "ticket_url", "progress")
     snapshot = {key: copy.deepcopy(task.get(key)) for key in fields}
-    if artifacts is None:
-        artifacts = task.get("artifacts") if isinstance(task.get("artifacts"), list) else []
-    snapshot["artifacts"] = copy.deepcopy(list(artifacts)[-5:])
+    snapshot["artifacts"] = copy.deepcopy(list(artifacts or [])[-5:])
     relatives = [t for t in project.get("tasks", []) if t.get("id") == task.get("parent_id") or t.get("parent_id") == task_id]
     family = [{key: t.get(key) for key in ("id", "title", "status", "parent_id", "checks")} for t in relatives]
     return {"project_id": project_id, "project": project.get("name", project_id), "task": snapshot,
@@ -389,14 +374,13 @@ def task_context(state, project_id, task_id, artifacts=None):
 
 
 def task_recent_artifacts(directory, task, limit=5):
-    legacy = task.get("artifacts") if isinstance(task, dict) and isinstance(task.get("artifacts"), list) else None
     if directory is not None:
         try:
-            all_artifacts = list_task_artifacts(directory, task.get("id"), legacy)
+            all_artifacts = list_task_artifacts(directory, task.get("id"))
         except Refusal:
-            all_artifacts = list(legacy or [])
+            all_artifacts = []
     else:
-        all_artifacts = list(legacy or [])
+        all_artifacts = []
     return agent_workflow.recent_artifacts({"artifacts": all_artifacts}, limit=limit)
 
 

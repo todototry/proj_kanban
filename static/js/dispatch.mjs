@@ -278,7 +278,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
       ]),
       el("p", { class: "field-hint" }, ["可额外返回其他字段建议或 open questions；不匹配 stage 也不阻断 launch。"]),
     ]);
-    const recent = optionsData?.recent_artifacts || task.artifacts?.slice(-5) || [];
+    const recent = optionsData?.recent_artifacts || [];
     const right = el("div", { class: "template-task-card" }, [
       el("span", { class: "eyebrow" }, ["任务快照（启动时冻结，用于 before 对比）"]),
       el("div", { class: "template-status-line" }, [

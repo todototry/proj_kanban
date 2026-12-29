@@ -526,6 +526,9 @@ def task_stress(task: dict) -> int:
 
 def migrate_task(task: dict) -> bool:
     changed = bool(remove_dependency_history(task))
+    if "artifacts" in task:
+        task.pop("artifacts", None)
+        changed = True
     # Rename stages without changing task identity, percentages or history dates.
     status = task.get("status")
     if status in LEGACY_TASK_STATUSES:
@@ -2077,11 +2080,9 @@ def task_adopted_artifacts(task_id: str, request: Request) -> dict:
     directory = dispatch_directory()
     with LOCK:
         data = load_unlocked()
-        project, index = require_task(data, task_id)
-        task = project["tasks"][index]
-        legacy = task.get("artifacts") if isinstance(task.get("artifacts"), list) else None
+        require_task(data, task_id)
     try:
-        artifacts = orca_dispatch.list_task_artifacts(directory, task_id, legacy_artifacts=legacy)
+        artifacts = orca_dispatch.list_task_artifacts(directory, task_id)
     except orca_dispatch.Refusal as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"task_id": task_id, "artifacts": artifacts}
