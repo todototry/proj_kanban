@@ -99,7 +99,9 @@ python3 .agents/skills/kanban-dispatch/scripts/kanban_dispatch.py ledger
 ```
 
 Preparation is not approval. Approval applies to the exact prompt, task family context,
-source mode and configuration hash. Changed context/config requires a new plan. Dispatch
+source mode and configuration hash. Shared phase metadata and markdown prompt templates are
+tracked in `config/agent-workflow.json` and `config/prompts/agent/*.md` (not `data.json`);
+changing them changes the workflow hash and requires a new plan. Dispatch
 does not retry accepted requests. An unknown result keeps the reservation, with receipts
 and errors retained in the ledger, and must be reconciled manually. No automatic cleanup
 or deletion of worktrees is performed. Each run gets a unique `feature/kanban-...` branch.

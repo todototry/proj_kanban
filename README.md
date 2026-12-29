@@ -32,7 +32,14 @@ are generated; there is no key to fill in. **Import local candidates** adds draf
 the old registry, without saving. Saved Project settings take precedence over old mappings,
 including explicitly empty repositories. See [Project execution settings](docs/project-execution.md).
 
-Prompts, legacy bindings and ledger stay ignored in `.kanban-dispatch/`. Saving project
+Global **Settings → Agent workflow…** controls the Investigate / Enrich / Implement phases,
+the board-status → default-phase mapping and editable markdown prompts. These live in
+git-tracked `config/agent-workflow.json` and `config/prompts/agent/*.md`, separate from
+personal `data.json`, so they can be reviewed and reused in another checkout; the board and
+dispatch skill read the same module. Prepared plans freeze the assembled Prompt and workflow
+hash, so changing the tracked workflow requires a fresh prepare/approve.
+
+Legacy bindings and the execution ledger stay ignored in `.kanban-dispatch/`. Saving project
 settings associates repositories but never starts an Agent, runs instructions, or changes
 tasks/Today. Local Orca execution still requires approval of a prepared Prompt. Automatic
 supervision, task-state writeback, merge and push are not provided. No environment file or
@@ -152,6 +159,9 @@ Stress appears in details with a score, band label and band-colored slider: **0�
 | `llm_client.py` | Loopback protocol adapters, deadlines, concurrency and redacted failures |
 | `static/js/ai-api.mjs` | Dedicated AI metadata/generation requests outside board mutation queue |
 | `static/js/ai-settings.mjs` | Global AI settings: endpoints, default selection, model aliases and optional connection tests |
+| `agent_workflow.py` | Tracked Agent workflow config, validation, prompt assembly and phases |
+| `config/agent-workflow.json` / `config/prompts/agent/*.md` | Git-tracked status→phase mapping and editable phase markdown prompts |
+| `static/js/agent-workflow.mjs` | Global Agent workflow settings UI |
 | `static/js/task-enrich.mjs` | Auto-generating field/whole-task modal review, refine and apply UI |
 | `static/js/collaboration.mjs` | Pure stakeholder/meeting-scene projections and role labels |
 | `static/js/collaboration-editor.mjs` | Collaboration fields inside the existing task draft |

@@ -3,6 +3,7 @@
 import copy
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
+import agent_workflow
 import main
 import orca_dispatch as od
 
@@ -466,6 +468,74 @@ class DispatchTests(unittest.TestCase):
         self.assertTrue(listed["runs"][0]["active"])
         with self.assertRaises(HTTPException):
             main.dispatch_approve(plan["id"], self.req)
+
+
+    def test_agent_workflow_status_mapping_and_enrich_phase(self):
+        self.data["projects"][0]["tasks"][0]["status"] = "defining"
+        self.data["projects"][0]["tasks"][0]["checks"] = {}
+        self.write()
+        options = self.options()
+        self.assertEqual(options["recommended_phase"], "enrich")
+        self.assertEqual(options["mapped_phase"], "enrich")
+        self.assertIn("enrich", [phase["id"] for phase in options["phases"]])
+        self.assertEqual(options["readiness"]["enrich"], [])
+        plan = self.prepare()["plan"]
+        self.assertEqual(plan["mode"], "enrich")
+        self.assertEqual(plan["phase"], "enrich")
+        self.assertIn("仅进行只读分析", plan["prompt"])
+        self.assertIn("workflow_hash", plan)
+        run = main.dispatch_approve(plan["id"], self.req)["run"]
+        self.assertEqual(run["state"], "launched")
+
+    def test_agent_workflow_status_defaults_choose_recommended_phase(self):
+        workflow = agent_workflow.load_workflow()
+        for status, expected in (("backlog", "investigate"), ("defining", "enrich"),
+                                 ("blocked", "investigate"), ("in_progress", "implement")):
+            task = copy.deepcopy(self.task)
+            task["status"] = status
+            if status != "in_progress":
+                task["checks"] = {}
+            phase, _readiness, _mapped = od.recommended_phase(task, workflow)
+            self.assertEqual(phase, expected, status)
+        complete = copy.deepcopy(self.task)
+        complete["status"] = "delivering"
+        self.assertIsNone(od.recommended_phase(complete, workflow)[0])
+
+    def test_additional_instructions_are_frozen_in_prompt_and_plan(self):
+        plan = self.prepare(additional_instructions="Focus on the smallest scope; list two options.")["plan"]
+        self.assertEqual(plan["additional_instructions"], "Focus on the smallest scope; list two options.")
+        self.assertIn("Focus on the smallest scope; list two options.", plan["prompt"])
+        self.assertIn("本次运行的补充要求", plan["prompt"])
+        run = main.dispatch_approve(plan["id"], self.req)["run"]
+        self.assertEqual(run["state"], "launched")
+
+    def test_workflow_config_change_stales_prepared_plan(self):
+        temp = tempfile.TemporaryDirectory()
+        try:
+            config_dir = Path(temp.name) / "config"
+            shutil.copytree(agent_workflow.DEFAULT_CONFIG.parent, config_dir)
+            with patch.object(agent_workflow, "CONFIG_PATH", config_dir / "agent-workflow.json"):
+                plan = self.prepare(name="workflow-stale")["plan"]
+                public = agent_workflow.public_workflow()
+                payload = {
+                    "policy": public["policy"] + "\n\nChanged after prepare.",
+                    "status_defaults": public["status_defaults"],
+                    "phases": {
+                        phase: {key: item[key] for key in ("label", "purpose", "prompt")}
+                        for phase, item in public["phases"].items()
+                    },
+                }
+                agent_workflow.save_workflow(payload)
+                with self.assertRaises(HTTPException) as caught:
+                    main.dispatch_approve(plan["id"], self.req)
+                self.assertIn("workflow config changed", caught.exception.detail)
+        finally:
+            temp.cleanup()
+
+    def test_enrich_phase_does_not_accept_investigation_brief(self):
+        with self.assertRaises(HTTPException) as caught:
+            self.prepare(mode="enrich", investigation_brief="Read these files")
+        self.assertIn("investigate", caught.exception.detail)
 
 
 if __name__ == "__main__":

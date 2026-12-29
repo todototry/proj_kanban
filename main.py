@@ -26,6 +26,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+import agent_workflow
 import ai_prompts
 import ai_settings
 import history_store
@@ -1943,7 +1944,7 @@ def project_execution_candidates(project_id: str) -> dict:
 
 class DispatchPrepare(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["implement", "investigate"] | None = None
+    mode: Literal["implement", "investigate", "enrich"] | None = None
     repo: str | None = Field(default=None, max_length=200)
     name: str | None = Field(default=None, max_length=80)
     agent: str | None = Field(default=None, max_length=100)
@@ -1951,6 +1952,7 @@ class DispatchPrepare(BaseModel):
     effort: str | None = Field(default=None, max_length=40)
     investigation_brief: str = Field(default="", max_length=16400)
     read_sources: list[str] = Field(default_factory=list, max_length=20)
+    additional_instructions: str = Field(default="", max_length=16384)
 
 
 def dispatch_directory() -> Path:
@@ -2038,6 +2040,26 @@ def dispatch_run_detail(run_id: str, request: Request) -> dict:
         return orca_dispatch.get_run_detail(directory, run_id, orca_dispatch.Runner())
     except orca_dispatch.Refusal as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/agent-workflow")
+def agent_workflow_get(request: Request) -> dict:
+    require_dispatch_origin(request)
+    try:
+        return agent_workflow.public_workflow()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/agent-workflow")
+def agent_workflow_put(request: Request, body: dict = Body(...)) -> dict:
+    require_dispatch_origin(request)
+    try:
+        return agent_workflow.save_workflow(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="Agent workflow config could not be saved to the tracked config files.") from exc
 
 
 @app.post("/api/projects/{project_id}/collaboration/{kind}")

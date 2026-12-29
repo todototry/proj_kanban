@@ -165,7 +165,11 @@ candidate mappings into confirmed ones merely because a project is called CPS or
 ## Prepare and approve
 
 Run `python3 <script> prepare --project <id> --task <id> --source auto`, optionally with
-`--repo <key>`, `--mode investigate` and `--name <meaningful-short-name>`. This writes an independent draft plan, not board state.
+`--repo <key>`, `--mode investigate|enrich` and `--name <meaningful-short-name>`. This writes an independent draft plan, not board state.
+The shared prompt templates and phase metadata live in git-tracked `config/agent-workflow.json`
+and `config/prompts/agent/*.md`; edit them there (or from the board's Settings → Agent workflow…)
+and review the diff before committing. Never store prompts in personal `data.json`. `enrich` is
+read-only task-definition analysis and never modifies code, tasks or history.
 Show the user its plan ID, complete prompt, target, Agent choice, proposed branch, scope and
 verification notes. Implementation requires decided work plus Who/Scope/Deliverable/Criteria.
 Investigation is bounded read-only research and does not authorize code changes or external

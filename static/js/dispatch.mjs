@@ -19,7 +19,7 @@ export function runBadge(run) {
   return runLabel(run);
 }
 
-const MODE_LABELS = { implement: "Implement", investigate: "Investigate (read-only)" };
+const MODE_LABELS = { implement: "Implement", investigate: "Investigate (read-only)", enrich: "Enrich" };
 const SELECTION_LABELS = {
   explicit: "explicitly selected",
   task_alias: "matched the task title or notes",
@@ -104,21 +104,33 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     $("dispatch-plan-status").textContent = message || "";
   }
 
+  function phaseInfo(mode) {
+    return (optionsData?.phases || []).find((phase) => phase.id === mode) || null;
+  }
+
+  function phaseLabel(mode) {
+    return phaseInfo(mode)?.label || MODE_LABELS[mode] || mode || "—";
+  }
+
   function updateModeHint() {
     if (!optionsData) return;
     const form = $("dispatch-form");
     const mode = form.elements.namedItem("mode").value;
     const issues = optionsData.readiness?.[mode] || [];
+    const info = phaseInfo(mode);
+    const mapped = optionsData.mapped_phase;
+    const defaultNote = mapped === mode ? " Recommended by the global workflow setting for this status."
+      : mapped ? ` Global workflow default for this status: ${phaseLabel(mapped)}.` : "";
     $("dispatch-mode-hint").textContent = issues.length
       ? issues.join("; ")
-      : "Ready to launch. This mode is selected automatically from the task's readiness; change it only if both modes are available.";
+      : `${info?.purpose || "Ready to launch."}${defaultNote}`;
     $("dispatch-brief-row").hidden = mode !== "investigate";
   }
 
   function renderPlan(plan) {
     const rows = [
       ["Plan", plan.id],
-      ["Mode", MODE_LABELS[plan.mode] || plan.mode],
+      ["Phase", phaseLabel(plan.phase || plan.mode)],
       ["Repository", plan.target?.path || ""],
       ["Worktree", plan.worktree_path || ""],
       ["Branch", plan.branch || ""],
@@ -163,6 +175,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
           model: fields.namedItem("model").value.trim() || null,
           effort: fields.namedItem("effort").value.trim() || null,
           investigation_brief: mode === "investigate" ? fields.namedItem("investigation_brief").value : "",
+          additional_instructions: fields.namedItem("additional_instructions").value,
         },
       });
       if (mine !== prepareSequence) return;
@@ -217,13 +230,16 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
       if (currentTaskId !== taskId) return;
       optionsData = data;
       const fields = form.elements;
-      const implement = data.readiness?.implement || [];
-      const investigate = data.readiness?.investigate || [];
-      const modeEntries = [
-        ["implement", `Implement${implement.length ? ` — unavailable: ${implement.join("; ")}` : ""}`, Boolean(implement.length)],
-        ["investigate", `Investigate (read-only)${investigate.length ? ` — unavailable: ${investigate.join("; ")}` : ""}`, Boolean(investigate.length)],
+      const phases = data.phases?.length ? data.phases : [
+        { id: "investigate", label: "Investigate" },
+        { id: "enrich", label: "Enrich" },
+        { id: "implement", label: "Implement" },
       ];
-      fillSelect(fields.namedItem("mode"), modeEntries, data.recommended_mode);
+      const modeEntries = phases.map((phase) => {
+        const issues = data.readiness?.[phase.id] || [];
+        return [phase.id, `${phase.label || MODE_LABELS[phase.id] || phase.id}${issues.length ? ` — unavailable: ${issues.join("; ")}` : ""}`, Boolean(issues.length)];
+      });
+      fillSelect(fields.namedItem("mode"), modeEntries, data.recommended_phase ?? data.recommended_mode);
       const targets = data.targets || [];
       const repoEntries = targets.length
         ? [...(data.selected_target ? [] : [["", "Choose a repository…"]]), ...targets.map((target) => [target.key, `${target.name}${target.default ? " (default)" : ""}`])]
@@ -241,15 +257,18 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
       fields.namedItem("effort").value = data.preferences?.effort || "";
       fields.namedItem("name").value = data.suggested_name || "";
       fields.namedItem("investigation_brief").value = "";
+      fields.namedItem("additional_instructions").value = "";
       if (data.orca_error) {
         $("dispatch-plan-status").textContent = "";
         showError("dispatch-error", `Orca is not available: ${data.orca_error}`);
       }
       updateModeHint();
       if (data.warnings?.length) $("dispatch-plan-status").textContent = data.warnings.join(" ");
-      if (!data.recommended_mode) {
+      if (!(data.recommended_phase ?? data.recommended_mode)) {
         clearPlan("");
-        if (!data.orca_error) showError("dispatch-error", "Execution is complete; review delivery rather than launching an agent.");
+        if (!data.orca_error) showError("dispatch-error", data.task?.status === "delivering" || data.task?.status === "archived"
+          ? "Execution is complete; review delivery rather than launching an agent."
+          : "No launch phase is available for this task.");
         return;
       }
       await prepareCurrent();
@@ -328,7 +347,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
       }, [
         el("span", { class: `dispatch-run-history-state tone-${badge.tone}` }, [badge.label]),
         el("span", { class: "dispatch-run-history-meta" }, [
-          `${run.mode === "investigate" ? "Investigate" : "Implement"}${run.branch ? ` · ${run.branch}` : ""}${run.created_at ? ` · ${formatRunTime(run.created_at)}` : ""}`,
+          `${MODE_LABELS[run.phase || run.mode] || run.phase || run.mode || "Run"}${run.branch ? ` · ${run.branch}` : ""}${run.created_at ? ` · ${formatRunTime(run.created_at)}` : ""}`,
         ]),
       ]);
       select.addEventListener("click", () => openRun(run.id));
@@ -353,7 +372,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     const badge = runLabel({ ...detail, live_state: detail.live?.state, active: detail.active });
     const rows = [
       ["State", `${badge.label}${detail.state !== "launched" ? ` (${detail.state})` : ""}`],
-      ["Mode", detail.mode === "investigate" ? "Investigate (read-only)" : "Implement"],
+      ["Phase", MODE_LABELS[detail.phase || detail.mode] || detail.mode || "—"],
       ["Agent", detail.agent || "—"],
       ["Run", detail.id],
       ["Worktree", detail.worktree_path || "—"],

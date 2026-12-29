@@ -9,15 +9,23 @@ priority are never changed by a launch.
 ## Flow
 
 1. On a Today card choose **Launch agent** (also in the task menu).
-2. The server reads saved Project settings, task readiness and installed Orca agents:
+2. The server reads saved Project settings, the tracked global Agent workflow, task readiness
+   and installed Orca agents. Three phases are defined globally:
+   - **Investigate** is read-only and remains available for incomplete work; it accepts an
+     optional investigation brief and explicit read sources.
+   - **Enrich** is read-only analysis that proposes task definition fields and open questions;
+     it never edits files, tasks or history.
    - **Implement** requires decided work plus Who, Scope, Deliverable and Criteria, and is
      disabled for Backlog / Blocked / completed tasks.
-   - **Investigate (read-only)** remains available for incomplete work and accepts an optional
-     investigation brief.
+   - The global workflow maps each board status to a default phase (Backlog → Investigate,
+     Defining → Enrich, In progress → Implement, Blocked → Investigate, Delivering/Archived →
+     none). Readiness still decides whether a phase can be selected, and the user can choose
+     another available phase.
    - Repository selection follows saved settings: explicit choice, task name/alias match,
      project default, then sole repository. Multiple matches need an explicit choice.
-3. The dialog freezes a plan and shows its id, mode, target path, branch, base commit, agent
-   and full Chinese Prompt. Changing an option prepares a new plan.
+3. The dialog freezes a plan and shows its id, phase, target path, branch, base commit, agent
+   and full Chinese Prompt. Optional **Additional instructions for this run** are included in
+   that Prompt. Changing an option prepares a new plan.
    If the target repository does not ignore `.worktrees/`, the plan shows a warning with the
    `.gitignore` path to fix; it does not block preparation or launch.
 4. **Approve & launch** creates:
@@ -60,13 +68,29 @@ rejected; task data is never returned or modified by these endpoints.
 | GET | `/api/dispatch/runs?project_id=&task_id=` | Ledger runs merged with Orca live state |
 | GET | `/api/dispatch/runs/{run_id}` | Run detail, agent conversation entries and locally snapshotted final output |
 | POST | `/api/dispatch/runs/{run_id}/activate` | Reveal the run in Orca; tries session-resolved worktree first, then the stored worktree/terminal handle |
+| GET | `/api/agent-workflow` | Read tracked status mapping, phase metadata and markdown prompt templates |
+| PUT | `/api/agent-workflow` | Validate and write tracked workflow config and markdown templates |
 
 The run drawer's **Open in Orca** button calls `activate`. Terminal runs use
 `orca terminal switch --terminal <handle>` first; chat runs use
 `orca worktree activate --worktree id:<repoId>::<path>`. Modern Orca CLI has no separate
 command to select one chat tab by session id, so a chat run opens its worktree workspace.
 
-## State and history
+## Agent workflow prompts and phases
+
+Global Agent workflow configuration is git-tracked, not stored in personal `data.json`:
+
+- `config/agent-workflow.json`: status → default phase mapping and phase metadata.
+- `config/prompts/agent/policy.md`: role, language and reporting guidance.
+- `config/prompts/agent/investigate.md`, `enrich.md`, `implement.md`: phase prompts.
+
+**Settings → Agent workflow…** edits these files through the board API; saving writes the
+files and leaves a visible git diff to review and commit. The fixed safety boundary (worktree
+scope, no push/merge/deploy, no credentials or board mutation, bounded read sources) is
+server-enforced and appended separately, so editing templates cannot remove it. Prepared plans
+record a workflow hash and the frozen Prompt; changing the tracked workflow invalidates old
+plans and requires a fresh prepare/approve. The board and skill CLI share the same prompt
+module and config.
 
 `.kanban-dispatch/` stays ignored and separate from `data.json` / `history.json`:
 
