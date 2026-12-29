@@ -80,22 +80,48 @@ RUN_ARTIFACTS_DIR = "runs"
 RUN_ARTIFACTS_FILE = "artifacts.json"
 
 
-def _run_storage_segment(run_id):
-    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id):
-        raise Refusal("Invalid run ID for artifact storage")
-    if run_id in {".", ".."} or "/" in run_id or "\\" in run_id:
-        raise Refusal("Invalid run ID for artifact storage")
-    return run_id
+def _run_storage_segment(value, label="run"):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value):
+        raise Refusal(f"Invalid {label} for artifact storage")
+    if value in {".", ".."} or "/" in value or "\\" in value:
+        raise Refusal(f"Invalid {label} for artifact storage")
+    return value
 
 
-def run_artifacts_path(directory, run_id):
-    segment = _run_storage_segment(run_id)
-    return Path(directory) / RUN_ARTIFACTS_DIR / segment / RUN_ARTIFACTS_FILE
+def _artifact_identity(directory, run_or_id, project_id=None, target_key=None):
+    if isinstance(run_or_id, dict):
+        run = run_or_id
+    else:
+        run_id = run_or_id
+        ledger = load_ledger(directory)
+        run = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+        if run is None:
+            raise Refusal("Unknown run for artifact storage")
+    run_id = _run_storage_segment(run.get("id"), "run ID")
+    project_segment = _run_storage_segment(run.get("project_id") or project_id or "unassigned", "project ID")
+    target = run.get("target") if isinstance(run.get("target"), dict) else {}
+    target_value = target.get("key") if target.get("key") is not None else (target_key or "unassigned")
+    target_segment = _run_storage_segment(target_value, "target key")
+    return run, run_id, project_segment, target_segment
 
 
-def load_run_artifacts(directory, run_id, required=False):
-    """Load one run's adopted-artifact manifest from ``runs/<run_id>/``."""
-    path = run_artifacts_path(directory, run_id)
+def run_artifacts_path(directory, run_or_id, project_id=None, target_key=None):
+    """Path: ``runs/<project_id>/<run_id>/<target_key>/artifacts.json``.
+
+    Run-scoped isolation keeps same file keys/labels from different runs apart;
+    project and target directories keep browsing grouped while each run freezes
+    the target identity that actually launched it.
+    """
+    _run, run_id, project_segment, target_segment = _artifact_identity(
+        directory, run_or_id, project_id=project_id, target_key=target_key
+    )
+    return (Path(directory) / RUN_ARTIFACTS_DIR / project_segment / run_id
+            / target_segment / RUN_ARTIFACTS_FILE)
+
+
+def load_run_artifacts(directory, run_or_id, required=False, project_id=None, target_key=None):
+    """Load one run's adopted-artifact manifest from the run-scoped directory."""
+    path = run_artifacts_path(directory, run_or_id, project_id=project_id, target_key=target_key)
     if not path.is_file():
         if required:
             raise Refusal("Run artifact record is missing")
@@ -111,15 +137,15 @@ def load_run_artifacts(directory, run_id, required=False):
 
 
 def write_run_artifacts(directory, run, artifacts, adopted_at=None):
-    """Persist adopted artifacts for one run under ``runs/<run_id>/artifacts.json``.
+    """Persist adopted artifacts for one run under ``runs/<project_id>/<run_id>/<target_key>/``.
 
     Existing records for the same run are retained and merged by artifact id, so
     re-running or updating a run cannot drop earlier adopted outputs. Other runs
     keep separate directories, including when they use identical file keys/labels.
     """
-    run_id = run.get("id")
-    path = run_artifacts_path(directory, run_id)
-    existing = load_run_artifacts(directory, run_id) or {
+    _run, run_id, _project_segment, _target_segment = _artifact_identity(directory, run)
+    path = run_artifacts_path(directory, run)
+    existing = load_run_artifacts(directory, run) or {
         "version": ARTIFACT_STORE_VERSION,
         "run_id": run_id,
         "project_id": run.get("project_id"),
@@ -177,7 +203,7 @@ def list_task_artifacts(directory, task_id):
     for run in ledger.get("runs", []):
         if run.get("task_id") != task_id:
             continue
-        manifest = load_run_artifacts(directory, run.get("id")) if isinstance(run, dict) and run.get("id") else None
+        manifest = load_run_artifacts(directory, run) if isinstance(run, dict) and run.get("id") else None
         if not manifest:
             continue
         for artifact in manifest.get("artifacts", []):
@@ -1339,7 +1365,7 @@ def get_run_detail(directory, run_id, runner):
     detail["result_adoptable"] = result is not None and detail["decision_status"] == "pending"
     detail["legacy"] = run.get("dispatch_core") != 3
     try:
-        manifest = load_run_artifacts(directory, run.get("id")) if run.get("id") else None
+        manifest = load_run_artifacts(directory, run) if run.get("id") else None
         detail["adopted_artifacts"] = copy.deepcopy(manifest.get("artifacts", [])) if manifest else []
     except Refusal:
         detail["adopted_artifacts"] = []

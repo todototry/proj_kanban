@@ -2315,7 +2315,7 @@ def dispatch_adopt(run_id: str, request: Request, body: DispatchAdopt | None = B
         artifact_holder = {"records": [], "adopted_at": None}
         existing_run_artifact_ids = set()
         try:
-            existing_manifest = orca_dispatch.load_run_artifacts(directory, run_id)
+            existing_manifest = orca_dispatch.load_run_artifacts(directory, run)
             if existing_manifest:
                 existing_run_artifact_ids = {item.get("id") for item in existing_manifest.get("artifacts", [])
                                             if isinstance(item, dict)}

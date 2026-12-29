@@ -681,8 +681,8 @@ class DispatchTests(unittest.TestCase):
         self.assertTrue(task["description"].endswith("\n\n" + before["description"]))
         self.assertEqual(task["checks"]["criteria"], before["checks"]["criteria"])
         self.assertNotIn("artifacts", task)
-        manifest_path = main.dispatch_directory() / "runs" / run["id"] / "artifacts.json"
-        self.assertTrue(manifest_path.is_file(), "adopted artifacts should live under .kanban-dispatch/runs/<run_id>/")
+        manifest_path = main.dispatch_directory() / "runs" / "p1" / run["id"] / "repo_one" / "artifacts.json"
+        self.assertTrue(manifest_path.is_file(), "adopted artifacts should live under .kanban-dispatch/runs/<project_id>/<run_id>/<target_key>/")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(manifest["version"], 1)
         self.assertEqual(manifest["run_id"], run["id"])
@@ -797,13 +797,13 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(by_run[run2["id"]]["summary"], "second result")
         self.assertEqual(by_run[run1["id"]]["location"], by_run[run2["id"]]["location"])
         self.assertNotEqual(by_run[run1["id"]]["id"], by_run[run2["id"]]["id"])
-        self.assertTrue((main.dispatch_directory() / "runs" / run1["id"] / "artifacts.json").is_file())
-        self.assertTrue((main.dispatch_directory() / "runs" / run2["id"] / "artifacts.json").is_file())
+        self.assertTrue((main.dispatch_directory() / "runs" / "p1" / run1["id"] / "repo_one" / "artifacts.json").is_file())
+        self.assertTrue((main.dispatch_directory() / "runs" / "p1" / run2["id"] / "repo_one" / "artifacts.json").is_file())
 
     def test_run_artifacts_are_not_published_when_board_save_fails(self):
         _, run, detail = self.completed_v2_result()
         ledger = (main.dispatch_directory() / "ledger.json").read_bytes()
-        manifest_path = main.dispatch_directory() / "runs" / run["id"] / "artifacts.json"
+        manifest_path = main.dispatch_directory() / "runs" / "p1" / run["id"] / "repo_one" / "artifacts.json"
         with patch.object(main, "save_unlocked", side_effect=OSError("Synthetic disk failure")), self.assertRaises(OSError):
             main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(
                 result_hash=detail["result_hash"], fields=[], artifacts=[0]))

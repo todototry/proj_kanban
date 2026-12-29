@@ -1052,7 +1052,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     });
     const artifactsSection = el("div", { class: "artifacts-section" }, [
       el("div", { class: "section-heading" }, [el("h3", {}, [`Artifacts / Numbers (${artifacts.length})`])]),
-      el("p", { class: "field-hint" }, ["未勾选的 artifacts 仍保留在 Run detail 中，不丢失；勾选的会保存到 runs/<run_id>/artifacts.json，并在 task history 记录 provenance。kind 固定小词表，subtype 为建议细分；未知 kind 归入 other 并保留 raw_kind。"]),
+      el("p", { class: "field-hint" }, ["未勾选的 artifacts 仍保留在 Run detail 中，不丢失；勾选的会保存到 runs/<project_id>/<run_id>/<target_key>/artifacts.json，并在 task history 记录 provenance。kind 固定小词表，subtype 为建议细分；未知 kind 归入 other 并保留 raw_kind。"]),
       artifacts.length ? el("div", { class: "artifact-table-wrap" }, [
         el("table", { class: "artifact-table" }, [
           el("thead", {}, [el("tr", {}, ["", "Kind / subtype", "Label / Summary", "Location", "Metrics"].map((text) => el("th", { scope: "col" }, [text])))]),

@@ -46,7 +46,7 @@ snapshot (explicitly labelled `Task description`), Output contract and the promp
 the end. The footer is an editable global default in `config/agent-prompts.json`; changing
 the footer syncs into the editable prompt, and the frozen prompt sent to Orca is exactly that
 edited text. Target fields are whitelisted server-side; results use the
-shared `kanban.result.v2` JSON contract (v1 remains readable). Adopted artifacts are stored per run under `.kanban-dispatch/runs/<run_id>/artifacts.json` and read back through the task artifacts endpoint, keeping `data.json` lean. Incomplete task information or status/readiness never
+shared `kanban.result.v2` JSON contract (v1 remains readable). Adopted artifacts are stored per run under `.kanban-dispatch/runs/<project_id>/<run_id>/<target_key>/artifacts.json` and read back through the task artifacts endpoint, keeping `data.json` lean. Incomplete task information or status/readiness never
 blocks launching; Today, worktree/base-commit and Orca checks still apply. Prepared plans
 freeze the edited Prompt snapshot and template id, so later template edits affect only future
 launches. Historical phase-based runs remain readable without conversion.
