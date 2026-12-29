@@ -1,6 +1,7 @@
 import { api } from "./api.mjs";
 import { el, openDialog, showError } from "./ui.mjs";
 import { renderMarkdown } from "./markdown.mjs";
+import { todayTaskIds } from "./workflow.mjs";
 
 const $ = (id) => document.getElementById(id);
 
@@ -42,6 +43,10 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
   let runOpenSequence = 0;
 
   const taskById = (id) => store.state?.projects?.flatMap((project) => project.tasks || []).find((task) => task.id === id) || null;
+  const inToday = (taskId) => {
+    const project = store.state?.projects?.find((item) => (item.tasks || []).some((task) => task.id === taskId));
+    return Boolean(project && todayTaskIds(project).has(taskId));
+  };
 
   function runsFor(taskId) {
     return runs.filter((run) => run.task_id === taskId);
@@ -207,6 +212,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
   function openLaunch(taskId) {
     const task = taskById(taskId);
     if (!task) return;
+    if (!inToday(taskId)) throw new Error("Move this task to Today Focus before launching an agent.");
     currentTaskId = taskId;
     optionsData = null;
     currentPlan = null;
@@ -288,6 +294,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     showError("dispatch-run-error");
     if (!alreadyOpen) {
       $("dispatch-run-title").textContent = "Agent run";
+      $("dispatch-run-new").hidden = true;
       content.replaceChildren(el("p", { class: "field-hint" }, ["Loading run…"]));
       openDialog("dispatch-run-dialog");
     } else {
@@ -366,6 +373,8 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
 
   function renderRun(detail, { preserveScroll = false } = {}) {
     const task = taskById(detail.task_id);
+    const canLaunch = inToday(detail.task_id);
+    $("dispatch-run-new").hidden = !canLaunch;
     const contentNode = $("dispatch-run-content");
     const previousScroll = preserveScroll ? contentNode.scrollTop : 0;
     $("dispatch-run-title").textContent = detail.task_title || task?.title || "Agent run";
@@ -395,6 +404,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     const content = [
       renderRunHistory(detail),
       meta,
+      canLaunch ? null : el("p", { class: "field-hint dispatch-run-today-hint" }, ["Move this task to Today Focus to launch a new Agent run."]),
     ].filter(Boolean);
     if (!detail.live?.available) {
       content.push(el("p", { class: "form-error" }, [detail.live?.error || "The agent conversation is not available from Orca right now."]));
@@ -466,6 +476,10 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     });
     $("dispatch-run-new").addEventListener("click", () => {
       if (!currentDetail?.task_id) return;
+      if (!inToday(currentDetail.task_id)) {
+        showError("dispatch-run-error", "Move this task to Today Focus before launching an agent.");
+        return;
+      }
       $("dispatch-run-dialog").close();
       openLaunch(currentDetail.task_id);
     });

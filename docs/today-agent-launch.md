@@ -1,14 +1,16 @@
 # Launch agents from Today
 
-Today cards can start a local Orca agent without leaving the board. Launching uses the same
-safety boundaries as the `kanban-dispatch` skill: a read-only prepared plan is frozen first,
-the user approves that exact plan, and the server creates an independent repository-local
-worktree from the default base before launching Orca. Task status, Today entries and
-priority are never changed by a launch.
+Today cards can start a local Orca agent without leaving the board. Board cards outside Today
+still show an existing run's history entry, but starting a new run requires moving the task
+into Today Focus first. Launching uses the same safety boundaries as the `kanban-dispatch`
+skill: a read-only prepared plan is frozen first, the user approves that exact plan, and the
+server creates an independent repository-local worktree from the default base before launching
+Orca. Task status, Today entries and priority are never changed by a launch.
 
 ## Flow
 
-1. On a Today card choose **Launch agent** (also in the task menu).
+1. On a Today card choose **Launch agent** (also in the task menu when the task is in Today).
+   Outside Today, a card with existing runs shows only its run badge; click it to review history.
 2. The server reads saved Project settings, the tracked global Agent workflow, task readiness
    and installed Orca agents. Three phases are defined globally:
    - **Investigate** is read-only and remains available for incomplete work; it accepts an
@@ -48,9 +50,10 @@ A later prepare resolves the base branch again, while an existing task worktree 
 A missing configured base branch fails without falling back to origin/HEAD or main.
 5. The card shows run state. Open the run drawer for worktree, branch, agent handle, prompt
    receipt, latest assistant output and history.
-6. When an agent is no longer working, start another conversation from the card's small
+6. When an agent is no longer working, start another conversation from a Today card's small
    **+** button, the task menu's **Launch another agent run…**, or the run drawer's
-   **New run** button. A working agent still blocks a duplicate run for the same task/family.
+   **New run** button. Outside Today those launch controls stay unavailable; move the task to
+   Today Focus first. A working agent still blocks a duplicate run for the same task/family.
 7. A card with multiple runs shows the latest/active state plus a run count. The run drawer
    lists **Runs for this task**, letting you switch between every recorded run; each row has its
    own **Orca** jump button, and the selected run keeps the **Open in Orca** footer button.

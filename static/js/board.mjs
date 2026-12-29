@@ -106,7 +106,8 @@ export function cardView(task, { today = false, planned = false, rules, parent =
   }
   const footer = el("div", { class: "card-footer" });
   if (today) footer.append(el("button", { type: "button", class: "bandwidth-button", "data-action": "bandwidth", "aria-label": `Adjust bandwidth for ${task.title}`, title: "Today's allocated hours · Click to adjust" }, [bandwidth == null ? "Set hours" : `${bandwidth}h`]));
-  if (today) {
+  // Existing runs stay accessible everywhere; starting a new run remains a Today-only action.
+  if (today || agentRun) {
     const badge = agentRun ? runBadge(agentRun) : null;
     const badgeText = badge ? `${badge.label}${agentRun.runCount > 1 ? ` · ${agentRun.runCount} runs` : ""}` : "Launch agent";
     footer.append(el("button", {
@@ -116,7 +117,7 @@ export function cardView(task, { today = false, planned = false, rules, parent =
       title: agentRun ? `Open agent runs · ${agentRun.worktree_path || agentRun.id}` : "Launch an Orca agent for this task",
       "aria-label": agentRun ? `${badgeText} for ${task.title}. Open agent runs.` : `Launch agent for ${task.title}`,
     }, [el("span", { class: "agent-button-label" }, [badgeText])]));
-    if (agentRun) footer.append(el("button", {
+    if (today && agentRun) footer.append(el("button", {
       type: "button", class: "agent-new", "data-action": "agent-new",
       title: "Launch another agent run", "aria-label": `Launch another agent run for ${task.title}`,
     }, [icon("play", 12)]));
@@ -167,7 +168,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       const roots = sortTasks(shown.filter((task) => !task.parent_id || !shown.some((item) => item.id === task.parent_id)), column.id);
       for (const task of roots) {
         housed.add(task.id);
-        const card = cardView(task, { rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), planned: planned.has(task.id), ...communicationOptions });
+        const card = cardView(task, { rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), planned: planned.has(task.id), agentRun: runFor(task.id), ...communicationOptions });
         const kids = sortTasks(tasks.filter((child) => child.parent_id === task.id && visible.has(child.id)), column.id);
         const group = el("div", { class: "task-group" }, [card]);
         if (kids.length) {
@@ -177,7 +178,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
           const children = el("div", { class: "children", hidden: !isOpen });
           for (const kid of kids.filter((child) => child.status === task.status)) {
             housed.add(kid.id);
-            children.append(cardView(kid, { rules, tasks, parent: task, nested: true, planned: planned.has(kid.id), ...communicationOptions }));
+            children.append(cardView(kid, { rules, tasks, parent: task, nested: true, planned: planned.has(kid.id), agentRun: runFor(kid.id), ...communicationOptions }));
           }
           // Other-stage children remain real cards in their own columns; these are navigation-only references.
           for (const kid of kids.filter((child) => child.status !== task.status)) children.append(el("button", {
@@ -190,7 +191,7 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
         cards.append(group);
       }
       // Keep legacy/orphaned tasks visible without rewriting the user's data.
-      for (const task of shown) if (!housed.has(task.id)) cards.append(cardView(task, { rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), planned: planned.has(task.id), ...communicationOptions }));
+      for (const task of shown) if (!housed.has(task.id)) cards.append(cardView(task, { rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), planned: planned.has(task.id), agentRun: runFor(task.id), ...communicationOptions }));
       if (!shown.length) cards.append(el("div", { class: "column-empty" }, [el("p", {}, [filtered ? "No matching tasks" : "A little breathing room"]), el("span", {}, [filtered ? "Try another search or clear the filters." : "Drop a task here when it's ready."])]));
       if (column.id === "backlog") {
         const input = el("input", { name: "title", type: "text", maxlength: 200, required: true, autocomplete: "off", placeholder: "+ Add a task · Enter", "aria-label": "Quick task title", value: quickDrafts.get(project.id) || "", disabled: quickPending.has(project.id) });
