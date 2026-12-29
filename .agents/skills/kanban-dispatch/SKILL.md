@@ -69,10 +69,10 @@ board checkout. Default local configuration and ledger live in the board's ignor
    For board-marked Blocked tasks, preserve that status but verify the dependency rather than
    inventing one. Recommend external follow-up and independent safe progress; a blocked
    implementation does not necessarily prevent investigation.
-9. CLI `action`, `readiness_issues` and `can_prepare` describe mechanical preparation gates,
-   not business priority or permission to postpone. Respect those gates without treating them
-   as a recommendation to wait. A useful investigation proposal can come before implementation
-   readiness; repository confirmation and exact-plan approval are still required for dispatch.
+9. CLI `action`, `task_hints` and `can_prepare` describe mechanical preparation notes, not
+   business priority or permission to postpone. Task status and incomplete fields never block
+   preparation; Today, repository confirmation, worktree/base-commit checks and exact-plan
+   approval are still required for dispatch.
 
 ## Daily analysis presentation
 
@@ -167,129 +167,72 @@ candidate mappings into confirmed ones merely because a project is called CPS or
 ## Prepare and approve
 
 Run `python3 <script> prepare --project <id> --task <id> --source auto`, optionally with
-`--repo <key>`, `--mode investigate|enrich` and `--name <meaningful-short-name>`. This writes an independent draft plan, not board state.
-The shared prompt templates and phase metadata live in git-tracked `config/agent-workflow.json`
-and `config/prompts/agent/*.md`; edit them there (or from the board's Settings → Agent workflow…)
-and review the diff before committing. Never store prompts in personal `data.json`. `enrich` is
-read-only task-definition analysis and never modifies code, tasks or history.
-Show the user its plan ID, complete prompt, target, Agent choice, proposed branch, scope and
-verification notes. Implementation requires decided work plus Who/Scope/Deliverable/Criteria.
-Investigation is bounded read-only research and does not authorize code changes or external
-communications. Missing scope must be made explicit, never silently invented.
+`--repo <key>`, `--name <meaningful-short-name>`, `--template-id <template>` and
+`--prompt-file <UTF-8-file>`. This writes an independent draft plan, not board state.
+Templates are shared prompt starters in the Git-tracked flat file
+`config/agent-prompts.json` (`id`, `label`, `hint`, `target_field`, `prompt`; shared result
+schema `kanban.result.v1`). They are not phases, modes or gates. Edit the library through the
+board's **Settings → Agent templates…** or **Manage templates…** and review the diff; never
+store prompts in personal `data.json`. Target fields are whitelisted task text fields.
 
-For cross-repository or document investigations, pass each user-authorized local directory/file
-with repeatable `--read-source <absolute-path>` and optionally
-`--investigation-brief-file <UTF-8-file>` (at most 16 KiB). These options require investigate
-mode. They freeze plan-level reading bounds and coordinator instructions without changing
-the task or Project settings. Task text never grants additional source access. Show every
-source and the complete brief/Prompt for exact-plan approval; preparation alone is not approval.
-Paths must exist, be scoped and not be symlink-redirected; dispatch revalidates them before
-reserving work. They are reading permissions, not repository ownership or execution targets.
-Read relevant commits via Git and ignore credentials, Office temporary files and unrelated
-data. Do not follow symlinks outside source bounds. The Agent reports results in Chinese without
-writing files; saving a report requires separate approval. No automatic document publication,
-external communications or extra Agent launch is authorized.
+The full Prompt is editable. Without `--prompt-file` the server renders Request first, then
+the task snapshot (with explicit `Task description`), then Output and the configured footer
+from `config/agent-prompts.json` (editable in the Templates tab). An explicit `--prompt-file`
+is the complete Prompt sent verbatim; the server adds no hidden footer text.
+Show the user the plan ID, complete frozen Prompt, template, target, Agent choice, proposed
+branch/base and warnings. Task status, missing agreement fields and readiness are hints only,
+not gates. Today membership, repository availability, worktree/base-commit checks and Orca
+identity remain required. Missing `.worktrees/` ignore rules are a warning, not permission to
+edit another repo automatically. Reject symlink-redirected destinations.
 
-Generate the Prompt's instructions in Chinese. Require Chinese for the receiving Agent's
-user conversation, progress updates, final reply and all user-facing statistical reports,
-including headings, table headers, metric explanations and conclusions. Keep original task
-titles, identifiers, commands, raw logs, source quotations and measured values verbatim.
-Repository guidance requiring English formal development documents does not replace the
-Chinese report to the user; disclose a real conflict rather than silently replying only in
-English. Original task/config JSON remains source data, even when its text is in English.
+New plans use the same `orca_dispatch.py` core as the Today UI. The stable task branch/worktree
+is `task/<description>-<taskid>` (or the saved task alias), mirrored under `.worktrees/task/`.
+Later runs reuse that task worktree; a deleted worktree can be recreated on the existing
+branch. Preparation freezes the configured `base_branch` locally; a missing/ambiguous
+configured branch fails without fallback or fetch. Only when unconfigured does it use
+origin/HEAD then main/master, never the caller's unrelated branch.
 
-New plans use the same `orca_dispatch.py` core as the Today UI. Starting a run requires the
-task in Today; High priority alone is insufficient. Status defaults come from the shared
-workflow config, not an unconditional Implement default. The stable task branch/worktree is
-`task/<description>-<taskid>` (or the saved task alias), mirrored under `.worktrees/task/`.
-Later rounds reuse that task worktree; a deleted worktree can be recreated on the existing
-branch. Show the exact path/base/reuse warning. Missing `.worktrees/` ignore rules are a warning,
-not permission to edit another repo automatically. Reject symlink-redirected destinations.
-
-The current Orca CLI has no creation-path flag. The bundled dispatcher therefore creates new
-checkouts through Git with hooks disabled and `--no-track`, then resolves the exact worktree
-with Orca and launches the approved Agent there. Do not invent Orca flags or fall back to its
-global workspace directory. Preparation freezes the Project's configured `base_branch`
-locally; a missing/ambiguous configured branch fails without fallback or fetch. Only when
-unconfigured does it use origin/HEAD then main/master, never the caller's unrelated branch.
-No setup hooks, dependency installs, focus change or Agent launch occur in preparation.
-Orca recognition failure after creation is an unknown reserved run: preserve it for inspection,
-do not move, delete or create another worktree. Existing approved envelopes retain their old
-language and creation behavior; do not rewrite them or relocate running worktrees.
+The current Orca CLI has no creation-path flag. The bundled dispatcher creates new checkouts
+through Git with hooks disabled and `--no-track`, then resolves the exact worktree with Orca
+and launches the approved Agent there. No setup hooks, dependency installs, focus change or
+Agent launch occur in preparation. Orca recognition failure after creation is an unknown
+reserved run: preserve it for inspection and do not retry or create another worktree.
 
 Use a concise, recognizable English kebab-case `--name` describing the task, not a random ID
-or table position. Examples: `cps-case-routing-analysis`, `cps-skip-case-semantics`,
-`cps-v5-refit-eval`, `ai-native-dev-format-review`. Names contain lowercase ASCII letters,
-digits and single separating hyphens, up to 48 characters. Without `--name`, the CLI derives
-a bounded name from the task title; titles with no ASCII name require an explicit English name.
-This is a plan/workspace label only: preserve the original board task title exactly.
-
-New IDs are `plan-<name>-<8-hex-suffix>`; plan IDs distinguish rounds while task branches and
-worktrees remain stable. Present the readable name with the full approval ID.
-Branch and worktree names are stored in the exact plan, not reconstructed by parsing its ID.
-Legacy `plan-<16-hex>` plans remain valid with their original branch/worktree behavior.
-Do not rename existing plans, branches, worktrees or running Agent tabs automatically;
-changing a prepared plan requires fresh preparation and exact-plan approval.
-
-Do not respond to an incomplete important card with only "fill in the agreement first".
-Use available context to propose a bounded investigation, its expected evidence/output and
-the minimal confirmation needed. If the CLI cannot prepare it yet, explain the specific gate
-and present the proposal for confirmation rather than postponing the task. Urgency reduces
-unnecessary questioning, not approval or safety requirements. Implementation gates remain
-unchanged; do not rewrite board agreements or silently enlarge an investigation into coding.
-
-Examples of the intended analysis:
-- Today totals exceed capacity: propose independent Agent tracks and identify the user's
-  decision points, not tasks to remove to balance hours.
-- An important report has no acceptance criteria: propose gathering evidence and drafting
-  its audience, outline and success criteria now, not deferral because the card is sparse.
-- An urgent bug has no written scope: propose a narrow read-only trace review and explicit
-  hypotheses; seek only the confirmations necessary for the approved next action.
-- Account cleanup awaits owner confirmation: follow up with owners and propose a non-secret
-  ownership mapping if authorized; do not delete accounts or infer that unknown means unused.
+or table position (lowercase ASCII letters, digits and single hyphens, up to 48 characters).
+Without `--name`, the CLI derives a bounded name from the task title; titles with no ASCII
+name require an explicit English name. This is a plan/workspace label only: preserve the
+original board task title exactly.
 
 Only after explicit approval of this exact plan run:
 
 `python3 <script> dispatch --approve <plan-id>`
 
-The CLI re-reads the task/context and config, rejects stale approval, reserves the task in a
-locked ledger, creates/reuses the task worktree at the approved repository-local path
-with Git hooks disabled and without setup hooks, validates
-its Git identity/branch/upstream, then launches the Agent with the approved prompt. It never
-activates the new tab. Productive upstreams on the new branch are immediately unset and
-verified before launching. No push/merge is performed. Respect intentional Orca default tabs;
-do not close them. Configuration and the CLI guard are not a sandbox for the launched Agent.
+The CLI re-reads the task/context and config, rejects stale or tampered plans, reserves the
+task in a locked ledger, creates/reuses the task worktree at the approved repository-local
+path with Git hooks disabled, validates its Git identity/branch/upstream, then launches the
+Agent with the approved prompt. It never activates the new tab. No push/merge is performed.
 
 Report the ledger run ID, worktree ID/path/branch, Agent handle and prompt receipt. `launched`
-means the launch and prompt delivery are evidenced, not that implementation is complete.
+means launch and prompt delivery are evidenced, not that implementation is complete.
 
 ## Recovery and results
 
-Investigate now supports `--prompt-body-file` and `--additional-instructions-file` in prepare.
-Use repeatable `--focus-field <field-id>` to choose task fields explicitly (otherwise stage
-defaults). Each field's current value/purpose is frozen with a required field_reviews status,
-summary, evidence and questions. Missing input is a question, not an invented after value.
-The former replaces only editable guidance: code-owned safety rules, authorized sources,
-current inputs, task context and the final `KANBAN_RESULT_V1` output contract are separately
-appended and frozen. Show the complete Prompt and obtain exact-plan approval; do not strip
-rules, rewrite the frozen file or silently overwrite the human's custom body.
-
 Human result review/adoption happens in the board run drawer, not by the Agent calling board
-mutation endpoints. Only done runs with the matching explicit final contract are selectable;
-legacy prose remains readable and needs a fresh Investigate run for structured adoption.
-Facts require references; wording/evidence/requirement proposals remain human decisions.
-Adoption checks launch-time originals, changes only selected fields and records run/evidence
-provenance in normal history. Result reviewed does not mean Task done or agreement confirmed.
-For explicit continuation use `--source-run <reviewed-run-id> --round-goal <goal>`; only the
-latest saved human-reviewed summary is inherited, never the whole conversation. Implement
-still requires readiness, Today and a new exact-plan approval. No automatic next launch,
-supervision, acceptance/archive, merge/push/deploy or Prompt A/B is included.
+mutation endpoints. Agents are asked to end with one `kanban.result.v1` JSON code block
+(`schema`, `target_field`, `summary`, `content`, `evidence`, `open_questions`). Parsing
+failure or a missing block keeps the output as an ordinary report and is never adoptable;
+legacy runs stay readable without conversion. Adoption checks the launch-time original,
+writes only the returned whitelisted field atomically and records run ID/template/time in
+normal history; changed fields conflict instead of being overwritten. Dismissing keeps the
+run record and leaves the task unchanged. No automatic next launch, supervision,
+acceptance/archive, merge/push/deploy or Prompt A/B is included.
 
 Run `python3 <script> ledger` to inspect independent records. Active/unknown records block
 duplicate or overlapping parent/child dispatches. A lost/ambiguous reply is not permission to
 retry: inspect Orca workspace/agent state, preserving operation/request IDs in the receipt.
-Round one does not automatically retry, supervise or poll agents. For a full handoff, report
-delivery and stop; if the user requests supervision, load the `orchestration` skill instead.
+For a full handoff, report delivery and stop; if the user requests supervision, load the
+`orchestration` skill instead.
 
 Read a result through the exact Agent identity using `orca-cli`. With evidence that the worker
 has ended, record it with `record-result --run <id> --result-file <json> --confirm-ended`.

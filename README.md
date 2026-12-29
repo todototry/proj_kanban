@@ -32,12 +32,23 @@ are generated; there is no key to fill in. **Import local candidates** adds draf
 the old registry, without saving. Saved Project settings take precedence over old mappings,
 including explicitly empty repositories. See [Project execution settings](docs/project-execution.md).
 
-Global **Settings → Agent workflow…** controls the Investigate / Enrich / Implement phases,
-the board-status → default-phase mapping and editable markdown prompts. These live in
-git-tracked `config/agent-workflow.json` and `config/prompts/agent/*.md`, separate from
-personal `data.json`, so they can be reviewed and reused in another checkout; the board and
-dispatch skill read the same module. Prepared plans freeze the assembled Prompt and workflow
-hash, so changing the tracked workflow requires a fresh prepare/approve.
+Agent preferences in **Project settings** and the **Launch agent** dialog both use the same
+installed-agent dropdown (with Orca default). The Agent launch/run/template flow exposes four
+tabs — Launch agent → Run detail → Result review → Templates — and template selection uses
+tabs instead of a dropdown. Global **Settings → Agent templates…** and the launch dialog's
+**Manage templates…** edit one
+shared Git-tracked template library at `config/agent-prompts.json` (`id`, `label`, `hint`,
+`target_field`, `prompt`) separate from personal `data.json`. Templates are optional prompt
+starters only — not phases, modes or gates. The launch dialog renders the task snapshot and
+selected template into one fully editable Complete Prompt with `Request` first, then the task
+snapshot (explicitly labelled `Task description`), Output contract and the prompt footer at
+the end. The footer is an editable global default in `config/agent-prompts.json`; changing
+the footer syncs into the editable prompt, and the frozen prompt sent to Orca is exactly that
+edited text. Target fields are whitelisted server-side; results use the
+shared `kanban.result.v1` JSON contract. Incomplete task information or status/readiness never
+blocks launching; Today, worktree/base-commit and Orca checks still apply. Prepared plans
+freeze the edited Prompt snapshot and template id, so later template edits affect only future
+launches. Historical phase-based runs remain readable without conversion.
 
 Legacy bindings and the execution ledger stay ignored in `.kanban-dispatch/`. Saving project
 settings associates repositories but never starts an Agent, runs instructions, or changes
@@ -107,7 +118,7 @@ The detail checks column is ordered **Task definition → Current checks → Oth
 
 The first row contains project tabs, New project, the project menu, and Settings, without an extra app heading. The second combines project statistics, compact column switches, search, and priority/stress/Attention/Scope filtering. Scope offers Awaiting alignment, Alignment recorded, Changes / history, and No changes / history across Scope, Deliverable and Criteria. Recorded alignment means a saved review, not guaranteed stakeholder consent; new pending changes take precedence over past records. Narrow screens wrap those controls; mobile retains a column switcher, not a global status filter. Today stays in a bottom tray at all window sizes, collapsed by default unless previously expanded; click its heading/chevron or drag a task to expand it.
 
-Task details use a compact two-column layout: properties beside all stage checks, including unanswered tags. Every Task definition field shows its short tag and history icon on the left and its existing editable answer on the right. Concise English fill-in templates appear as muted input placeholders, not as separate question rows or stored answers. Pain follows who / situation / job / barrier / negative impact; Value, Scope, Deliverable, Criteria and Who guide the desired change, boundary, usable output, evidence and responsibility. Decide keeps its three choice buttons. Current checks retain a tag beside their directly editable answer. Click a tag to toggle its history underneath, without creating another editor. Other stages retain grouped chips: hover/focus previews the explanation and full value; click expands editing and history beneath the entire stage row, spanning the full checks width without rearranging sibling chips. Only one history panel opens at a time, and switching preserves all drafts. Every history table has **Timestamp / Field name / Original state / New state**, newest first, with an empty-state row when needed. Opening a check's history confirms the session's net changes and refreshes the table after saving; failed saves keep the draft and Retry feedback. Long content and history scroll locally rather than stretching the entire dialog. Small screens stack the two sections. Fixed-choice Today entry questions are buttons, not dropdowns.
+Task details use a compact two-column layout: properties beside all stage checks, including unanswered tags. Every Task definition field shows its short tag and history icon on the left and its existing editable answer on the right. Concise English fill-in templates appear as muted input placeholders, not as separate question rows or stored answers. Pain follows who / situation / job / barrier / negative impact; Value, Scope, Deliverable, Criteria and Who guide the desired change, boundary, usable output, evidence and responsibility. Decide keeps its three choice buttons. Current checks retain a tag beside their directly editable answer. Click a tag to toggle its history underneath, without creating another editor. Other stages retain grouped chips: hover/focus previews the explanation and full value; click expands editing and history beneath the entire stage row, spanning the full checks width without rearranging sibling chips. Only one history panel opens at a time, and switching preserves all drafts. Every history table has **Timestamp / Field name / Agent run / Original state / New state**, newest first, with an empty-state row when needed. Agent-generated changes show a clickable Agent run ID that opens that run; task description input has no fixed length cap. Opening a check's history confirms the session's net changes and refreshes the table after saving; failed saves keep the draft and Retry feedback. Long content and history scroll locally rather than stretching the entire dialog. Small screens stack the two sections. Fixed-choice Today entry questions are buttons, not dropdowns.
 
 Task definition and Work agreement use the same compact tag/input layout in all six statuses, not a Defining-only mode. English templates appear only when the input is empty; existing answers remain untouched, and accessible input labels retain the template after typing. The complete English hints remain available through tag hover and keyboard focus. Text answers start with one line and grow within the existing scroll region; longer templates wrap inside textareas. The tag and input columns stay aligned, and hidden choice labels do not widen the dialog. Only the separate Current checks change with the task's stage. Missing answers retain red markers and asterisks without workflow-reminder text such as "Missing answer from Backlog" or "Saving and closing are not blocked"; actual invalid-value errors remain visible. This presentation is limited to task details: cards, task creation, move confirmations, field IDs, required checks and realignment rules are unchanged.
 
@@ -160,15 +171,16 @@ Stress appears in details with a score, band label and band-colored slider: **0�
 | `llm_client.py` | Loopback protocol adapters, deadlines, concurrency and redacted failures |
 | `static/js/ai-api.mjs` | Dedicated AI metadata/generation requests outside board mutation queue |
 | `static/js/ai-settings.mjs` | Global AI settings: endpoints, default selection, model aliases and optional connection tests |
-| `agent_workflow.py` | Tracked Agent workflow config, validation, prompt assembly and phases |
-| `config/agent-workflow.json` / `config/prompts/agent/*.md` | Git-tracked status→phase mapping and editable phase markdown prompts |
-| `static/js/agent-workflow.mjs` | Global Agent workflow settings UI |
+| `agent_workflow.py` / `agent_results.py` | Shared Agent template library, Request/Task/Output prompt rendering, configurable footer and `kanban.result.v1` parsing |
+| `config/agent-prompts.json` | Git-tracked flat shared template library and result schema |
+| `static/js/agent-templates.mjs` / `agent-run.mjs` | Shared template management UI and Agent run/result presentation helpers |
+| `static/js/dispatch.mjs` | Editable Prompt launch dialog, run history/detail, changes/log and result adoption UI |
 | `static/js/task-enrich.mjs` | Auto-generating field/whole-task modal review, refine and apply UI |
 | `static/js/collaboration.mjs` | Pure stakeholder/meeting-scene projections and role labels |
 | `static/js/collaboration-editor.mjs` | Collaboration fields inside the existing task draft |
 | `static/js/catalog-manager.mjs` | Project-level stakeholder and meeting-type management pages |
 | `static/js/scope.mjs` / `scope-panel.mjs` | Shared agreement notice, optional alignment reflection and history |
-| `static/js/history.mjs` | Shared four-column Action log tables, ordering and agreement-only filtering |
+| `static/js/history.mjs` | Shared five-column Action log tables (including clickable Agent run ID), ordering and agreement-only filtering |
 | `static/js/app.mjs` | Menus, forms and workspace coordination |
 | `static/js/schedule.mjs` | Pure calendar, schedule, reference projection and timing-risk rules |
 | `static/js/gantt.mjs` | Project-local timeline, task-pool cards, milestone display manager and association/date gestures |
@@ -222,6 +234,13 @@ For portable-history migration/import checks, start a fresh isolated server and 
 | POST | `/api/ai/test` | Synthetic protocol/model connection test; does not save an unsaved candidate |
 | POST | `/api/ai/field-improve` | Improve one allowlisted field from whole-task context with shadow comment/refinement; no task/board writes |
 | POST | `/api/ai/task-improve` | Whole-task reviewed suggestions with shadow comments, questions and directional regeneration; no task/board writes |
+| GET / PUT / POST / DELETE | `/api/agent-templates[/{id}]` | Shared Git-tracked Agent template library (alias `/api/agent-prompts`); validates target field whitelist |
+| GET | `/api/tasks/{id}/dispatch/options` | Task snapshot, templates, configured footer, repository/agent options and non-blocking hints |
+| POST | `/api/tasks/{id}/dispatch/prepare` | Freeze exact edited Complete Prompt (footer included); no worktree or launch |
+| POST | `/api/dispatch/plans/{id}/approve` | Approve exact plan and launch in task worktree |
+| GET | `/api/dispatch/runs[/{id}]` | Run list/detail including Prompt snapshot, changes/commits, logs, parsed result and decision |
+| POST | `/api/dispatch/runs/{id}/adopt` | Adopt parsed result into target field atomically with conflict protection |
+| POST | `/api/dispatch/runs/{id}/dismiss` | Mark run not adopted without task changes (alias `/not-adopt`) |
 | GET | `/api/stats?project_id=` | Open-task and stress statistics |
 | POST | `/api/backup` | Write a local backup |
 | GET | `/api/export` | Download task data |

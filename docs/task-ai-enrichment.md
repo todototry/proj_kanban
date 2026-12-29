@@ -241,7 +241,7 @@ privacy boilerplate; setup and credential handling remain in Settings → AI and
 
 ## Task alias
 
-For Agent-based Investigate → result review → selected adoption → Implement handover, use
+For Agent-based editable Prompt launches, `kanban.result.v1` result review and explicit target-field adoption, use
 the Today launch/run drawer described in `docs/today-agent-launch.md`, not the field-improve
 popup. Its explicit final-result review has a server-side launch-original conflict guard and
 records run/evidence provenance through normal history. It does not change the local LLM

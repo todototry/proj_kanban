@@ -1,7 +1,7 @@
 import { el } from "./ui.mjs";
 import { fieldName, PRIORITIES } from "./workflow.mjs";
 import { ATTENTION_ACTIONS, ATTENTION_FIELDS, attentionActionOf } from "./attention.mjs";
-import { reviewText, runPhaseOperation } from "./agent-run.mjs";
+import { reviewText, runTemplateLabel } from "./agent-run.mjs";
 
 const PARENT_FIELDS = new Set(["parent_id", "Subtask moved in", "Subtask moved out"]);
 
@@ -55,6 +55,9 @@ export function eventRow(item) {
     agent_result_hash: metadata.agent_result_hash || legacy?.agent_result_hash,
     agent_phase: metadata.agent_phase || legacy?.agent_phase,
     agent_operation: metadata.agent_operation || legacy?.agent_operation,
+    agent_template_id: metadata.agent_template_id || legacy?.agent_template_id,
+    agent_template_label: metadata.agent_template_label || legacy?.agent_template_label,
+    result_summary: metadata.result_summary || legacy?.result_summary,
     human_action: metadata.human_action || legacy?.human_action,
     agent_review: metadata.agent_review || legacy?.agent_review,
     change_kind: metadata.change_kind || legacy?.change_kind,
@@ -69,29 +72,39 @@ export function agreementHistoryRows(log = []) {
   return historyRows(log).filter((row) => fields.has(row.field_name));
 }
 
-/** All task history uses the same four columns and literal, multiline values. */
+/** All task history uses Timestamp / Field name / Agent run / Original state / New state. */
 export function historyTable(rows, label = "Change history") {
+  const actionLabel = (row) => row.human_action === "adopt_result" ? "Adopted agent result"
+    : row.human_action === "adopt_fields" ? "Adopted Agent result"
+    : row.human_action === "review_result" || row.field_name === "Agent result review" ? "Reviewed agent result" : "Agent result";
   const bodyRows = rows.map((row) => {
     const field = el("td", {}, [historyFieldName(row)]);
+    const runCell = el("td", { class: "history-agent-run-cell" });
     if (row.agent_run_id) {
-      const action = row.human_action === "adopt_fields" ? "人工采用" : row.human_action === "review_result" || row.field_name === "Agent result review" ? "人工审阅" : "来源";
-      const source = el("button", { type: "button", class: "text-button history-agent-source", "data-agent-run-id": row.agent_run_id,
-        title: `Open Agent run ${row.agent_run_id}` }, [`${action} · ${row.agent_phase ? runPhaseOperation({ phase: row.agent_phase, operation_type: row.agent_operation }) : "Agent run"} · 查看来源轮次`]);
+      const template = row.agent_template_label || row.agent_template_id;
+      const details = [actionLabel(row), template, row.change_kind, ...(row.evidence || [])].filter(Boolean);
+      const source = el("button", {
+        type: "button",
+        class: "text-button history-agent-source history-agent-run",
+        "data-agent-run-id": row.agent_run_id,
+        title: `Open Agent run ${row.agent_run_id}${details.length ? ` · ${details.join(" · ")}` : ""}`,
+      }, [row.agent_run_id]);
       source.addEventListener("click", () => source.dispatchEvent(new CustomEvent("kanban:open-agent-run", {
         bubbles: true, detail: { runId: row.agent_run_id, taskId: row.entity_id },
       })));
-      field.append(source);
-      if (row.change_kind || row.evidence?.length) field.append(el("small", {}, [[row.change_kind, ...(row.evidence || [])].filter(Boolean).join(" · ")]));
+      runCell.append(source);
+    } else {
+      runCell.textContent = "—";
     }
-    return el("tr", {}, [el("td", {}, [row.timestamp ?? "—"]), field,
+    return el("tr", {}, [el("td", {}, [row.timestamp ?? "—"]), field, runCell,
       ...[row.origin_state, row.new_state].map((value) => {
         const rendered = historyValue(row.field_name, value, row);
         return el("td", {}, [rendered === "" ? "—" : rendered]);
       })]);
   });
   return el("div", { class: "history-table-wrap" }, [el("table", { class: "history-table", "aria-label": label }, [
-    el("thead", {}, [el("tr", {}, ["Timestamp", "Field name", "Original state", "New state"].map((text) => el("th", { scope: "col" }, [text])))]),
+    el("thead", {}, [el("tr", {}, ["Timestamp", "Field name", "Agent run", "Original state", "New state"].map((text) => el("th", { scope: "col" }, [text])))]),
     el("tbody", {}, rows.length ? bodyRows
-      : [el("tr", {}, [el("td", { colspan: 4, class: "history-empty" }, ["No saved changes yet."])])]),
+      : [el("tr", {}, [el("td", { colspan: 5, class: "history-empty" }, ["No saved changes yet."])])]),
   ])]);
 }

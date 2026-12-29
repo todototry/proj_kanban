@@ -67,7 +67,7 @@ export function createProjectSettingsSession(project) {
 export function createProjectSettings({ store, request = api }) {
   const $ = (id) => document.getElementById(id);
   const dialog = $("project-settings-dialog"), form = $("project-settings-form"), list = $("project-repositories");
-  let session = null, busy = false;
+  let session = null, busy = false, installedAgents = [], agentsLoaded = false, agentsError = "";
 
   function readDraft() {
     const current = session.draft;
@@ -83,6 +83,37 @@ export function createProjectSettings({ store, request = api }) {
     return current;
   }
   function capture() { if (session) session.update(readDraft()); }
+  function fillAgentSelect(value) {
+    const select = form.elements.namedItem("agent");
+    if (!select) return;
+    const entries = [["", "Orca default"], ...installedAgents.map((agent) => [
+      agent.id, agent.name && agent.name !== agent.id ? `${agent.name} (${agent.id})` : agent.id,
+    ])];
+    if (value && !entries.some(([id]) => id === value)) entries.push([value, `${value} (saved; not currently installed)`]);
+    select.replaceChildren(...entries.map(([id, label]) => el("option", { value: id }, [label])));
+    select.value = value || "";
+    const hint = $("project-agent-hint");
+    if (hint) {
+      hint.textContent = agentsError
+        ? `Could not load installed agents: ${agentsError}. Saved value is kept.`
+        : agentsLoaded
+          ? (installedAgents.length ? "Installed on this Orca host." : "No installed agents reported by Orca; Orca default is used.")
+          : "Loading installed agents…";
+    }
+  }
+  async function loadAgents() {
+    agentsError = ""; installedAgents = []; agentsLoaded = false;
+    if (session) fillAgentSelect(session.draft.agent);
+    try {
+      const result = await request("/api/orca/agents");
+      installedAgents = Array.isArray(result.agents) ? result.agents : [];
+      agentsError = result.error || "";
+    } catch (error) {
+      installedAgents = []; agentsError = error.message;
+    }
+    agentsLoaded = true;
+    if (session) fillAgentSelect(session.draft.agent);
+  }
   function setBusy(value) {
     busy = value; form.dataset.busy = String(value);
     for (const control of dialog.querySelectorAll("button, input, textarea, select")) control.disabled = value;
@@ -111,7 +142,8 @@ export function createProjectSettings({ store, request = api }) {
       ]);
     }));
     if (!draft.targets.length) list.append(el("p", { class: "field-hint" }, ["No repositories associated. Saving this explicitly keeps the project unbound, even if older local mappings exist."]));
-    for (const key of ["agent", "model", "effort"]) form.elements.namedItem(key).value = draft[key];
+    for (const key of ["model", "effort"]) form.elements.namedItem(key).value = draft[key];
+    fillAgentSelect(draft.agent);
     $("project-repo-add").disabled = draft.targets.length >= 30;
   }
   function requestClose() {
@@ -129,11 +161,13 @@ export function createProjectSettings({ store, request = api }) {
     const project = store.project(projectId);
     if (!project) return;
     session = createProjectSettingsSession(project);
+    installedAgents = []; agentsLoaded = false; agentsError = "";
     $("project-settings-project").textContent = project.name;
     $("project-settings-status").textContent = "";
     $("project-settings-discard").hidden = true;
     showError("project-settings-error"); render(); openDialog("project-settings-dialog");
     $("project-repo-add").focus();
+    loadAgents();
   }
   form.addEventListener("input", capture);
   form.addEventListener("change", capture);

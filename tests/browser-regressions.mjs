@@ -2195,9 +2195,9 @@ test("Tags expand four-column history in place and preserve drafts when switchin
   assert(editor.closest(".current-check"), "Current history belongs directly beneath its input");
   assert(!editor.querySelector("h3, h4, .check-editor-head, button"), "Current expansion shows only the table, without duplicate headings or close controls");
   equal(editor.querySelector(".check-history").children.length, 1);
-  equal([...editor.querySelectorAll("th")].map((node) => node.textContent), ["Timestamp", "Field name", "Original state", "New state"]);
+  equal([...editor.querySelectorAll("th")].map((node) => node.textContent), ["Timestamp", "Field name", "Agent run", "Original state", "New state"]);
   equal(editor.querySelectorAll('[data-check="ship"]').length, 0);
-  equal([...editor.querySelectorAll("tbody tr:first-child td")].map((node) => node.textContent), ["2026-12-11 10:00", "Ship", "Earlier", "Keep this note"]);
+  equal([...editor.querySelectorAll("tbody tr:first-child td")].map((node) => node.textContent), ["2026-12-11 10:00", "Ship", "—", "Earlier", "Keep this note"]);
   assert(!editor.textContent.includes("Unrelated history"), "History must be filtered to the selected tag");
   const ship = form.querySelector('[data-check="ship"]');
   ship.value = "New draft"; ship.dispatchEvent(new Event("input", { bubbles: true }));
@@ -2248,16 +2248,16 @@ test("Parent-directed status history identifies the parent without changing stag
   const row = { timestamp: "2026-12-21 12:00", field_name: "status", origin_state: "backlog", new_state: "delivering", followed_parent_id: "parent", followed_parent_title: "<b>Parent</b>" };
   const table = historyTable([row]);
   const cells = [...table.querySelectorAll("tbody td")].map(cell => cell.textContent);
-  equal(cells, [row.timestamp, 'Status · Followed parent “<b>Parent</b>”', "backlog", "delivering"]);
+  equal(cells, [row.timestamp, 'Status · Followed parent “<b>Parent</b>”', "—", "backlog", "delivering"]);
   assert(!table.querySelector("b"), "Parent titles remain literal text, not markup");
 });
 test("History tables handle empty, cleared and literal multiline states", () => {
   const empty = historyTable([]);
-  equal(empty.querySelectorAll("th").length, 4);
-  equal(empty.querySelector("tbody td").colSpan, 4);
+  equal(empty.querySelectorAll("th").length, 5);
+  equal(empty.querySelector("tbody td").colSpan, 5);
   const table = historyTable([{ timestamp: "2026-12-11 12:00", field_name: "scope", origin_state: "<b>Literal</b>\nSecond line", new_state: "" }]);
-  equal(table.querySelectorAll("tbody td")[2].textContent, "<b>Literal</b>\nSecond line");
-  equal(table.querySelectorAll("tbody td")[3].textContent, "—");
+  equal(table.querySelectorAll("tbody td")[3].textContent, "<b>Literal</b>\nSecond line");
+  equal(table.querySelectorAll("tbody td")[4].textContent, "—");
   assert(!table.querySelector("b"), "History must not interpret user text as HTML");
 });
 

@@ -1307,7 +1307,7 @@ class TaskIn(BaseModel):
     scene_ids: list[str] = Field(default_factory=list, max_length=100)
     project_id: str = Field(min_length=1)
     title: str = Field(min_length=1, max_length=200)
-    description: str = Field(default="", max_length=4000)
+    description: str = Field(default="")
     alias: str = Field(default="", max_length=TASK_ALIAS_MAX)
     status: Status = "backlog"
     attention_action: AttentionAction = "none"
@@ -1383,7 +1383,7 @@ class TaskPatch(BaseModel):
     stakeholders: list[StakeholderLink] = Field(default_factory=list, max_length=100)
     scene_ids: list[str] = Field(default_factory=list, max_length=100)
     title: str | None = Field(default=None, min_length=1, max_length=200)
-    description: str | None = Field(default=None, max_length=4000)
+    description: str | None = Field(default=None)
     alias: str | None = Field(default=None, max_length=TASK_ALIAS_MAX)
     status: Status | None = None
     attention_action: AttentionAction = "none"
@@ -1940,6 +1940,15 @@ def save_project_execution(project_id: str, body: ProjectExecutionPatch) -> dict
     return update_state(mutate)
 
 
+@app.get("/api/orca/agents")
+def orca_agents() -> dict:
+    """Installed local Orca agents for shared dropdown selectors; never launches anything."""
+    try:
+        return {"agents": orca_dispatch.installed_agents(orca_dispatch.Runner()), "error": None}
+    except orca_dispatch.Refusal as exc:
+        return {"agents": [], "error": str(exc)}
+
+
 @app.get("/api/projects/{project_id}/execution/candidates")
 def project_execution_candidates(project_id: str) -> dict:
     """Preview only the selected project's legacy mappings; no implicit import or confirmation."""
@@ -1969,19 +1978,15 @@ def project_execution_candidates(project_id: str) -> dict:
 
 class DispatchPrepare(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["implement", "investigate", "enrich"] | None = None
     repo: str | None = Field(default=None, max_length=200)
     name: str | None = Field(default=None, max_length=80)
     agent: str | None = Field(default=None, max_length=100)
     model: str | None = Field(default=None, max_length=200)
     effort: str | None = Field(default=None, max_length=40)
-    investigation_brief: str = Field(default="", max_length=16400)
-    read_sources: list[str] = Field(default_factory=list, max_length=20)
-    additional_instructions: str = Field(default="", max_length=16384)
-    prompt_body: str | None = Field(default=None, max_length=32768)
-    source_run_id: str | None = Field(default=None, max_length=100)
-    round_goal: str = Field(default="", max_length=4000)
-    focus_fields: list[str] | None = Field(default=None, max_length=18)
+    template_id: str | None = Field(default=None, max_length=80)
+    prompt: str | None = Field(default=None, max_length=200000)
+    prompt_body: str | None = Field(default=None, max_length=200000)
+    footer: str | None = Field(default=None, max_length=8000)
 
 
 def dispatch_directory() -> Path:
@@ -2019,7 +2024,7 @@ def dispatch_prepare(task_id: str, body: DispatchPrepare, request: Request) -> d
     try:
         config = orca_dispatch.load_local_config(directory)
         payload = body.model_dump()
-        for key in ("repo", "name", "agent", "model", "effort"):
+        for key in ("repo", "name", "agent", "model", "effort", "template_id"):
             if isinstance(payload.get(key), str):
                 payload[key] = payload[key].strip() or None
         plan = orca_dispatch.prepare_plan(state, config, directory, task_id, payload, orca_dispatch.Runner())
@@ -2058,16 +2063,24 @@ def dispatch_runs(request: Request, project_id: str | None = None, task_id: str 
         with LOCK:
             data = load_unlocked()
             _, history = json_store.JsonStore(DATA_PATH).load()
-            index = agent_results.review_index([task for project in data["projects"] for task in project.get("tasks", [])], (history or {}).get("events", []))
+            index = agent_results.adoption_index(
+                [task for project in data["projects"] for task in project.get("tasks", [])],
+                (history or {}).get("events", []),
+            )
         for run in output["runs"]:
             run.update(orca_dispatch.frozen_run_metadata(directory, run))
-            item = index.get(run["id"])
-            review = (item or {}).get("review")
-            run["review_status"] = "reviewed" if review and review.get("status") == "reviewed" else "not_reviewed"
-            run["adopted_fields"] = [change["field"] for change in (review or {}).get("adopted_changes", [])]
-            run["confirmed_fact_count"] = len((review or {}).get("confirmed_facts", []))
-            if item and item.get("reviewed_at"):
-                run["reviewed_at"] = item["reviewed_at"]
+            entry = index.get(run["id"]) or {}
+            decision = run.get("decision") if isinstance(run.get("decision"), dict) else {}
+            adopted = list(entry.get("adopted_fields") or [])
+            decision_field = decision.get("field") if decision.get("status") == "adopted" else None
+            if decision_field and decision_field not in adopted:
+                adopted.append(decision_field)
+            status = decision.get("status") or ("adopted" if adopted else "pending")
+            run["adopted_fields"] = adopted
+            run["decision_status"] = status
+            run["adoption_status"] = status
+            if entry.get("adopted_at") and not decision.get("at"):
+                run["adopted_at"] = entry["adopted_at"]
         return output
     except orca_dispatch.Refusal as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2089,130 +2102,203 @@ def dispatch_run_detail(run_id: str, request: Request) -> dict:
     directory = dispatch_directory()
     try:
         detail = orca_dispatch.get_run_detail(directory, run_id, orca_dispatch.Runner())
-        try:
-            with LOCK:
-                project, task = orca_dispatch.find_task(load_unlocked(), detail["task_id"])
-                detail["review"] = saved_agent_review(task, run_id)
-                detail["review_current"] = (task.get("agent_review") or {}).get("run_id") == run_id
-                issues = orca_dispatch.readiness(task, "implement")
-                if task["id"] not in orca_dispatch.today_entries(project):
-                    issues.append("Move this task to Today Focus before preparing the next run")
-                if not detail["review_current"] or not detail["review"] or detail["review"].get("status") != "reviewed" or detail["review"].get("result_hash") != detail.get("result_hash"):
-                    issues.append("Explicitly review this final result first; continuation uses the latest reviewed summary")
-                detail["next_round"] = {"phase": "implement", "available": not issues, "issues": issues}
-        except orca_dispatch.Refusal:
-            detail["review"] = None
-            detail["next_round"] = {"phase": "implement", "available": False, "issues": ["Task no longer exists; history remains readable"]}
+        if detail.get("decision_status") == "pending":
+            try:
+                with LOCK:
+                    data = load_unlocked()
+                    _, history = json_store.JsonStore(DATA_PATH).load()
+                    index = agent_results.adoption_index(
+                        [task for project in data["projects"] for task in project.get("tasks", [])],
+                        (history or {}).get("events", []),
+                    )
+                entry = index.get(run_id) or {}
+                if entry.get("adopted_fields"):
+                    detail["adopted_fields"] = list(entry["adopted_fields"])
+                    detail["decision_status"] = "adopted"
+                    detail["adoption_status"] = "adopted"
+                    detail["result_adoptable"] = False
+                    if entry.get("adopted_at"):
+                        detail["adopted_at"] = entry["adopted_at"]
+            except Exception:
+                pass
         return detail
     except orca_dispatch.Refusal as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-class DispatchReview(BaseModel):
+class DispatchAdopt(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    result_hash: str = Field(max_length=64)
-    fields: list[str] = Field(default_factory=list, max_length=40)
-    facts: list[str] = Field(default_factory=list, max_length=40)
-    rejected_options: list[str] = Field(default_factory=list, max_length=40)
-    confirm: bool = False
+    result_hash: str | None = Field(default=None, max_length=64)
 
 
-def saved_agent_review(task, run_id):
-    current = task.get("agent_review")
-    if current and current.get("run_id") == run_id:
-        return copy.deepcopy(current)
-    events = []
-    if "history_summary" in task:
-        _, history = json_store.JsonStore(DATA_PATH).load()
-        events = [event for event in (history or {}).get("events", []) if event.get("entity_id") == task["id"]]
-    return agent_results.review_index([task], events).get(run_id, {}).get("review")
-
-
-@app.post("/api/dispatch/runs/{run_id}/review")
-def dispatch_review(run_id: str, body: DispatchReview, request: Request) -> dict:
+@app.post("/api/dispatch/runs/{run_id}/adopt")
+def dispatch_adopt(run_id: str, request: Request, body: DispatchAdopt | None = Body(default=None)) -> dict:
     require_dispatch_origin(request)
-    if not body.confirm:
-        raise HTTPException(status_code=400, detail="Explicit human review confirmation is required")
     directory = dispatch_directory()
-    # Board store is authoritative for review and adoption: one atomic publication,
-    # not a second ledger write that could diverge from history after interruption.
+    with orca_dispatch.locked(directory):
+        ledger = orca_dispatch.load_ledger(directory)
+        run = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+        if not run:
+            raise HTTPException(status_code=404, detail="Unknown run")
+        result, issue = orca_dispatch.parse_run_result(directory, run)
+        if result is None:
+            raise HTTPException(status_code=409, detail=issue or "No adoptable kanban.result.v1 result")
+        result_hash = agent_results.result_digest(result)
+        if body is not None and body.result_hash and body.result_hash != result_hash:
+            raise HTTPException(status_code=409, detail="Final result changed; refresh and review again")
+        decision = run.get("decision") if isinstance(run.get("decision"), dict) else {}
+        target_field = result["target_field"]
+        template_id = run.get("template_id")
+        template_label = run.get("template_label")
+        if decision.get("status") == "adopted":
+            if decision.get("field") == target_field and decision.get("result_hash") == result_hash:
+                with LOCK:
+                    return load_unlocked()
+            raise HTTPException(status_code=409, detail="This run was already adopted for another result")
+
     def mutate(data):
-        with orca_dispatch.locked(directory):
-            run = next((r for r in orca_dispatch.load_ledger(directory)["runs"] if r.get("id") == run_id), None)
-            if not run:
-                raise HTTPException(status_code=404, detail="Unknown run")
-            result, issue = orca_dispatch.final_result(directory, run)
-            if result is None or orca_dispatch.digest(result) != body.result_hash:
-                raise HTTPException(status_code=409, detail=issue or "Final result changed; refresh and review again")
-            project, index = require_task(data, run["task_id"])
-            if project["id"] != run["project_id"]:
-                raise HTTPException(status_code=409, detail="Task moved projects; review the current task")
-            task = project["tasks"][index]
-            try:
-                summary = agent_results.review_summary(result, run_id, body.result_hash, body.fields, body.facts, body.rejected_options)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            previous = saved_agent_review(task, run_id)
-            already = {}
-            if previous and previous.get("run_id") == run_id:
-                if previous.get("result_hash") != body.result_hash:
-                    raise HTTPException(status_code=409, detail="This run's reviewed result changed; use a new Investigate run rather than replacing adoption provenance")
-                already = {p["field"]: p for p in previous.get("adopted_changes", [])}
-            new_changes = [p for p in summary["adopted_changes"] if p["field"] not in already]
-            # Adoption is additive, not an undo action. Retain provenance for fields
-            # previously adopted even when deselected on a later review of this run.
-            summary["adopted_changes"] = list(already.values()) + new_changes
-            if previous == summary:
-                return  # Immediate replay does not produce duplicate history.
-            conflicts = [p["field"] for p in new_changes if agent_results.field_value(task, p["field"]) != p["before"]]
-            if conflicts:
-                raise HTTPException(status_code=409, detail="These fields changed since launch: " + ", ".join(conflicts) + ". Draft selections retained; deselect conflicts or start a fresh investigation. No fields were overwritten.")
-            checks = {p["field"]: p["after"] for p in new_changes if p["field"] in agent_results.TEXT_CHECKS}
-            if any(key in checks for key in AGREEMENT_FIELDS):
-                track_agreement(task, checks)
-            if "scope" in checks:
-                track_scope(task, checks["scope"])
-            for proposal in new_changes:
-                field = proposal["field"]
-                log_change(task, field, proposal["before"], proposal["after"], metadata={
-                    "agent_run_id": run_id, "agent_result_hash": body.result_hash,
-                    "human_action": "adopt_fields",
-                    "agent_phase": run.get("phase") or run.get("mode"), "agent_operation": agent_workflow.PHASE_ACTIONS.get(run.get("mode")),
-                    "evidence": proposal["evidence"], "change_kind": proposal["kind"], "reason": proposal["reason"]})
-                if field in agent_results.TEXT_CHECKS:
-                    task.setdefault("checks", {})[field] = proposal["after"]
-                else:
-                    task[field] = proposal["after"]
-            log_change(task, "Agent result review", previous, summary, metadata={"agent_run_id": run_id, "agent_result_hash": body.result_hash, "agent_review": summary,
-                       "human_action": "review_result",
-                       "agent_phase": run.get("phase") or run.get("mode"), "agent_operation": agent_workflow.PHASE_ACTIONS.get(run.get("mode"))})
-            task["agent_review"] = summary
+        project, index = require_task(data, run["task_id"])
+        if project["id"] != run["project_id"]:
+            raise HTTPException(status_code=409, detail="Task moved projects; review the current task")
+        task = project["tasks"][index]
+        current = agent_results.field_value(task, target_field)
+        if current != result["before"]:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Target field {target_field} changed since launch; nothing was overwritten. Review the current value before adopting.",
+            )
+        content = result["content"]
+        new_value = content
+        if target_field == "description":
+            new_value = agent_results.agent_record(current, content, run_id, human_now())
+        change_values = {target_field: new_value} if target_field in agent_results.TEXT_CHECKS else {}
+        if any(key in change_values for key in AGREEMENT_FIELDS):
+            track_agreement(task, change_values)
+        if "scope" in change_values:
+            track_scope(task, new_value)
+        log_change(task, target_field, current, new_value, metadata={
+            "agent_run_id": run_id,
+            "agent_result_hash": result_hash,
+            "agent_template_id": template_id,
+            "agent_template_label": template_label,
+            "human_action": "adopt_result",
+            "source": "agent_result",
+            "change_kind": "agent_result",
+            "result_summary": result["summary"],
+            "evidence": result["evidence"],
+        })
+        if target_field in agent_results.TEXT_CHECKS:
+            task.setdefault("checks", {})[target_field] = new_value
+        else:
+            task[target_field] = new_value
+        if target_field == "attention_note":
             sync_attention_aliases(task)
-            task["updated_at"] = now_iso()
+        task["updated_at"] = now_iso()
+
     try:
-        return update_state(mutate)
+        saved = update_state(mutate)
     except orca_dispatch.Refusal as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        with orca_dispatch.locked(directory):
+            ledger = orca_dispatch.load_ledger(directory)
+            stored = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+            if stored is not None:
+                stored["decision"] = {
+                    "status": "adopted",
+                    "field": target_field,
+                    "target_field": target_field,
+                    "template_id": template_id,
+                    "template_label": template_label,
+                    "result_schema": result.get("schema"),
+                    "result_hash": result_hash,
+                    "at": orca_dispatch.timestamp(),
+                }
+                stored["updated_at"] = orca_dispatch.timestamp()
+                orca_dispatch.atomic_json(directory / "ledger.json", ledger)
+    except orca_dispatch.Refusal:
+        pass
+    return saved
 
 
-@app.get("/api/agent-workflow")
-def agent_workflow_get(request: Request) -> dict:
+@app.post("/api/dispatch/runs/{run_id}/dismiss")
+@app.post("/api/dispatch/runs/{run_id}/not-adopt")
+def dispatch_dismiss(run_id: str, request: Request) -> dict:
+    require_dispatch_origin(request)
+    directory = dispatch_directory()
+    with orca_dispatch.locked(directory):
+        ledger = orca_dispatch.load_ledger(directory)
+        run = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+        if not run:
+            raise HTTPException(status_code=404, detail="Unknown run")
+        decision = run.get("decision") if isinstance(run.get("decision"), dict) else {}
+        if decision.get("status") == "adopted":
+            raise HTTPException(status_code=409, detail="This run was already adopted; it cannot be marked not adopted.")
+        if decision.get("status") != "dismissed":
+            run["decision"] = {"status": "dismissed", "at": orca_dispatch.timestamp()}
+            run["updated_at"] = orca_dispatch.timestamp()
+            orca_dispatch.atomic_json(directory / "ledger.json", ledger)
+        return {"run": orca_dispatch.public_run(run)}
+
+
+@app.get("/api/agent-templates")
+@app.get("/api/agent-prompts")
+def agent_templates_get(request: Request) -> dict:
     require_dispatch_origin(request)
     try:
-        return agent_workflow.public_workflow()
+        return agent_workflow.public_config()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.put("/api/agent-workflow")
-def agent_workflow_put(request: Request, body: dict = Body(...)) -> dict:
+@app.put("/api/agent-templates")
+@app.put("/api/agent-prompts")
+def agent_templates_put(request: Request, body: dict = Body(...)) -> dict:
     require_dispatch_origin(request)
     try:
-        return agent_workflow.save_workflow(body)
+        return agent_workflow.save_config(body)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except OSError as exc:
-        raise HTTPException(status_code=500, detail="Agent workflow config could not be saved to the tracked config files.") from exc
+        raise HTTPException(status_code=500, detail="Agent template config could not be saved to the tracked config file.") from exc
+
+
+@app.post("/api/agent-templates")
+@app.post("/api/agent-prompts")
+def agent_templates_create(request: Request, body: dict = Body(...)) -> dict:
+    require_dispatch_origin(request)
+    try:
+        return agent_workflow.add_template(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="Agent template config could not be saved to the tracked config file.") from exc
+
+
+@app.put("/api/agent-templates/{template_id}")
+@app.patch("/api/agent-templates/{template_id}")
+@app.put("/api/agent-prompts/{template_id}")
+@app.patch("/api/agent-prompts/{template_id}")
+def agent_template_update(template_id: str, request: Request, body: dict = Body(...)) -> dict:
+    require_dispatch_origin(request)
+    try:
+        return agent_workflow.update_template(template_id, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="Agent template config could not be saved to the tracked config file.") from exc
+
+
+@app.delete("/api/agent-templates/{template_id}")
+@app.delete("/api/agent-prompts/{template_id}")
+def agent_template_delete(template_id: str, request: Request) -> dict:
+    require_dispatch_origin(request)
+    try:
+        return agent_workflow.delete_template(template_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="Agent template config could not be saved to the tracked config file.") from exc
 
 
 @app.post("/api/projects/{project_id}/collaboration/{kind}")
@@ -2513,7 +2599,7 @@ class SubtaskDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=200)
-    description: str = Field(default="", max_length=4000)
+    description: str = Field(default="")
     checks: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("checks", mode="before")

@@ -26,10 +26,10 @@ Rows carry `parent_change` metadata containing a shared `operation_id`, child/ol
 
 Legacy boards retain rows in `action_log`. Split boards publish them as ordinary `field_changed` events through `history_migration.collect()`, then strip the staging arrays from state. Explicit history separation retains the metadata and original legacy rows. No new history schema version, endpoint or frontend mutation sequence is required.
 
-`static/js/history.mjs` renders both representations using the same four-column table and literal text nodes. Older ID-only relationship logs stay readable; no historical titles or missing parent-side events are backfilled. There is no new actor identity, undo action or automatic task-status synchronization.
+`static/js/history.mjs` renders both representations using the same five-column table (including the clickable Agent run column) and literal text nodes. Older ID-only relationship logs stay readable; no historical titles or missing parent-side events are backfilled. There is no new actor identity, undo action or automatic task-status synchronization.
 
 ## Verification
 
 - Backend: `tests/test_parent_history.py` covers both storage modes, correlated snapshots, creation, attach/detach, transfers, rename/delete, explicit migration, no-op moves and rejected writes. Existing transfer and date-envelope regressions remain applicable.
 - Node: `tests/parent-history.test.mjs` covers legacy/split/migrated rendering and honest fallbacks.
-- Browser: the relationship-history case in `tests/browser-regressions.mjs` checks all four columns, frozen names, top-level labels and safe rendering of markup-like titles against `tests/browser_server.py`.
+- Browser: the relationship-history case in `tests/browser-regressions.mjs` checks all five columns, frozen names, top-level labels and safe rendering of markup-like titles against `tests/browser_server.py`.

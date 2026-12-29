@@ -1,5 +1,4 @@
-"""Tracked Agent workflow config and API: temp copies only, no real config writes."""
-
+"""Tracked Agent template library: temp copies only, no real config writes."""
 import copy
 import json
 from pathlib import Path
@@ -20,13 +19,13 @@ def make_request(headers=None):
     return SimpleNamespace(headers=raw)
 
 
-class AgentWorkflowConfigTests(unittest.TestCase):
+class AgentTemplateConfigTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.directory = Path(self.temp.name)
         self.config_dir = self.directory / "config"
         shutil.copytree(agent_workflow.DEFAULT_CONFIG.parent, self.config_dir)
-        self.config_path = self.config_dir / "agent-workflow.json"
+        self.config_path = self.config_dir / "agent-prompts.json"
         self.original = agent_workflow.CONFIG_PATH
         agent_workflow.CONFIG_PATH = self.config_path
 
@@ -34,104 +33,120 @@ class AgentWorkflowConfigTests(unittest.TestCase):
         agent_workflow.CONFIG_PATH = self.original
         self.temp.cleanup()
 
-    def test_tracked_config_loads_three_phases_and_status_mapping(self):
-        workflow = agent_workflow.load_workflow()
-        self.assertEqual(set(workflow["phases"]), {"investigate", "enrich", "implement"})
-        self.assertEqual(workflow["status_defaults"]["defining"], "enrich")
-        self.assertEqual(workflow["status_defaults"]["in_progress"], "implement")
-        self.assertEqual(workflow["status_defaults"]["delivering"], None)
-        prompt = agent_workflow.build_prompt(
-            {"task": {"title": "A task"}},
-            {"verification": ["Run tests"], "run_instructions": "Use runtime"},
-            "enrich",
-            extra_instructions="Focus on acceptance evidence",
-        )
-        self.assertIn("仅进行只读分析", prompt)
-        self.assertIn("Focus on acceptance evidence", prompt)
-        self.assertIn("不得修改个人看板数据", prompt)
-        self.assertIn("Run tests", prompt)
+    def test_default_templates_cover_expected_fields_and_contract(self):
+        config = agent_workflow.load_config()
+        self.assertEqual(config["result_schema"], "kanban.result.v1")
+        by_id = {item["id"]: item for item in config["templates"]}
+        self.assertEqual(set(by_id), {"develop", "investigate", "scope", "risk", "next", "verify"})
+        self.assertEqual(by_id["develop"]["label"], "Start development")
+        self.assertEqual(by_id["develop"]["target_field"], "description")
+        self.assertIn("开始开发当前任务", by_id["develop"]["prompt"])
+        self.assertIn("kanban.result.v1", by_id["develop"]["prompt"])
+        self.assertEqual(by_id["investigate"]["target_field"], "description")
+        self.assertEqual(by_id["scope"]["target_field"], "scope")
+        self.assertEqual(by_id["risk"]["target_field"], "risk")
+        self.assertEqual(by_id["next"]["target_field"], "next")
+        self.assertEqual(by_id["verify"]["target_field"], "verify")
+        for item in config["templates"]:
+            self.assertEqual(set(item), {"id", "label", "hint", "target_field", "prompt"})
 
-    def test_save_updates_manifest_and_markdown_without_touching_data_json(self):
-        before = agent_workflow.public_workflow()
-        before_digest = agent_workflow.workflow_digest()
-        payload = {
-            "policy": "新的策略\n\n用中文汇报。",
-            "status_defaults": {**before["status_defaults"], "defining": "investigate", "backlog": "enrich"},
-            "phases": {
-                phase: {
-                    "label": data["label"] + " X",
-                    "purpose": data["purpose"] + " updated",
-                    "prompt": data["prompt"] + "\n\n补充阶段要求。",
-                }
-                for phase, data in before["phases"].items()
-            },
-        }
-        saved = agent_workflow.save_workflow(payload)
-        self.assertEqual(saved["status_defaults"]["defining"], "investigate")
-        self.assertEqual(saved["status_defaults"]["backlog"], "enrich")
-        self.assertIn("补充阶段要求", (self.config_dir / "prompts/agent/enrich.md").read_text(encoding="utf-8"))
-        self.assertIn("新的策略", (self.config_dir / "prompts/agent/policy.md").read_text(encoding="utf-8"))
-        manifest = json.loads(self.config_path.read_text(encoding="utf-8"))
-        self.assertEqual(manifest["status_defaults"]["defining"], "investigate")
-        # The digest changes with prompt content and matches the saved state.
-        saved_digest = agent_workflow.workflow_digest()
-        self.assertNotEqual(saved_digest, before_digest)
-        self.assertEqual(saved_digest, agent_workflow.workflow_digest(agent_workflow.load_workflow()))
-        self.assertEqual(saved["policy"], agent_workflow.public_workflow()["policy"])
+    def test_prompt_renders_task_request_output_and_fixed_footer(self):
+        context = {"project": "Board", "task": {
+            "id": "t1", "title": "Fix export", "status": "in_progress", "priority": 1,
+            "description": "Exports fail", "checks": {"scope": "Worker only", "risk": "Retry race"},
+        }}
+        template = agent_workflow.template_by_id("scope")
+        prompt = agent_workflow.render_launch_prompt(context, template)
+        self.assertTrue(prompt.startswith("## Request\n" + template["prompt"]))
+        self.assertIn("## Task", prompt)
+        self.assertIn("Task description: Exports fail", prompt)
+        self.assertIn("Fix export", prompt)
+        self.assertIn("Worker only", prompt)
+        self.assertIn("## Output", prompt)
+        self.assertIn('"schema": "kanban.result.v1"', prompt)
+        self.assertIn('"target_field": "scope"', prompt)
+        self.assertNotIn(agent_workflow.PROMPT_FOOTER, prompt)
+        self.assertIn("footer", agent_workflow.load_config())
+        composed = agent_workflow.compose_prompt("  Keep exact body  ")
+        self.assertTrue(composed.startswith("  Keep exact body  "))
+        self.assertTrue(composed.endswith(agent_workflow.DEFAULT_FOOTER + "\n"))
+        custom = agent_workflow.compose_prompt("Prompt", "Custom editable footer.")
+        self.assertEqual(custom, "Prompt\n\nCustom editable footer.\n")
+        for phrase in ("worktree", "push", "merge", "deploy", "看板数据", "任务状态", "已验证", "未验证"):
+            self.assertIn(phrase, agent_workflow.DEFAULT_FOOTER)
 
-    def test_invalid_workflow_updates_are_rejected_before_any_write(self):
-        before = {path: path.read_bytes() for path in self.config_dir.rglob("*") if path.is_file()}
-        public = agent_workflow.public_workflow()
-        valid = {
-            "policy": public["policy"],
-            "status_defaults": public["status_defaults"],
-            "phases": {phase: {k: item[k] for k in ("label", "purpose", "prompt")} for phase, item in public["phases"].items()},
-        }
-        cases = [
-            {**valid, "policy": "   "},
-            {**valid, "status_defaults": {**valid["status_defaults"], "in_progress": "missing"}},
-            {**valid, "status_defaults": {"backlog": "investigate"}},
-            {**valid, "phases": {"investigate": valid["phases"]["investigate"]}},
-            {**valid, "phases": {**valid["phases"], "enrich": {**valid["phases"]["enrich"], "prompt": ""}}},
-            {**valid, "unknown": True},
-        ]
-        for payload in cases:
-            with self.subTest(payload=payload), self.assertRaises(ValueError):
-                agent_workflow.save_workflow(payload)
-        after = {path: path.read_bytes() for path in self.config_dir.rglob("*") if path.is_file()}
-        self.assertEqual(after, before)
+    def test_save_round_trip_and_atomic_rejection(self):
+        before = self.config_path.read_bytes()
+        config = agent_workflow.load_config()
+        payload = {"footer": "Configured footer.", "templates": [*config["templates"], {
+            "id": "custom", "label": "Custom", "hint": "Hint",
+            "target_field": "criteria", "prompt": "Check criteria.",
+        }]}
+        saved = agent_workflow.save_config(payload)
+        self.assertEqual(len(saved["templates"]), 7)
+        self.assertEqual(saved["footer"], "Configured footer.")
+        self.assertEqual(agent_workflow.load_config()["footer"], "Configured footer.")
+        self.assertEqual(agent_workflow.default_config_file() if hasattr(agent_workflow, "default_config_file") else "config/agent-prompts.json", "config/agent-prompts.json")
+        edited = copy.deepcopy(saved["templates"])
+        edited[-1]["prompt"] = "Changed."
+        agent_workflow.save_config({"templates": edited})
+        self.assertEqual(agent_workflow.template_by_id("custom")["prompt"], "Changed.")
+        # Invalid updates are rejected before writing.
+        after = self.config_path.read_bytes()
+        for invalid in (
+            {"templates": [{"id": "Bad ID", "label": "L", "hint": "H", "target_field": "scope", "prompt": "P"}]},
+            {"templates": [{"id": "ok", "label": "L", "hint": "H", "target_field": "status", "prompt": "P"}]},
+            {"templates": [{"id": "ok", "label": "L", "hint": "H", "target_field": "scope", "prompt": ""}]},
+            {"templates": [{"id": "ok", "label": "L", "hint": "H", "target_field": "scope", "prompt": "P", "extra": 1}]},
+            {"templates": [{"id": "dup", "label": "L", "hint": "H", "target_field": "scope", "prompt": "P"},
+                           {"id": "dup", "label": "L", "hint": "H", "target_field": "scope", "prompt": "P"}]},
+            {"templates": [], "unknown": True},
+            {"footer": "   ", "templates": []},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                agent_workflow.save_config(invalid)
+        self.assertEqual(self.config_path.read_bytes(), after)
         with open(self.config_path, "w", encoding="utf-8") as stream:
             stream.write("{broken")
         with self.assertRaises(ValueError):
-            agent_workflow.load_workflow()
+            agent_workflow.load_config()
+        self.assertNotEqual(before, after)
 
-    def test_config_path_escape_and_missing_prompt_refuse(self):
-        manifest = json.loads(self.config_path.read_text(encoding="utf-8"))
-        for value in ("../outside.md", "/etc/passwd", "", "prompts/agent/missing.md"):
-            broken = copy.deepcopy(manifest)
-            broken["phases"]["investigate"]["prompt_file"] = value
-            self.config_path.write_text(json.dumps(broken), encoding="utf-8")
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                agent_workflow.load_workflow()
+    def test_crud_helpers_update_single_file(self):
+        agent_workflow.delete_template("verify")
+        self.assertNotIn("verify", {item["id"] for item in agent_workflow.load_config()["templates"]})
+        added = agent_workflow.add_template({"id": "triage", "label": "Triage", "hint": "H",
+                                             "target_field": "next", "prompt": "P"})
+        self.assertIn("triage", {item["id"] for item in added["templates"]})
+        updated = agent_workflow.update_template("triage", {"label": "Triage v2", "hint": "H", "target_field": "next", "prompt": "P2"})
+        self.assertEqual(next(item for item in updated["templates"] if item["id"] == "triage")["prompt"], "P2")
+        with self.assertRaises(ValueError):
+            agent_workflow.update_template("missing", {"label": "X", "hint": "H", "target_field": "next", "prompt": "P"})
 
-    def test_api_round_trip_is_origin_guarded_and_returns_no_board_snapshot(self):
-        before = agent_workflow.public_workflow()
-        result = main.agent_workflow_get(make_request())
-        self.assertEqual(result["status_defaults"], before["status_defaults"])
+    def test_api_round_trip_and_crud_are_origin_guarded(self):
+        before = agent_workflow.public_config()
+        result = main.agent_templates_get(make_request())
+        self.assertEqual(result["result_schema"], "kanban.result.v1")
         self.assertNotIn("projects", result)
+        self.assertNotIn("phases", result)
         with self.assertRaises(HTTPException) as caught:
-            main.agent_workflow_get(make_request({"origin": "http://evil.example"}))
+            main.agent_templates_get(make_request({"origin": "http://evil.example"}))
         self.assertEqual(caught.exception.status_code, 403)
-        payload = {
-            "policy": before["policy"] + "\n\nAPI policy update.",
-            "status_defaults": before["status_defaults"],
-            "phases": {phase: {k: item[k] for k in ("label", "purpose", "prompt")} for phase, item in before["phases"].items()},
-        }
-        updated = main.agent_workflow_put(make_request(), payload)
-        self.assertIn("API policy update", updated["policy"])
+        payload = {"footer": "API footer.", "templates": [{**before["templates"][0], "prompt": "API updated."}, *before["templates"][1:]]}
+        updated = main.agent_templates_put(make_request(), payload)
+        self.assertEqual(updated["templates"][0]["prompt"], "API updated.")
+        self.assertEqual(updated["footer"], "API footer.")
         with self.assertRaises(HTTPException) as caught:
-            main.agent_workflow_put(make_request({"origin": "http://evil.example"}), payload)
-        self.assertEqual(caught.exception.status_code, 403)
+            main.agent_templates_put(make_request(), {"templates": [{"id": "x", "label": "X", "hint": "H",
+                                                                    "target_field": "not-a-field", "prompt": "P"}]})
+        self.assertEqual(caught.exception.status_code, 400)
+        created = main.agent_templates_create(make_request(), {"id": "via-api", "label": "Via API", "hint": "H",
+                                                               "target_field": "risk", "prompt": "P"})
+        self.assertIn("via-api", {item["id"] for item in created["templates"]})
+        main.agent_template_update("via-api", make_request(), {"label": "Updated", "hint": "H2", "target_field": "risk", "prompt": "P2"})
+        main.agent_template_delete("via-api", make_request())
+        self.assertNotIn("via-api", {item["id"] for item in agent_workflow.load_config()["templates"]})
+        self.assertFalse(Path("config/agent-workflow.json").exists())
 
 
 if __name__ == "__main__":

@@ -36,7 +36,6 @@ STATUSES = {"backlog", "defining", "in_progress", "blocked", "delivering", "arch
 COMPLETE = {"delivering", "archived"}
 ACTIVE_RUNS = {"reserved", "worktree_created", "launched", "unknown"}
 AGREEMENT = ("class", "who", "scope", "deliverable", "criteria")
-MODES = set(agent_workflow.PHASES)
 NAME_LIMIT = 48
 NAME_PATTERN = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 PLAN_ID_PATTERN = rf"plan-(?:{NAME_PATTERN}-)?[0-9a-f]{{16}}"
@@ -311,27 +310,6 @@ def select_target(config, project_id, task_id, key=None, task=None):
     return target, binding, override
 
 
-def readiness(task, mode):
-    if mode not in MODES:
-        return ["Unknown launch phase"]
-    if task["status"] in COMPLETE:
-        return ["Execution is complete; review delivery rather than dispatch implementation"]
-    if mode in {"investigate", "enrich"}:
-        return []
-    errors = []
-    if task["status"] == "blocked":
-        errors.append("Blocked: clarify the external dependency or explicitly prepare a read-only investigation")
-    if task["status"] == "backlog":
-        errors.append("Backlog: clarify decided work before implementation")
-    checks = task.get("checks", {})
-    missing = [key for key in AGREEMENT if not isinstance(checks.get(key), str) or not checks[key].strip()]
-    if missing:
-        errors.append("Missing work agreement: " + ", ".join(missing))
-    if checks.get("class") != "decided":
-        errors.append("Work is not marked as decided")
-    return errors
-
-
 def analyze(state, config, day=None):
     config = effective_config(state, config)
     day = day or date.today()
@@ -363,30 +341,26 @@ def analyze(state, config, day=None):
                 continue
             mapping_error, target = None, None
             binding = config["projects"].get(project["id"], {})
-            mode = dispatch_core.recommended_phase(task, dispatch_core.workflow_or_refusal())[0]
             try:
                 target, _, _ = select_target(config, project["id"], task["id"], task=task)
             except Refusal as exc:
                 mapping_error = str(exc)
-            issues = readiness(task, mode)
-            action = ("review_delivery" if complete else "clarify" if issues else
-                      "investigate" if mode == "investigate" else "enrich" if mode == "enrich" else "implement")
-            if task["status"] == "blocked" and mode != "investigate":
-                action = "follow_up_dependency"
+            issues = dispatch_core.task_hints(task)
+            action = "review_delivery" if complete else "launch"
             rows.append({
                 "project_id": project["id"], "project": project.get("name", project["id"]),
                 "task_id": task["id"], "title": task.get("title", ""), "status": task["status"],
                 "description": task.get("description", ""), "parent_id": task.get("parent_id"),
-                "priority": priority(task), "reasons": reasons, "action": action, "mode": mode,
+                "priority": priority(task), "reasons": reasons, "action": action,
                 "deadline": task.get("deadline"), "follow_up": task.get("checks", {}).get("when"),
                 "bandwidth": entries.get(task["id"], {}).get("bandwidth"),
                 "estimate_hours": task.get("estimate_hours"), "attention_action": task.get("attention_action"),
                 "attention_note": task.get("attention_note", ""), "checks": task.get("checks", {}),
-                "target": target, "mapping_error": mapping_error, "readiness_issues": issues,
+                "target": target, "mapping_error": mapping_error, "task_hints": issues,
                 "mapping_source": binding.get("binding_source", "legacy-local"),
                 "repo_candidates": [{key: candidate.get(key) for key in ("key", "name", "aliases", "path", "environment", "confirmed")}
                                     for candidate in binding.get("targets", [])],
-                "can_prepare": not mapping_error and not issues,
+                "can_prepare": not mapping_error,
                 "_sort": (0 if "today" in reasons else 1, 0 if followup and followup <= day and task["status"] == "blocked" else 1,
                           0 if due and due <= day and not complete else 1, priority(task),
                           due.isoformat() if due else "9999", project["id"], task["id"]),
@@ -487,66 +461,6 @@ def agent_choice(binding, runner):
     return {"id": matches[0]["id"], "model": binding.get("model"), "effort": binding.get("effort")}
 
 
-def investigation_scope(mode, read_sources=None, brief=""):
-    """Freeze coordinator-supplied local reading bounds, never infer them from task prose."""
-    if mode != "investigate":
-        if read_sources or brief:
-            raise Refusal("Read sources and investigation brief require investigate mode")
-        return None
-    read_sources = [] if read_sources is None else read_sources
-    if not isinstance(read_sources, list) or len(read_sources) > 20:
-        raise Refusal("Read sources must be a list of at most 20 explicit local paths")
-    if not isinstance(brief, str) or len(brief.encode("utf-8")) > 16_384 or "\0" in brief:
-        raise Refusal("Investigation brief must be UTF-8 text of at most 16 KiB")
-    sources = []
-    for value in read_sources:
-        if not isinstance(value, str) or not value or any(ord(char) < 32 for char in value):
-            raise Refusal("Invalid read source path")
-        path = Path(value)
-        if not path.is_absolute() or ".." in path.parts:
-            raise Refusal("Read source must be an explicit absolute local path")
-        if path == Path(path.anchor) or path == Path.home() or any(
-                part in {".git", ".ssh", ".aws"} or part.startswith(".env") for part in path.parts):
-            raise Refusal("Read source must be scoped and cannot target credential or Git-internal directories")
-        try:
-            if path.resolve(strict=True) != path or not (path.is_dir() or path.is_file()):
-                raise Refusal("Read source must exist and must not be redirected by symlinks")
-        except (OSError, RuntimeError) as exc:
-            raise Refusal(f"Cannot validate read source: {value}") from exc
-        if value not in sources:
-            sources.append(value)
-    return {"read_sources": sources, "brief": brief}
-
-
-def read_investigation_brief(path):
-    if path is None:
-        return ""
-    if any(part in {".git", ".ssh", ".aws"} or part.startswith(".env") for part in Path(path).parts):
-        raise Refusal("Investigation brief cannot be a credential or Git-internal file")
-    try:
-        with Path(path).open("rb") as stream:
-            payload = stream.read(16_385)
-        if len(payload) > 16_384:
-            raise Refusal("Investigation brief exceeds 16 KiB")
-        return payload.decode("utf-8")
-    except (OSError, UnicodeError) as exc:
-        raise Refusal("Cannot read UTF-8 investigation brief") from exc
-
-
-def workflow_or_refusal():
-    try:
-        return agent_workflow.load_workflow()
-    except ValueError as exc:
-        raise Refusal(str(exc)) from exc
-
-
-def build_prompt(context, target, mode, investigation=None, extra_instructions="", workflow=None):
-    try:
-        return agent_workflow.build_prompt(context, target, mode, investigation, extra_instructions, workflow)
-    except ValueError as exc:
-        raise Refusal(str(exc)) from exc
-
-
 def plan_name(title, name=None):
     """Keep human meaning in names without treating task text as paths or shell code."""
     if name is not None:
@@ -594,19 +508,17 @@ def default_base(target, runner):
     raise Refusal("Cannot resolve a local default base (origin/HEAD, main or master); do not infer a feature base")
 
 
-def prepare(state, config, project_id, task_id, key, mode, source, runner, name=None,
-            read_sources=None, investigation_brief="", directory=None, prompt_body=None,
-            additional_instructions="", source_run_id=None, round_goal="", focus_fields=None):
-    """All new UI/CLI plans cross the same dispatch interface. Legacy dispatch stays below."""
+def prepare(state, config, project_id, task_id, key=None, source="file", runner=None,
+            name=None, directory=None, prompt_body=None, template_id=None, prompt=None):
+    """Shared dispatch preparation; templates are prompt starters only, not modes."""
     actual_project, _ = dispatch_core.find_task(state, task_id)
     if actual_project["id"] != project_id:
         raise Refusal("Task is not in the selected project")
     directory = directory or Path(config.get("board_file", ROOT / "data.json")).parent / ".kanban-dispatch"
+    chosen_prompt = prompt if prompt is not None else prompt_body
     return dispatch_core.prepare_plan(state, config, directory, task_id, {
-        "mode": mode, "repo": key, "name": name, "read_sources": read_sources or [],
-        "investigation_brief": investigation_brief, "prompt_body": prompt_body,
-        "additional_instructions": additional_instructions, "source_run_id": source_run_id,
-        "round_goal": round_goal, "board_source": source, "focus_fields": focus_fields,
+        "repo": key, "name": name, "template_id": template_id,
+        "prompt": chosen_prompt, "board_source": source,
     }, runner)
 
 
@@ -646,127 +558,9 @@ def safe_feature(path, branch_prefix, target, runner):
 
 
 def dispatch(plan, config, state, directory, runner):
-    if plan.get("dispatch_core") == 2:
-        # Frozen file is authoritative, including the original prompt and path.
+    if plan.get("dispatch_core") == 3:
         return dispatch_core.dispatch_plan(plan["id"], state, config, directory, runner)
-    config = effective_config(state, config)
-    if plan.get("config_hash") != digest(config) or plan.get("context_hash") != digest(task_context(state, plan["project_id"], plan["task_id"])):
-        raise Refusal("Approved plan is stale; prepare and approve a new plan")
-    context = plan["context"]
-    workflow = None
-    if "workflow_hash" in plan:
-        workflow = workflow_or_refusal()
-        try:
-            current_digest = agent_workflow.workflow_digest(workflow)
-        except ValueError as exc:
-            raise Refusal(str(exc)) from exc
-        if plan.get("workflow_hash") != current_digest:
-            raise Refusal("Agent workflow config changed; prepare and approve a new plan")
-    if "investigation" in plan:
-        approved = plan["investigation"]
-        if plan.get("mode") != "investigate" or not isinstance(approved, dict):
-            raise Refusal("Invalid approved investigation scope")
-        validated = investigation_scope(plan["mode"], approved.get("read_sources"), approved.get("brief"))
-        if validated != approved or plan["prompt"] != build_prompt(context, plan["target"], plan["mode"], validated):
-            raise Refusal("Approved investigation scope/prompt changed; prepare again")
-    family_ids = {context["task"]["id"], *[t["id"] for t in context["family"]]}
-    target = plan["target"]
-    require_git_root(target["path"], runner)
-    matches = [r for r in repositories(runner) if r["id"] == target["orca_repo_id"]
-               and Path(r.get("path") or "").resolve() == Path(target["path"]).resolve()]
-    if len(matches) != 1:
-        raise Refusal("Orca repository identity changed; prepare again")
-    if plan.get("worktree_backend") == "git":
-        destination = worktree_destination(target, plan["worktree_name"], runner)
-        if plan.get("worktree_path") != destination:
-            raise Refusal("Approved worktree path does not match the repository-local destination")
-        commit = plan.get("base_commit", "")
-        if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
-            raise Refusal("Invalid approved base commit")
-        code, resolved, _ = runner.git(target["path"], "rev-parse", "--verify", commit + "^{commit}")
-        if code or resolved != commit:
-            raise Refusal("Approved base commit is unavailable; prepare again")
-    with locked(directory):
-        ledger = load_ledger(directory)
-        for previous in ledger["runs"]:
-            if previous.get("plan_id") == plan["id"]:
-                raise Refusal("This plan was already attempted; inspect its ledger receipt, never launch it again")
-            if previous.get("state") in ACTIVE_RUNS and previous.get("project_id") == plan["project_id"] and previous.get("task_id") in family_ids:
-                raise Refusal("Task or related parent/child already has an active or unknown dispatch")
-        run = {"id": "run-" + uuid.uuid4().hex[:16], "plan_id": plan["id"], "project_id": plan["project_id"],
-               "plan_name": plan.get("name"), "task_title": context["task"]["title"],
-               "task_id": plan["task_id"], "state": "reserved", "created_at": timestamp(), "target": target,
-               "context_hash": plan["context_hash"], "receipts": []}
-        ledger["runs"].append(run)
-
-        def save():
-            run["updated_at"] = timestamp()
-            atomic_json(Path(directory) / "ledger.json", ledger)
-
-        save()  # Crash after this point must block duplicate work even if no receipt arrived.
-        try:
-            if plan.get("worktree_backend") == "git":
-                # Orca create has no destination flag. Git creates the checkout at the approved
-                # location; --no-track plus a commit ID prevents productive upstream tracking.
-                path = worktree_destination(target, plan["worktree_name"], runner)
-                Path(path).parent.mkdir(parents=True, exist_ok=True)
-                code, _, _ = runner.git(target["path"], "-c", "core.hooksPath=/dev/null", "worktree", "add",
-                                        "--no-track", "-b", plan["branch"], path, plan["base_commit"])
-                run["receipts"].append({"kind": "git_worktree_create", "exit_code": code, "path": path,
-                                        "branch": plan["branch"], "base_commit": plan["base_commit"]})
-                save()
-                if code:
-                    raise Refusal("Git worktree creation failed; inspect the reservation and checkout before any retry")
-                # Validate branch/upstream immediately, before asking Orca to resolve it.
-                safe_feature(path, plan["branch"], target, runner)
-                reply = runner.orca("worktree", "show", "--worktree", "id:" + target["orca_repo_id"] + "::" + path)
-            else:
-                # Preserve already-approved legacy envelopes rather than moving their worktrees.
-                reply = runner.orca("worktree", "create", "--repo", "id:" + target["orca_repo_id"],
-                                    "--name", plan.get("worktree_name", plan["branch"].replace("/", "-")),
-                                    "--branch", plan["branch"], "--no-parent", "--setup", "skip")
-            run["receipts"].append(private_receipt(reply))
-            save()
-            result = result_of(reply)
-            workspace = result.get("worktree", result)
-            worktree_id = workspace.get("id")
-            path = workspace.get("path")
-            if not isinstance(worktree_id, str) or not worktree_id.startswith(target["orca_repo_id"] + "::"):
-                raise Refusal("Worktree receipt lacks an exact repository/worktree ID")
-            path = path or worktree_id.split("::", 1)[1]
-            if not Path(path).is_absolute() or path != worktree_id.split("::", 1)[1] or Path(path).resolve() == Path(target["path"]):
-                raise Refusal("Worktree receipt does not identify a new absolute checkout")
-            if plan.get("worktree_backend") == "git" and path != plan["worktree_path"]:
-                raise Refusal("Orca worktree receipt differs from the approved repository-local path")
-            run["worktree_id"], run["worktree_path"], run["state"] = worktree_id, path, "worktree_created"
-            save()
-            require_git_root(path, runner)
-            original_code, original_common, _ = runner.git(target["path"], "rev-parse", "--path-format=absolute", "--git-common-dir")
-            code, new_common, _ = runner.git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
-            if code or original_code or not original_common or Path(original_common).resolve() != Path(new_common).resolve():
-                raise Refusal("New checkout is not a worktree of the approved repository")
-            run["branch"] = safe_feature(path, plan["branch"], target, runner)
-            save()
-            args = ["agent", "launch", "--agent", plan["agent"]["id"], "--worktree", "id:" + worktree_id, "--prompt", plan["prompt"]]
-            for key in ("model", "effort"):
-                if plan["agent"].get(key):
-                    args += ["--" + key, plan["agent"][key]]
-            reply = runner.orca(*args)
-            run["receipts"].append(private_receipt(reply))
-            save()
-            result = result_of(reply)
-            launch = result.get("launch", result)
-            outcome, prompt = launch.get("outcome", {}), launch.get("prompt", {})
-            if not outcome.get("handle") or outcome.get("kind") not in {"structured", "terminal"} or prompt.get("outcome") not in {"journaled", "handed-to-terminal"}:
-                raise Refusal("Agent launch/prompt delivery unproven; inspect Orca before any retry")
-            run.update(state="launched", agent_handle=outcome["handle"], agent_kind=outcome["kind"], prompt_outcome=prompt["outcome"])
-            save()
-            return run
-        except Exception as exc:
-            # A refusal, timeout, malformed receipt or crash may happen after an accepted mutation.
-            run.update(state="unknown", error=str(exc))
-            save()
-            raise Refusal(f"Dispatch {run['id']} requires reconciliation: {exc}. Reservation retained; no automatic retry.") from exc
+    raise Refusal("Historical plan format is read-only; prepare a new plan")
 
 
 def record_result(directory, run_id, result, confirmed):
@@ -796,6 +590,21 @@ def require_legacy_binding_editable(config, project_id):
         raise Refusal("This project uses saved Project settings. Edit repositories in the board; legacy bindings cannot override them.")
 
 
+def read_prompt_file(path):
+    if path is None:
+        return None
+    if any(part in {".git", ".ssh", ".aws"} or part.startswith(".env") for part in Path(path).parts):
+        raise Refusal("Prompt file cannot be a credential or Git-internal file")
+    try:
+        with Path(path).open("rb") as stream:
+            payload = stream.read(100_001)
+        if len(payload) > 100_000:
+            raise Refusal("Prompt exceeds 100 KB")
+        return payload.decode("utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise Refusal("Cannot read UTF-8 Prompt file") from exc
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / ".kanban-dispatch" / "config.json")
@@ -810,15 +619,9 @@ def main(argv=None):
             command.add_argument("--project", required=True)
             command.add_argument("--task", required=True)
             command.add_argument("--repo")
-            command.add_argument("--mode", choices=sorted(MODES))
             command.add_argument("--name", help="Meaningful short name, e.g. cps-case-routing-analysis (lowercase kebab-case, max 48 chars)")
-            command.add_argument("--read-source", action="append", default=[], help="Explicit existing absolute local path for read-only investigation; repeat for each source")
-            command.add_argument("--investigation-brief-file", type=Path, help="UTF-8 plan-level investigation instructions (max 16 KiB), frozen at preparation")
-            command.add_argument("--prompt-body-file", type=Path, help="Custom Investigate body; locked rules are appended by the server")
-            command.add_argument("--additional-instructions-file", type=Path)
-            command.add_argument("--source-run", help="Explicitly reviewed prior run ID")
-            command.add_argument("--round-goal", default="")
-            command.add_argument("--focus-field", action="append", default=None, help="Task text field to investigate; repeat to select multiple fields")
+            command.add_argument("--template-id", help="Optional global prompt template id; only prefills the editable Prompt")
+            command.add_argument("--prompt-file", type=Path, help="UTF-8 complete Prompt body; the server appends the fixed footer")
     discover = commands.add_parser("discover", help="Print redacted, paginated local Orca Git repository identities")
     discover.add_argument("--query", default="")
     discover.add_argument("--limit", type=int, default=10)
@@ -924,11 +727,9 @@ def main(argv=None):
                     output = analyze(state, config)
                     output.update(source=source, warnings=warnings, workflow_available=workflow is not None)
                 else:
-                    plan = prepare(state, config, args.project, args.task, args.repo, args.mode, source, Runner(), name=args.name,
-                                   read_sources=args.read_source, investigation_brief=read_investigation_brief(args.investigation_brief_file), directory=directory,
-                                   prompt_body=read_investigation_brief(args.prompt_body_file) if args.prompt_body_file else None,
-                                   additional_instructions=read_investigation_brief(args.additional_instructions_file),
-                                   source_run_id=args.source_run, round_goal=args.round_goal, focus_fields=args.focus_field)
+                    prompt_text = read_prompt_file(args.prompt_file) if args.prompt_file else None
+                    plan = prepare(state, config, args.project, args.task, args.repo, source, Runner(), name=args.name,
+                                   directory=directory, template_id=args.template_id, prompt=prompt_text)
                     atomic_json(directory / "plans" / (plan["id"] + ".json"), {"hash": digest(plan), "plan": plan})
                     output = {"plan": plan, "warnings": warnings, "approved": False, "launched": False}
         print(json.dumps(output, ensure_ascii=False, indent=2))

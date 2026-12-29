@@ -206,5 +206,16 @@ class ProjectExecutionTests(unittest.TestCase):
             main.validate_project_repo(str(self.directory / "missing"))
 
 
+    def test_installed_agents_endpoint_for_project_settings_dropdown(self):
+        with patch.object(main.orca_dispatch, "Runner", return_value=object()), \
+                patch.object(main.orca_dispatch, "installed_agents", return_value=[{"id": "pi", "name": "Pi", "default": True}]):
+            self.assertEqual(main.orca_agents()["agents"][0]["id"], "pi")
+        with patch.object(main.orca_dispatch, "Runner", return_value=object()), \
+                patch.object(main.orca_dispatch, "installed_agents", side_effect=main.orca_dispatch.Refusal("Orca unavailable")):
+            result = main.orca_agents()
+            self.assertEqual(result["agents"], [])
+            self.assertIn("Orca unavailable", result["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
