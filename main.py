@@ -343,6 +343,33 @@ def save_unlocked(data: dict) -> None:
         raise
 
 
+def backup_dispatch_ledger_unlocked(target: Path) -> dict:
+    """Snapshot ledger.sqlite3 into a split backup directory and return manifest fields."""
+    digest_value = orca_dispatch.backup_ledger_database(dispatch_directory(), target / "ledger.sqlite3")
+    return {"ledger_sha256": digest_value} if digest_value else {}
+
+
+def ledger_backup_sidecar(target: Path) -> Path:
+    return target.with_suffix(".ledger.sqlite3")
+
+
+def write_single_backup_unlocked(target: Path) -> None:
+    """Legacy single-file board backup plus the dispatch SQLite ledger when present."""
+    sidecar = ledger_backup_sidecar(target)
+    wrote_ledger = False
+    try:
+        digest_value = orca_dispatch.backup_ledger_database(dispatch_directory(), sidecar)
+        wrote_ledger = bool(digest_value)
+        write_backup_unlocked(target)
+    except Exception:
+        if wrote_ledger:
+            try:
+                sidecar.unlink()
+            except OSError:
+                pass
+        raise
+
+
 def write_backup_unlocked(target: Path) -> None:
     """Publish a complete byte-for-byte snapshot while holding LOCK."""
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
@@ -374,7 +401,7 @@ def ensure_daily_backup_unlocked() -> None:
                     return
             if target.exists():
                 target = BACKUP_DIR / f"daily-{today_iso()}-retry-{uuid4().hex[:8]}"
-            store.backup(target)
+            store.backup(target, extra_files=backup_dispatch_ledger_unlocked)
             return
     except (json_store.StoreError, OSError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=500, detail=f"Daily state/history backup failed. Nothing was written: {exc}") from exc
@@ -382,7 +409,7 @@ def ensure_daily_backup_unlocked() -> None:
     if target.is_file():
         return
     try:
-        write_backup_unlocked(target)
+        write_single_backup_unlocked(target)
     except OSError as exc:
         raise HTTPException(
             status_code=500,
@@ -1868,7 +1895,7 @@ def migrate_history() -> dict:
             # Retain the original daily bytes; add an independent immutable cutover backup.
             ensure_daily_backup_unlocked()
             target = BACKUP_DIR / f"before-history-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:8]}"
-            store.backup(target)
+            store.backup(target, extra_files=backup_dispatch_ledger_unlocked)
             store.commit(prepared, history)
             return {"migrated": True, "backup": str(target.relative_to(DATA_PATH.parent)), **report}
         except (json_store.StoreError, OSError, ValueError, TypeError) as exc:
@@ -1925,7 +1952,7 @@ def import_data(body: HistoryImport) -> dict:
             if json_store.digest(DATA_PATH.read_bytes()) != body.expected_state_sha256:
                 raise HTTPException(status_code=409, detail="The board changed since import confirmation. Export or review the latest data before retrying.")
             target = BACKUP_DIR / f"before-import-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:8]}"
-            store.backup(target)
+            store.backup(target, extra_files=backup_dispatch_ledger_unlocked)
             store.commit(copy.deepcopy(body.data), copy.deepcopy(body.history))
             return {"imported": True, "backup": str(target.relative_to(DATA_PATH.parent)), "events": len(body.history["events"])}
         except HTTPException:
@@ -3469,8 +3496,12 @@ def backup() -> dict:
             _data, history = json_store.JsonStore(DATA_PATH).load()
             if history is not None:
                 name = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-                json_store.JsonStore(DATA_PATH).backup(BACKUP_DIR / name)
-                return {"file": f"backups/{name}", "paired": True}
+                target = BACKUP_DIR / name
+                manifest = json_store.JsonStore(DATA_PATH).backup(target, extra_files=backup_dispatch_ledger_unlocked)
+                result = {"file": f"backups/{name}", "paired": True}
+                if "ledger_sha256" in manifest:
+                    result["ledger"] = f"backups/{name}/ledger.sqlite3"
+                return result
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=500, detail=f"Complete backup failed: {exc}") from exc
         name = datetime.now().strftime("%Y%m%d-%H%M%S") + ".json"
@@ -3478,8 +3509,12 @@ def backup() -> dict:
         if target.exists():
             name = datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".json"
             target = BACKUP_DIR / name
-        write_backup_unlocked(target)
-    return {"file": f"backups/{name}"}
+        write_single_backup_unlocked(target)
+        result = {"file": f"backups/{name}"}
+        sidecar = ledger_backup_sidecar(target)
+        if sidecar.is_file():
+            result["ledger"] = f"backups/{sidecar.name}"
+    return result
 
 
 @app.get("/api/export")

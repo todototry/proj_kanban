@@ -51,7 +51,7 @@ blocks launching; Today, worktree/base-commit and Orca checks still apply. Prepa
 freeze the edited Prompt snapshot and template id, so later template edits affect only future
 launches. Historical phase-based runs remain readable without conversion.
 
-Legacy bindings and the execution ledger stay ignored in `.kanban-dispatch/`. Saving project
+Legacy bindings and the SQLite execution ledger stay ignored in `.kanban-dispatch/`; board backups automatically include a consistent snapshot of `ledger.sqlite3` alongside `data.json`/`history.json`. Saving project
 settings associates repositories but never starts an Agent, runs instructions, or changes
 tasks/Today. Local Orca execution still requires approval of a prepared Prompt. Automatic
 supervision, task-state writeback, merge and push are not provided. No environment file or

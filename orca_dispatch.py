@@ -974,6 +974,35 @@ def _import_legacy_ledger(directory, conn):
     conn.execute("INSERT OR REPLACE INTO dispatch_meta (key, value) VALUES ('legacy_ledger_imported', '1')")
 
 
+def backup_ledger_database(directory, target_path):
+    """Create a consistent SQLite snapshot of ledger.sqlite3 at ``target_path``.
+
+    Uses SQLite's online backup API so WAL/uncheckpointed transactions are included.
+    Returns the snapshot sha256, or ``None`` when the board has never created a ledger DB.
+    """
+    source_path = ledger_db_path(directory)
+    if not source_path.is_file():
+        return None
+    target_path = Path(target_path)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".ledger-backup-", suffix=".sqlite3", dir=target_path.parent)
+    os.close(fd)
+    try:
+        source = sqlite3.connect(str(source_path), timeout=30.0)
+        destination = sqlite3.connect(temporary)
+        try:
+            source.execute("PRAGMA busy_timeout=30000")
+            source.backup(destination)
+        finally:
+            destination.close()
+            source.close()
+        os.replace(temporary, target_path)
+        return hashlib.sha256(target_path.read_bytes()).hexdigest()
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 _INITIALIZED_DATABASES = set()
 
 

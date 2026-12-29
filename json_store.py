@@ -116,6 +116,10 @@ def validate_backup(target):
         if digest((target / "history.json").read_bytes()) != manifest["history_sha256"]:
             raise StoreError("Backup history checksum is invalid")
         validate_pair(json.loads((target / "data.json").read_bytes()), json.loads((target / "history.json").read_bytes()))
+    if "ledger_sha256" in manifest:
+        ledger_path = target / "ledger.sqlite3"
+        if not ledger_path.is_file() or digest(ledger_path.read_bytes()) != manifest["ledger_sha256"]:
+            raise StoreError("Backup dispatch ledger checksum is invalid")
     return manifest
 
 
@@ -172,7 +176,7 @@ class JsonStore:
         atomic_bytes(self.journal_path, encode(journal))
         self.recover()
 
-    def backup(self, target):
+    def backup(self, target, extra_files=None):
         """An immutable directory; manifest is published last as its completion marker."""
         data, history = self.load()
         target = Path(target)
@@ -186,5 +190,9 @@ class JsonStore:
             history_bytes = self.history_path.read_bytes()
             atomic_bytes(target / "history.json", history_bytes)
             manifest.update(history_sha256=digest(history_bytes), store_id=history["store_id"], revision=history["revision"])
+        if extra_files is not None:
+            extra = extra_files(target)
+            if isinstance(extra, dict):
+                manifest.update(extra)
         atomic_bytes(target / "manifest.json", encode(manifest))
         return manifest
