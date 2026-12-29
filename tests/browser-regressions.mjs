@@ -2958,11 +2958,12 @@ test("Real UI: deliver and reopen a subtask without cascading, then explicitly d
   }
 });
 
-test("Task detail shows adopted artifacts and artifact popover actions/source run", async () => {
+test("Task detail loads adopted artifacts from the run endpoint and artifact popover actions/source run", async () => {
   const originalTasks = structuredClone(store.state.projects[0].tasks);
   try {
     const task = store.state.projects[0].tasks.find((item) => item.id === "a");
-    task.artifacts = [
+    delete task.artifacts;
+    store.artifacts = async (taskId) => taskId !== "a" ? [] : [
       { id: "artifact_run-9_0", kind: "benchmark", subtype: "failure_rate", label: "Benchmark run",
         location: "https://example.com/bench.json", summary: "Failure rate dropped", metrics: [{ name: "failure_rate", value: 0, unit: "ratio" }],
         tags: ["nightly"], attrs: { env: "test" }, raw_kind: null, run_id: "run-9", template_id: "start-development",
@@ -3014,6 +3015,7 @@ test("Task detail shows adopted artifacts and artifact popover actions/source ru
     await pause(60);
     assert(linked && linked.runId === "run-9" && linked.focusArtifact === "artifact_run-9_1", "card run link wrong");
   } finally {
+    delete store.artifacts;
     store.state.projects[0].tasks = originalTasks;
     await detail.close();
   }

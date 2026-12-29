@@ -199,6 +199,7 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
     if (dialog.open && !await close({ restoreFocus: false })) return;
     const task = store.task(id);
     if (!task) return;
+    const embeddedArtifacts = Array.isArray(task.artifacts) ? task.artifacts.filter((artifact) => artifact && typeof artifact === "object") : [];
     taskId = id;
     detailGeneration += 1;
     const panelGeneration = detailGeneration;
@@ -247,14 +248,17 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
       }));
       Promise.resolve(close({ restoreFocus: false })).then(fire, fire);
     };
-    const artifactCards = Array.isArray(task.artifacts) ? task.artifacts.filter((artifact) => artifact && typeof artifact === "object") : [];
-    const artifactSection = el("section", { class: "detail-section detail-artifacts", "aria-label": "Artifacts and evidence" }, [
-      el("h3", {}, [`Artifacts / Evidence (${artifactCards.length})`]),
-      el("p", { class: "field-hint" }, ["采纳自 Agent result 的交付物；点击查看详情或打开来源 run。"]),
-    ]);
-    if (!artifactCards.length) {
-      artifactSection.append(el("div", { class: "artifacts-empty" }, ["No adopted artifacts yet. Adopted artifacts from Result review appear here."]));
-    } else {
+    const artifactSection = el("section", { class: "detail-section detail-artifacts", "aria-label": "Artifacts and evidence" });
+    const renderArtifactCards = (records) => {
+      const artifactCards = (Array.isArray(records) ? records : []).filter((artifact) => artifact && typeof artifact === "object");
+      artifactSection.replaceChildren(
+        el("h3", {}, [`Artifacts / Evidence (${artifactCards.length})`]),
+        el("p", { class: "field-hint" }, ["采纳自 Agent result 的交付物；点击查看详情或打开来源 run。"]),
+      );
+      if (!artifactCards.length) {
+        artifactSection.append(el("div", { class: "artifacts-empty" }, ["No adopted artifacts yet. Adopted artifacts from Result review appear here."]));
+        return;
+      }
       artifactSection.append(el("div", { class: "artifact-card-list" }, artifactCards.map((artifact) => {
         const kind = artifact.kind || "other";
         const subtype = artifact.subtype ? ` / ${artifact.subtype}` : "";
@@ -300,7 +304,8 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
         });
         return card;
       })));
-    }
+    };
+    renderArtifactCards(embeddedArtifacts);
     form.append(artifactSection);
     const planningProject = store.state.projects.find((item) => item.tasks?.some((t) => t.id === id));
     const linked = associations(planningProject, id);
@@ -756,6 +761,12 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
     });
     dialog.showModal();
     refreshResetSize();
+    if (typeof store.artifacts === "function") {
+      try {
+        const loaded = await store.artifacts(id);
+        if (taskId === id && dialog.open) renderArtifactCards(loaded);
+      } catch { /* Keep embedded fallback when the run store is unavailable. */ }
+    }
     if (!initial.alias.trim()) {
       const requestTitle = readForm().title.trim();
       if (!requestTitle) {

@@ -205,3 +205,4 @@ python3 -m http.server 8099 -d docs/prototypes
 - `agent_results.py` 统一输出 v2 读模型（v1 解析时归一化字段提案且不改历史 ledger）；模板配置保留 v1 内存兼容并在下次保存时写回 version 2。
 - `history_migration.migrate` 也会识别 legacy action_log 中带 `_history_event: artifact_adopted` 的行，迁移为 `artifact_adopted` 事件（保留 legacy_row 审计覆盖）。
 - Launch 模板 tabs 保留 `None` 的同时新增内置 `Blank` 临时查询项：Complete prompt 初始为空，不注入 template / task snapshot / v2 output contract / footer，内容按用户原文发送；launch 仍使用当前 task 的 worktree/branch，具体 Branch / Worktree 在 Prepared plan 中确认。
+- Adopted artifact 持久化从 `task.artifacts` 迁移到按 run 独立的 `.kanban-dispatch/runs/<run_id>/artifacts.json`：每个 run 目录保存该 run 被采纳的 artifact 完整元数据（含 project_id、task_id、target_key、branch/worktree、run/template provenance），因此同一 task 的多个 run、甚至相同 `location`/label 的不同结果可以并存，`data.json` 不再累积 artifact 数组。Task history 仅保留精简的 `artifact_adopted` 引用（label/kind/location/id 等），Task detail 通过 `GET /api/tasks/{task_id}/artifacts` 聚合并读取；旧版 embedded `task.artifacts` 仅作只读 fallback。

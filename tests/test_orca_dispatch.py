@@ -680,15 +680,32 @@ class DispatchTests(unittest.TestCase):
         self.assertIn("本轮摘要", task["description"])
         self.assertTrue(task["description"].endswith("\n\n" + before["description"]))
         self.assertEqual(task["checks"]["criteria"], before["checks"]["criteria"])
-        self.assertEqual(len(task["artifacts"]), 2)
-        first = task["artifacts"][0]
+        self.assertNotIn("artifacts", task)
+        manifest_path = main.dispatch_directory() / "runs" / run["id"] / "artifacts.json"
+        self.assertTrue(manifest_path.is_file(), "adopted artifacts should live under .kanban-dispatch/runs/<run_id>/")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], 1)
+        self.assertEqual(manifest["run_id"], run["id"])
+        self.assertEqual(manifest["task_id"], "t1")
+        self.assertEqual(manifest["project_id"], "p1")
+        self.assertEqual(manifest["target"]["key"], "repo_one")
+        self.assertEqual(len(manifest["artifacts"]), 2)
+        first = manifest["artifacts"][0]
         self.assertEqual(first["id"], f"artifact_{run['id']}_0")
         self.assertEqual(first["run_id"], run["id"])
+        self.assertEqual(first["task_id"], "t1")
+        self.assertEqual(first["project_id"], "p1")
+        self.assertEqual(first["target_key"], "repo_one")
         self.assertEqual(first["template_id"], "start-development")
         self.assertEqual(first["source"], "agent_result")
         self.assertEqual(first["raw_kind"], None)
         self.assertTrue(first["adopted_at"])
-        self.assertEqual(task["artifacts"][1]["metrics"], [{"name": "failure_rate", "value": 0, "unit": "ratio"}])
+        self.assertEqual(manifest["artifacts"][1]["metrics"], [{"name": "failure_rate", "value": 0, "unit": "ratio"}])
+        listed_task_artifacts = main.task_adopted_artifacts("t1", self.req)["artifacts"]
+        self.assertEqual([item["id"] for item in listed_task_artifacts], [first["id"], manifest["artifacts"][1]["id"]])
+        options_after_adopt = self.options()
+        self.assertEqual(options_after_adopt["recent_artifacts"][0]["label"], "Fix retry")
+        self.assertIn("Fix retry", options_after_adopt["task_snapshot"])
         self.assertNotIn("action_log", task)
         _, updated_history = json_store.JsonStore(main.DATA_PATH).load()
         events = [event for event in updated_history["events"] if event["metadata"].get("agent_run_id") == run["id"]]
@@ -705,6 +722,8 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(artifact_events[0]["payload"]["run_id"], run["id"])
         self.assertEqual(artifact_events[0]["metadata"]["human_action"], "adopt_artifact")
         self.assertEqual(artifact_events[0]["metadata"]["agent_template_id"], "start-development")
+        self.assertNotIn("metrics", artifact_events[0]["payload"])
+        self.assertNotIn("summary", artifact_events[0]["payload"])
         after = main.dispatch_run_detail(run["id"], self.req)
         self.assertEqual(after["decision_status"], "partially_adopted")
         self.assertEqual(after["decision"]["fields"]["approach"]["status"], "adopted")
@@ -720,7 +739,8 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(item["artifacts_adopted"], 2)
         # Idempotent repeat does not duplicate artifacts or history.
         repeated = main.dispatch_adopt(run["id"], self.req, body)
-        self.assertEqual(len(repeated["projects"][0]["tasks"][0]["artifacts"]), 2)
+        self.assertNotIn("artifacts", repeated["projects"][0]["tasks"][0])
+        self.assertEqual(len(od.load_run_artifacts(main.dispatch_directory(), run["id"])["artifacts"]), 2)
         _, again_history = json_store.JsonStore(main.DATA_PATH).load()
         self.assertEqual(len([e for e in again_history["events"] if e["event_type"] == "artifact_adopted"]), 2)
         with self.assertRaises(HTTPException) as caught:
@@ -756,6 +776,52 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(task2["checks"]["approach"], "Changed approach")
         self.assertEqual(len(before["projects"][0]["tasks"]), len(saved2["projects"][0]["tasks"]))
 
+    def test_run_artifacts_are_isolated_per_run_even_for_same_location_and_label(self):
+        first_artifacts = [{"kind": "file", "subtype": "source", "label": "Same key", "location": "shared/result.txt",
+                            "summary": "first result", "metrics": [{"name": "score", "value": 1, "unit": ""}]}]
+        second_artifacts = [{"kind": "file", "subtype": "source", "label": "Same key", "location": "shared/result.txt",
+                             "summary": "second result", "metrics": [{"name": "score", "value": 2, "unit": ""}]}]
+        _, run1, detail1 = self.completed_v2_result(result={"artifacts": first_artifacts})
+        main.dispatch_adopt(run1["id"], self.req, main.DispatchAdopt(
+            result_hash=detail1["result_hash"], fields=[], artifacts=[0]))
+        _, run2, detail2 = self.completed_v2_result(result={"artifacts": second_artifacts})
+        main.dispatch_adopt(run2["id"], self.req, main.DispatchAdopt(
+            result_hash=detail2["result_hash"], fields=[], artifacts=[0]))
+        task = main.read_state()["projects"][0]["tasks"][0]
+        self.assertNotIn("artifacts", task)
+        artifacts = main.task_adopted_artifacts("t1", self.req)["artifacts"]
+        self.assertEqual(len(artifacts), 2)
+        self.assertEqual({item["run_id"] for item in artifacts}, {run1["id"], run2["id"]})
+        by_run = {item["run_id"]: item for item in artifacts}
+        self.assertEqual(by_run[run1["id"]]["summary"], "first result")
+        self.assertEqual(by_run[run2["id"]]["summary"], "second result")
+        self.assertEqual(by_run[run1["id"]]["location"], by_run[run2["id"]]["location"])
+        self.assertNotEqual(by_run[run1["id"]]["id"], by_run[run2["id"]]["id"])
+        self.assertTrue((main.dispatch_directory() / "runs" / run1["id"] / "artifacts.json").is_file())
+        self.assertTrue((main.dispatch_directory() / "runs" / run2["id"] / "artifacts.json").is_file())
+
+    def test_run_artifacts_are_not_published_when_board_save_fails(self):
+        _, run, detail = self.completed_v2_result()
+        ledger = (main.dispatch_directory() / "ledger.json").read_bytes()
+        manifest_path = main.dispatch_directory() / "runs" / run["id"] / "artifacts.json"
+        with patch.object(main, "save_unlocked", side_effect=OSError("Synthetic disk failure")), self.assertRaises(OSError):
+            main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(
+                result_hash=detail["result_hash"], fields=[], artifacts=[0]))
+        self.assertFalse(manifest_path.exists(), "failed board save must not publish run artifacts")
+        self.assertEqual((main.dispatch_directory() / "ledger.json").read_bytes(), ledger)
+
+    def test_task_artifact_endpoint_reads_legacy_embedded_artifacts_as_fallback(self):
+        self.data["projects"][0]["tasks"][0]["artifacts"] = [{
+            "id": "artifact_legacy_0", "kind": "note", "subtype": "", "label": "Legacy note",
+            "location": "data.json", "summary": "old", "metrics": [], "tags": [], "attrs": {},
+            "raw_kind": None, "run_id": "run-legacy", "template_id": "old", "adopted_at": "2026-01-01T00:00:00Z",
+            "source": "agent_result",
+        }]
+        self.write()
+        artifacts = main.task_adopted_artifacts("t1", self.req)["artifacts"]
+        self.assertEqual(len(artifacts), 1)
+        self.assertEqual(artifacts[0]["label"], "Legacy note")
+
     def test_v2_adopt_validation_requires_subset_and_nonempty_selection(self):
         _, run, detail = self.completed_v2_result()
         for body in (
@@ -771,7 +837,9 @@ class DispatchTests(unittest.TestCase):
         task = default["projects"][0]["tasks"][0]
         self.assertEqual(task["checks"]["approach"], "Use a fresh export stream per retry.")
         self.assertIn("本轮摘要", task["description"])
-        self.assertEqual([artifact["kind"] for artifact in task["artifacts"]], ["commit", "benchmark"])
+        self.assertNotIn("artifacts", task)
+        manifest = od.load_run_artifacts(main.dispatch_directory(), run["id"])
+        self.assertEqual([artifact["kind"] for artifact in manifest["artifacts"]], ["commit", "benchmark"])
         after = main.dispatch_run_detail(run["id"], self.req)
         self.assertEqual(after["decision_status"], "partially_adopted")
 

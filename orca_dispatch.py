@@ -75,6 +75,143 @@ def atomic_json(path, value):
             os.unlink(temporary)
 
 
+ARTIFACT_STORE_VERSION = 1
+RUN_ARTIFACTS_DIR = "runs"
+RUN_ARTIFACTS_FILE = "artifacts.json"
+
+
+def _run_storage_segment(run_id):
+    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id):
+        raise Refusal("Invalid run ID for artifact storage")
+    if run_id in {".", ".."} or "/" in run_id or "\\" in run_id:
+        raise Refusal("Invalid run ID for artifact storage")
+    return run_id
+
+
+def run_artifacts_path(directory, run_id):
+    segment = _run_storage_segment(run_id)
+    return Path(directory) / RUN_ARTIFACTS_DIR / segment / RUN_ARTIFACTS_FILE
+
+
+def load_run_artifacts(directory, run_id, required=False):
+    """Load one run's adopted-artifact manifest from ``runs/<run_id>/``."""
+    path = run_artifacts_path(directory, run_id)
+    if not path.is_file():
+        if required:
+            raise Refusal("Run artifact record is missing")
+        return None
+    try:
+        manifest = read_json(path)
+    except Refusal:
+        raise
+    if (not isinstance(manifest, dict) or manifest.get("version") != ARTIFACT_STORE_VERSION
+            or not isinstance(manifest.get("artifacts"), list)):
+        raise Refusal("Invalid run artifact record")
+    return manifest
+
+
+def write_run_artifacts(directory, run, artifacts, adopted_at=None):
+    """Persist adopted artifacts for one run under ``runs/<run_id>/artifacts.json``.
+
+    Existing records for the same run are retained and merged by artifact id, so
+    re-running or updating a run cannot drop earlier adopted outputs. Other runs
+    keep separate directories, including when they use identical file keys/labels.
+    """
+    run_id = run.get("id")
+    path = run_artifacts_path(directory, run_id)
+    existing = load_run_artifacts(directory, run_id) or {
+        "version": ARTIFACT_STORE_VERSION,
+        "run_id": run_id,
+        "project_id": run.get("project_id"),
+        "task_id": run.get("task_id"),
+        "artifacts": [],
+    }
+    target = run.get("target") if isinstance(run.get("target"), dict) else {}
+    records = []
+    known = {item.get("id"): item for item in existing.get("artifacts", []) if isinstance(item, dict)}
+    ordered = list(existing.get("artifacts", []))
+    for artifact in artifacts or []:
+        if not isinstance(artifact, dict):
+            continue
+        record = copy.deepcopy(artifact)
+        record.setdefault("run_id", run_id)
+        record.setdefault("task_id", run.get("task_id"))
+        record.setdefault("project_id", run.get("project_id"))
+        record.setdefault("target_key", target.get("key"))
+        record.setdefault("template_id", run.get("template_id"))
+        artifact_id = record.get("id")
+        if artifact_id and artifact_id in known:
+            idx = next((i for i, item in enumerate(ordered) if isinstance(item, dict) and item.get("id") == artifact_id), None)
+            if idx is not None:
+                ordered[idx] = record
+            known[artifact_id] = record
+        else:
+            ordered.append(record)
+            if artifact_id:
+                known[artifact_id] = record
+        records.append(record)
+    manifest = {
+        "version": ARTIFACT_STORE_VERSION,
+        "run_id": run_id,
+        "plan_id": run.get("plan_id"),
+        "project_id": run.get("project_id"),
+        "task_id": run.get("task_id"),
+        "task_title": run.get("task_title"),
+        "template_id": run.get("template_id"),
+        "template_label": run.get("template_label"),
+        "target": {"key": target.get("key"), "path": target.get("path")},
+        "branch": run.get("branch"),
+        "worktree_path": run.get("worktree_path"),
+        "updated_at": adopted_at or timestamp(),
+        "artifacts": ordered,
+    }
+    atomic_json(path, manifest)
+    return manifest
+
+
+def list_task_artifacts(directory, task_id, legacy_artifacts=None):
+    """Aggregate adopted artifacts for a task from every run manifest.
+
+    Legacy ``task.artifacts`` entries from earlier boards remain readable as a
+    fallback without being copied into new task state.
+    """
+    ledger = load_ledger(directory)
+    collected = []
+    seen = set()
+    for run in ledger.get("runs", []):
+        if run.get("task_id") != task_id:
+            continue
+        manifest = load_run_artifacts(directory, run.get("id")) if isinstance(run, dict) and run.get("id") else None
+        if not manifest:
+            continue
+        for artifact in manifest.get("artifacts", []):
+            if not isinstance(artifact, dict):
+                continue
+            artifact_id = artifact.get("id")
+            key = artifact_id or f"{manifest.get('run_id')}:{len(collected)}"
+            if key in seen:
+                continue
+            seen.add(key)
+            item = copy.deepcopy(artifact)
+            item.setdefault("run_id", manifest.get("run_id"))
+            item.setdefault("task_id", task_id)
+            item.setdefault("project_id", manifest.get("project_id"))
+            item.setdefault("template_id", manifest.get("template_id"))
+            if manifest.get("target", {}).get("key") and not item.get("target_key"):
+                item["target_key"] = manifest["target"].get("key")
+            collected.append(item)
+    for artifact in legacy_artifacts or []:
+        if not isinstance(artifact, dict):
+            continue
+        artifact_id = artifact.get("id")
+        key = artifact_id or f"legacy:{len(collected)}"
+        if key in seen:
+            continue
+        seen.add(key)
+        collected.append(copy.deepcopy(artifact))
+    return collected
+
+
 @contextmanager
 def locked(directory):
     directory = Path(directory)
@@ -232,7 +369,7 @@ def task_hints(task):
     return hints
 
 
-def task_context(state, project_id, task_id):
+def task_context(state, project_id, task_id, artifacts=None):
     project = next((p for p in state.get("projects", []) if p.get("id") == project_id), None)
     if not project:
         raise Refusal("Project no longer exists")
@@ -240,12 +377,27 @@ def task_context(state, project_id, task_id):
     if not task:
         raise Refusal("Task no longer exists in the selected project")
     fields = ("id", "title", "description", "alias", "status", "priority", "parent_id", "checks", "attention_action",
-              "attention_note", "deadline", "started_at", "estimate_hours", "ticket_url", "progress", "artifacts")
+              "attention_note", "deadline", "started_at", "estimate_hours", "ticket_url", "progress")
     snapshot = {key: copy.deepcopy(task.get(key)) for key in fields}
+    if artifacts is None:
+        artifacts = task.get("artifacts") if isinstance(task.get("artifacts"), list) else []
+    snapshot["artifacts"] = copy.deepcopy(list(artifacts)[-5:])
     relatives = [t for t in project.get("tasks", []) if t.get("id") == task.get("parent_id") or t.get("parent_id") == task_id]
     family = [{key: t.get(key) for key in ("id", "title", "status", "parent_id", "checks")} for t in relatives]
     return {"project_id": project_id, "project": project.get("name", project_id), "task": snapshot,
             "family": family, "today": today_entries(project).get(task_id)}
+
+
+def task_recent_artifacts(directory, task, limit=5):
+    legacy = task.get("artifacts") if isinstance(task, dict) and isinstance(task.get("artifacts"), list) else None
+    if directory is not None:
+        try:
+            all_artifacts = list_task_artifacts(directory, task.get("id"), legacy)
+        except Refusal:
+            all_artifacts = list(legacy or [])
+    else:
+        all_artifacts = list(legacy or [])
+    return agent_workflow.recent_artifacts({"artifacts": all_artifacts}, limit=limit)
 
 
 def resolve_orca():
@@ -590,7 +742,8 @@ def options_for_task(state, local_config, directory, task_id, runner):
             suggested_name = plan_name(task.get("title", ""))
         except Refusal:
             suggested_name = "task"
-    context = task_context(state, project["id"], task_id)
+    recent_artifacts = task_recent_artifacts(directory, task, limit=5)
+    context = task_context(state, project["id"], task_id, artifacts=recent_artifacts)
     try:
         template_config = agent_workflow.load_config()
         templates = [dict(item) for item in template_config["templates"]]
@@ -602,7 +755,6 @@ def options_for_task(state, local_config, directory, task_id, runner):
         footer = agent_workflow.DEFAULT_FOOTER
     default_prompt = agent_workflow.compose_prompt(agent_workflow.render_launch_prompt(context, None), footer)
     recommended_template = next((item["id"] for item in templates if item.get("stage") == task.get("status")), None)
-    recent_artifacts = agent_workflow.recent_artifacts(task, limit=5)
     agents, orca_error = [], None
     try:
         agents = installed_agents(runner)
@@ -661,7 +813,8 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
     if task_id not in today_entries(project):
         raise Refusal("Move this task to Today Focus before launching an agent")
     config = effective_config(state, local_config)
-    context = task_context(state, project["id"], task_id)
+    recent_artifacts = task_recent_artifacts(directory, task, limit=5)
+    context = task_context(state, project["id"], task_id, artifacts=recent_artifacts)
 
     template = None
     template_id = request.get("template_id")
@@ -794,7 +947,9 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
     if not isinstance(plan, dict) or envelope.get("hash") != digest(plan) or plan.get("id") != plan_id:
         raise Refusal("Prepared plan was modified; prepare again")
     config = effective_config(state, local_config)
-    current_context = task_context(state, plan["project_id"], plan["task_id"])
+    _, current_task = find_task(state, plan["task_id"])
+    recent_artifacts = task_recent_artifacts(directory, current_task, limit=5)
+    current_context = task_context(state, plan["project_id"], plan["task_id"], artifacts=recent_artifacts)
     if plan.get("source") == "board" and not current_context.get("today"):
         raise Refusal("Move this task to Today Focus before launching an agent")
     if plan.get("config_hash") != digest(config) or plan.get("context_hash") != digest(current_context):
@@ -1199,6 +1354,11 @@ def get_run_detail(directory, run_id, runner):
     detail["adopted_fields"] = agent_results.decision_adopted_fields(decision)
     detail["result_adoptable"] = result is not None and detail["decision_status"] == "pending"
     detail["legacy"] = run.get("dispatch_core") != 3
+    try:
+        manifest = load_run_artifacts(directory, run.get("id")) if run.get("id") else None
+        detail["adopted_artifacts"] = copy.deepcopy(manifest.get("artifacts", [])) if manifest else []
+    except Refusal:
+        detail["adopted_artifacts"] = []
     changes = run_changes(directory, run, runner)
     detail["changes"] = changes
     detail["changed_files"] = changes.get("files", [])

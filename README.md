@@ -38,14 +38,15 @@ tabs — Launch agent → Run detail → Result review → Templates — and tem
 tabs instead of a dropdown. Global **Settings → Agent templates…** and the launch dialog's
 **Manage templates…** edit one
 shared Git-tracked template library at `config/agent-prompts.json` (`id`, `label`, `hint`,
-`target_field`, `prompt`) separate from personal `data.json`. Templates are optional prompt
-starters only — not phases, modes or gates. The launch dialog renders the task snapshot and
+`stage`, `objective`, `target_fields`, `expected_artifacts`, `prompt`) separate from personal
+`data.json`. Templates are optional stage playbooks only — not phases, modes or gates; the
+Launch tabs also include a Blank temporary-query option that starts with an empty prompt. The launch dialog renders the task snapshot and
 selected template into one fully editable Complete Prompt with `Request` first, then the task
 snapshot (explicitly labelled `Task description`), Output contract and the prompt footer at
 the end. The footer is an editable global default in `config/agent-prompts.json`; changing
 the footer syncs into the editable prompt, and the frozen prompt sent to Orca is exactly that
 edited text. Target fields are whitelisted server-side; results use the
-shared `kanban.result.v1` JSON contract. Incomplete task information or status/readiness never
+shared `kanban.result.v2` JSON contract (v1 remains readable). Adopted artifacts are stored per run under `.kanban-dispatch/runs/<run_id>/artifacts.json` and read back through the task artifacts endpoint, keeping `data.json` lean. Incomplete task information or status/readiness never
 blocks launching; Today, worktree/base-commit and Orca checks still apply. Prepared plans
 freeze the edited Prompt snapshot and template id, so later template edits affect only future
 launches. Historical phase-based runs remain readable without conversion.
