@@ -80,7 +80,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiGenerateAlias = generateTaskAlias }) {
+export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, onOpenPromptSettings = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiPreviewPrompt = undefined, aiGenerateAlias = generateTaskAlias }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -619,9 +619,11 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       applyFields: applyEnrichment,
       isActive: () => dialog.open && !closing && taskId === id && detailGeneration === panelGeneration,
       openAiSettings: () => onOpenAiSettings(),
+      openPromptSettings: () => onOpenPromptSettings(),
       loadSettings: aiLoadSettings,
       generateField: aiGenerate,
       generateTask: aiGenerate,
+      ...(aiPreviewPrompt ? { previewPrompt: aiPreviewPrompt } : {}),
     });
     openEnrichPanel = (field) => {
       if (aiApplying || !enrichPanel || !field) return;

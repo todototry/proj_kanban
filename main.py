@@ -26,6 +26,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+import ai_prompts
 import ai_settings
 import history_store
 import history_migration
@@ -1589,14 +1590,78 @@ def ai_failure(error: task_enrichment.AiError) -> HTTPException:
     return HTTPException(status_code=error.status_code, detail=error.detail())
 
 
+LOCKED_PROMPT_RULES = (
+    "JSON output schema and validation",
+    "Field allowlist and length limits",
+    "Preserve facts and uncertainty without inventing dates, owners or outcomes",
+    "No tool use, URL fetching, file access or agent execution",
+    "No automatic workflow, status, date, priority, progress, link or ownership changes",
+)
+
+
+def prompt_settings_payload() -> dict:
+    error = None
+    try:
+        config = ai_prompts.load_config()
+    except ValueError as exc:
+        config = ai_prompts.default_config()
+        error = str(exc)
+    return {
+        "config": config,
+        "revision": ai_prompts.revision(config),
+        "path": ai_prompts.display_path(),
+        "error": error,
+        "field_contract": task_enrichment.field_contract(),
+        "locked_rules": list(LOCKED_PROMPT_RULES),
+    }
+
+
 def ai_projection() -> dict:
+    prompts = prompt_settings_payload()
     return {
         **ai_settings.public_settings(),
         "schema_version": task_enrichment.SCHEMA_VERSION,
         "prompt_version": task_enrichment.PROMPT_VERSION,
+        "prompt_config": {
+            "path": prompts["path"],
+            "revision": prompts["revision"],
+            "error": prompts["error"],
+        },
         "field_contract": task_enrichment.field_contract(),
         "stage_defaults": {stage: task_enrichment.default_targets(stage) for stage in task_enrichment.STAGES},
     }
+
+
+@app.get("/api/ai/prompts")
+def ai_get_prompts(request: Request) -> dict:
+    require_ai_request(request)
+    return prompt_settings_payload()
+
+
+@app.put("/api/ai/prompts")
+def ai_put_prompts(request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Provide a JSON object with schema_version, global_instructions, field_instructions and field_templates."})
+    unknown = set(body) - ai_prompts.ALLOWED_KEYS
+    if unknown:
+        raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": "Prompt settings accept schema_version, global_instructions, field_instructions and field_templates only."})
+    try:
+        ai_prompts.save_config(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "invalid_configuration", "message": str(exc)}) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail={"code": "invalid_configuration", "message": "Prompt settings could not be saved to the git-tracked prompt file."}) from exc
+    return prompt_settings_payload()
+
+
+@app.post("/api/ai/prompt-preview")
+def ai_prompt_preview(request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    try:
+        return AI_SERVICE.preview_prompt(body)
+    except task_enrichment.AiError as exc:
+        raise ai_failure(exc) from exc
 
 
 @app.get("/api/ai/settings")

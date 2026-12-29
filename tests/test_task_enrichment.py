@@ -122,7 +122,7 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
         before = copy.deepcopy(raw)
         response = await service.improve(raw)
         self.assertEqual(raw, before)
-        self.assertEqual(set(response), {"schema_version", "request_id", "task_id", "field", "before", "after", "questions", "prompt_version", "warnings"})
+        self.assertEqual(set(response), {"schema_version", "request_id", "task_id", "field", "before", "after", "questions", "prompt_version", "prompt_revision", "warnings"})
         self.assertEqual(response["field"], "checks.criteria")
         self.assertEqual(response["before"], "Provide a report")
         self.assertEqual(response["after"], "The report identifies the recommended option and supporting evidence.")

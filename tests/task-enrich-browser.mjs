@@ -1,4 +1,5 @@
 import { createAiSettings } from "../static/js/ai-settings.mjs";
+import { createAiPromptSettings } from "../static/js/ai-prompts.mjs";
 
 const FIELDS = [
   ["title", "Title", 200], ["description", "Description", 4000], ["attention_note", "Attention note", 500],
@@ -57,7 +58,15 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
     aiTest.loadSettings = null;
     aiTest.generator = null;
     aiTest.aliasGenerator = null;
+    aiTest.previewPrompt = async (kind, request) => ({
+      schema_version: 1, kind, prompt_version: "task-enrich-v2", prompt_revision: "test-rev",
+      system_prompt: "SYSTEM PREVIEW PROMPT", user_prompt: "USER PREVIEW PROMPT",
+      endpoint: { protocol: "anthropic", base_url: "http://127.0.0.1:15721/v1", model: "fictional-model" },
+      content_language: "English", target_fields: request?.field ? [request.field] : [],
+      warnings: [], prompt_path: "prompts/task-ai-enrichment.json",
+    });
     aiTest.openSettingsCalls = 0;
+    aiTest.promptSettingsCalls = 0;
   };
   const open = async (id = "b") => {
     await detail.open(id);
@@ -402,6 +411,104 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       equal(form().elements.alias.value, "my-manual");
       equal(store.task("b").alias, "", "Manual in-progress alias is not overwritten by a late background result");
     } finally { if (popup().open) popup().close(); if ($("task-detail").open) await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+  });
+
+  test("View prompt is collapsed by default and loads the rendered prompt only when opened", async () => {
+    resetStore(); resetAi();
+    const previewCalls = [];
+    aiTest.previewPrompt = async (kind, request) => {
+      previewCalls.push({ kind, request: structuredClone(request) });
+      return {
+        schema_version: 1, kind, prompt_version: "task-enrich-v2", prompt_revision: "rev-preview",
+        system_prompt: "SYSTEM PROMPT WITH RULES", user_prompt: "USER PROMPT WITH DESCRIPTION",
+        endpoint: { protocol: "anthropic", base_url: "http://127.0.0.1:15721/v1", model: "fictional-model" },
+        content_language: "English", target_fields: [request.field], warnings: [],
+        prompt_path: "prompts/task-ai-enrichment.json",
+      };
+    };
+    aiTest.generator = async (payload) => ({
+      schema_version: 1, request_id: payload.request_id, task_id: payload.task_id, prompt_version: "task-enrich-v2", prompt_revision: "rev-preview",
+      field: payload.field, before: payload.task.description, after: "Improved description", questions: [], warnings: [],
+    });
+    const details = $("task-enrich-prompt-details");
+    try {
+      await open();
+      setInput(form().elements.description, "Existing notes");
+      form().querySelector('[data-ai-field="description"]').click();
+      await wait(() => popup().open && !$("task-enrich-preview").hidden && $("task-enrich-after").value === "Improved description", "description preview");
+      assert(!details.open, "Prompt details start collapsed");
+      equal(previewCalls.length, 0, "Prompt preview is not requested while collapsed");
+      details.querySelector("summary").click();
+      await wait(() => details.open && previewCalls.length === 1 && $("task-enrich-prompt-system").textContent.includes("SYSTEM PROMPT"), "prompt preview loads on open");
+      equal(previewCalls[0].kind, "field");
+      equal(previewCalls[0].request.field, "description");
+      assert($("task-enrich-prompt-user").textContent.includes("USER PROMPT"), "User prompt is shown");
+      assert($("task-enrich-prompt-meta").textContent.includes("rev-preview"), "Prompt revision and endpoint are shown");
+      assert($("task-enrich-prompt-status").textContent.includes("prompts/task-ai-enrichment.json"), "Tracked config path is shown");
+      assert(!$("task-enrich-prompt-copy").disabled, "Loaded prompt can be copied");
+      $("task-enrich-prompt-settings").click();
+      equal(aiTest.promptSettingsCalls, 1, "Prompt settings entry opens from the prompt panel");
+    } finally { if (details.open) details.open = false; if (popup().open) popup().close(); await detail.close(); store.state = { projects: [structuredClone(initial)] }; }
+  });
+
+  test("Prompt settings dialog edits Git-tracked instructions and field templates", async () => {
+    const base = projection().field_contract || FIELDS;
+    const state = {
+      config: {
+        schema_version: 1,
+        global_instructions: "",
+        field_instructions: {},
+        field_templates: {},
+      },
+      revision: "rev-1",
+      path: "prompts/task-ai-enrichment.json",
+      error: null,
+      field_contract: base,
+      locked_rules: ["JSON output schema and validation", "No tool use"],
+    };
+    const saves = [];
+    const request = {
+      async load() { return structuredClone(state); },
+      async save(payload) {
+        saves.push(structuredClone(payload));
+        state.config = structuredClone(payload);
+        state.revision = "rev-2";
+        return structuredClone(state);
+      },
+    };
+    const changes = [];
+    const ui = createAiPromptSettings({ request, onChange: (next) => changes.push(next.revision) });
+    const dialog = $("ai-prompts-dialog"), promptForm = $("ai-prompts-form");
+    try {
+      await ui.open();
+      assert(dialog.open, "Prompt settings dialog opens");
+      equal($("ai-prompts-path").textContent, "prompts/task-ai-enrichment.json");
+      assert($("ai-prompts-locked").textContent.includes("JSON output schema"), "Locked rules are shown separately");
+      setInput($("ai-prompts-global"), "Prefer concrete evidence.");
+      $("ai-prompts-field").value = "description";
+      $("ai-prompts-field").dispatchEvent(new Event("change", { bubbles: true }));
+      setInput($("ai-prompts-field-instructions"), "Keep the next small step explicit.");
+      setInput($("ai-prompts-field-template"), "Context: [what]; next: [step].");
+      promptForm.requestSubmit();
+      await wait(() => saves.length === 1 && !ui.busy, "prompt settings save");
+      equal(saves[0], {
+        schema_version: 1,
+        global_instructions: "Prefer concrete evidence.",
+        field_instructions: { description: "Keep the next small step explicit." },
+        field_templates: { description: "Context: [what]; next: [step]." },
+      });
+      assert($("ai-prompts-status").textContent.includes("commit"), "Status reminds that Git commit is manual");
+      equal(changes, ["rev-2"]);
+
+      $("ai-prompts-field").value = "title";
+      $("ai-prompts-field").dispatchEvent(new Event("change", { bubbles: true }));
+      assert($("ai-prompts-field-template").disabled, "Title template is locked as code-owned");
+      $("ai-prompts-field-reset").click();
+      promptForm.requestSubmit();
+      await wait(() => saves.length === 2 && !ui.busy, "field reset save");
+      assert(!("title" in saves[1].field_instructions), "Clearing a field removes its override");
+      assert("description" in saves[1].field_instructions, "Other field overrides stay");
+    } finally { if (dialog.open) dialog.close(); }
   });
 
   test("AI settings UI manages multiple endpoints, default selection and model aliases without credentials", async () => {

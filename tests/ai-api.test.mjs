@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   AiRequestError, aiRequest, improveTaskField, improveWholeTask, generateTaskAlias, loadAiSettings,
-  saveAiSettings, testAiConnection, AI_GENERATION_TIMEOUT_MS, AI_ALIAS_TIMEOUT_MS,
+  saveAiSettings, testAiConnection, loadAiPrompts, saveAiPrompts, previewAiPrompt,
+  AI_GENERATION_TIMEOUT_MS, AI_ALIAS_TIMEOUT_MS,
 } from "../static/js/ai-api.mjs";
 
 const realFetch = globalThis.fetch;
@@ -76,6 +77,9 @@ test("AI helper calls use dedicated methods, bodies and generation budget", asyn
   await improveTaskField({ schema_version: 1, request_id: "r1" });
   await improveWholeTask({ schema_version: 1, request_id: "r2" });
   await generateTaskAlias({ schema_version: 1, request_id: "r3" });
+  await loadAiPrompts();
+  await saveAiPrompts({ schema_version: 1, global_instructions: "", field_instructions: {}, field_templates: {} });
+  await previewAiPrompt("field", { schema_version: 1, request_id: "r4" });
   assert.equal(calls[0].url, "/api/ai/settings");
   assert.equal(calls[0].options.method, undefined);
   assert.equal(calls[1].options.method, "PUT");
@@ -90,6 +94,15 @@ test("AI helper calls use dedicated methods, bodies and generation budget", asyn
   assert.equal(calls[5].url, "/api/ai/task-alias");
   assert.equal(calls[5].options.method, "POST");
   assert.equal(JSON.parse(calls[5].options.body).request_id, "r3");
+  assert.equal(calls[6].url, "/api/ai/prompts");
+  assert.equal(calls[6].options.method, undefined);
+  assert.equal(calls[7].url, "/api/ai/prompts");
+  assert.equal(calls[7].options.method, "PUT");
+  assert.equal(JSON.parse(calls[7].options.body).schema_version, 1);
+  assert.equal(calls[8].url, "/api/ai/prompt-preview");
+  assert.equal(calls[8].options.method, "POST");
+  assert.deepEqual(JSON.parse(calls[8].options.body).kind, "field");
+  assert.equal(JSON.parse(calls[8].options.body).request.request_id, "r4");
   assert.equal(AI_GENERATION_TIMEOUT_MS, 70000);
   assert.equal(AI_ALIAS_TIMEOUT_MS, 30000);
 });

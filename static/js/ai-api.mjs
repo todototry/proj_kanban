@@ -81,6 +81,23 @@ export function testAiConnection(candidate = undefined) {
   return aiRequest("/api/ai/test", options);
 }
 
+export function loadAiPrompts() {
+  return aiRequest("/api/ai/prompts");
+}
+
+export function saveAiPrompts(config) {
+  return aiRequest("/api/ai/prompts", { method: "PUT", body: config, timeout: AI_METADATA_TIMEOUT_MS });
+}
+
+export function previewAiPrompt(kind, request, { signal } = {}) {
+  return aiRequest("/api/ai/prompt-preview", {
+    method: "POST",
+    body: { kind, request },
+    signal,
+    timeout: AI_METADATA_TIMEOUT_MS,
+  });
+}
+
 export function improveTaskField(payload, { signal } = {}) {
   return aiRequest("/api/ai/field-improve", {
     method: "POST",

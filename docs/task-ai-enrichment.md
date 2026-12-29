@@ -36,6 +36,38 @@ Configuration is stored at `~/.config/proj-kanban/ai.json` by default (override 
 model aliases; a legacy version-1 profile migrates to one default endpoint. It is written
 atomically with owner-only permissions and is not included in board backups, exports or `data.json`.
 
+## Prompt visibility and editable instructions
+
+The **AI improve** popup includes a collapsed **View prompt** section. Expanding it shows the exact
+rendered **System prompt** and **User prompt** that the current request sends, plus the prompt
+version/revision, selected endpoint/model and config path. The preview uses the same server-side
+prompt assembly as generation through `POST /api/ai/prompt-preview`; it does not call the model,
+write board state, take the busy slot or log prompt bodies. Keeping the preview collapsed avoids
+loading it until you ask to inspect it.
+
+Editable prompt guidance is stored in a Git-tracked repository file,
+`prompts/task-ai-enrichment.json` (override with `KANBAN_AI_PROMPTS_PATH` for isolated tests).
+It is separate from `data.json` and from the private `~/.config/proj-kanban/ai.json` endpoint file.
+Open **Settings → AI settings… → Prompt settings…** (or **Prompt settings…** inside View prompt) to
+edit:
+
+- `global_instructions`: appended to every task-enrichment system prompt.
+- `field_instructions`: per-field instructions keyed by field ID, such as `description`.
+- `field_templates`: optional shadow-comment template overrides keyed by field ID. `title` has no
+  bracket template; `attention_note` may use a string or a category map in the file.
+
+Saving updates the working tree file only; the board never creates a Git commit automatically.
+Review the diff and commit it yourself. The file has no effect on private endpoint credentials and
+is not included in board backups or exports.
+
+The base JSON schema, field allowlist, length limits, factuality rules, no-tool rule and
+no-workflow-change rules remain code-owned and are shown as locked rules in Prompt settings.
+Editable instructions are appended as trusted project guidance that cannot override those locked
+rules. Missing prompt config falls back to empty defaults; invalid JSON, unknown field IDs or
+oversized text surface an `invalid_configuration` error and block generation instead of silently
+ignoring the file. Responses include `prompt_version` plus a config `prompt_revision` hash so you
+can tell which prompt revision generated a suggestion.
+
 ## Entry points
 
 Each eligible text field has its own compact **✨** button:
