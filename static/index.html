@@ -393,11 +393,21 @@
           <label>Agent<select name="agent" data-dispatch-field></select></label>
           <label>Model<input name="model" maxlength="200" data-dispatch-field placeholder="Agent default"></label>
           <label>Effort<input name="effort" maxlength="40" data-dispatch-field placeholder="Model default"></label>
-          <label>Short name / branch<input name="name" maxlength="48" required pattern="[a-z0-9]+(?:[-/][a-z0-9]+)*" data-dispatch-field placeholder="e.g. feature/analysis"><span class="field-hint">Lowercase English description. Branches are stable per task: task/&lt;description&gt;-&lt;taskid&gt;. Slashes become hyphens; multiple runs of the same task reuse the same branch and worktree (no timestamp suffix).</span></label>
+          <label>Short name / branch<input name="name" maxlength="48" required pattern="[a-z0-9]+(?:(?:-|\/)[a-z0-9]+)*" data-dispatch-field placeholder="e.g. feature/analysis"><span class="field-hint">Lowercase English description. Branches are stable per task: task/&lt;description&gt;-&lt;taskid&gt;. Slashes become hyphens; multiple runs of the same task reuse the same branch and worktree (no timestamp suffix).</span></label>
         </div>
         <label id="dispatch-brief-row" hidden>Investigation brief<textarea name="investigation_brief" rows="3" maxlength="16000" data-dispatch-field placeholder="Optional focus for the read-only investigation"></textarea></label>
+        <fieldset id="dispatch-field-focus" hidden><legend>Task fields to investigate</legend><p class="field-hint">Review each selected field: proposed change, no change needed, or missing information. Missing facts are questions, not invented field values.</p><div id="dispatch-field-focus-options" class="dispatch-focus-options"></div></fieldset>
         <label>Additional instructions for this run<textarea name="additional_instructions" rows="3" maxlength="16000" data-dispatch-field placeholder="Optional extra guidance for this prepared plan"></textarea><span class="field-hint">Included in the frozen Prompt and must stay within the fixed safety boundaries.</span></label>
-        <details class="dispatch-plan-details" open><summary>Prepared plan &amp; Prompt</summary><p id="dispatch-plan-status" class="field-hint" role="status"></p><div id="dispatch-plan" class="dispatch-plan"></div></details>
+        <label id="dispatch-sources-row">Authorized read sources (one absolute local path per line)<textarea name="read_sources" rows="2" data-dispatch-field placeholder="Optional; does not authorize network access"></textarea></label>
+        <label id="dispatch-continuation-row" hidden>This round's goal<textarea name="round_goal" rows="3" maxlength="4000" data-dispatch-field></textarea><span class="field-hint">Inherits only the explicitly reviewed summary, not the conversation. Readiness and exact-plan approval still apply.</span></label>
+        <p id="dispatch-inherited-summary" class="field-hint" hidden></p>
+        <details class="dispatch-plan-details" open><summary>Prepared plan &amp; Prompt</summary><p id="dispatch-plan-status" class="field-hint" role="status"></p><div id="dispatch-plan" class="dispatch-plan"></div>
+          <label>Investigate Prompt body<textarea id="dispatch-prompt-body" rows="12" maxlength="32768" disabled></textarea></label>
+          <p id="dispatch-prompt-mode" class="field-hint"></p><button id="dispatch-prompt-reset" class="button secondary" type="button">Restore generated body</button>
+          <details><summary>Generated body comparison</summary><pre id="dispatch-generated-body" class="dispatch-prompt-text"></pre></details>
+          <details open><summary>Locked rules, authorization &amp; output contract (not editable)</summary><pre id="dispatch-locked-prompt" class="dispatch-prompt-text"></pre></details>
+          <details><summary>Exact frozen Prompt sent to Orca</summary><pre id="dispatch-full-prompt" class="dispatch-prompt-text"></pre></details>
+        </details>
         <p class="dialog-note">Launching creates a worktree and starts an agent. It does not change task status, Today, or priority.</p>
         <p id="dispatch-error" class="form-error" role="alert" hidden></p>
       </div>

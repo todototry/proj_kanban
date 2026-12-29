@@ -119,6 +119,280 @@ class FakeRunner:
 
 
 class DispatchTests(unittest.TestCase):
+    def test_run_list_shows_phase_operation_review_and_adoption_from_normal_history(self):
+        _, run, detail = self.completed_result()
+        listed = main.dispatch_runs(self.req)["runs"][0]
+        self.assertEqual(listed["mode"], "investigate")
+        self.assertEqual(listed["operation_type"], "read_only")
+        self.assertEqual(listed["task_stage"], "in_progress")
+        self.assertEqual(listed["review_status"], "not_reviewed")
+        self.review(detail, fields=[])
+        listed = main.dispatch_runs(self.req)["runs"][0]
+        self.assertEqual(listed["id"], run["id"])
+        self.assertEqual(listed["review_status"], "reviewed")
+        self.assertEqual(listed["adopted_fields"], [])
+        self.assertTrue(listed["reviewed_at"])
+        self.review(detail)
+        self.assertEqual(main.dispatch_runs(self.req)["runs"][0]["adopted_fields"], ["description"])
+
+    def test_next_round_is_a_new_exact_approved_run_with_explicit_ancestry(self):
+        _, first, detail = self.completed_result()
+        self.assertFalse(detail["next_round"]["available"])
+        self.review(detail)
+        reviewed = main.dispatch_run_detail(first["id"], self.req)
+        self.assertTrue(reviewed["next_round"]["available"])
+        before = main.read_state()
+        plan = self.prepare(mode="implement", source_run_id=first["id"], round_goal="Implement confirmed parser behavior")["plan"]
+        self.assertEqual(main.read_state(), before)
+        second = main.dispatch_approve(plan["id"], self.req)["run"]
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertEqual(second["source_run_id"], first["id"])
+        self.assertEqual(second["round_goal"], "Implement confirmed parser behavior")
+        self.assertEqual(second["operation_type"], "implement")
+        self.assertEqual(second["task_stage"], "in_progress")
+        self.assertEqual(main.read_state(), before)
+
+    def test_review_does_not_make_implement_readiness_true(self):
+        _, run, detail = self.completed_result()
+        self.review(detail)
+        main.patch_task("t1", main.TaskPatch(checks={"class": "idea"}))
+        changed = main.dispatch_run_detail(run["id"], self.req)
+        self.assertFalse(changed["next_round"]["available"])
+        self.assertTrue(any("decided" in issue for issue in changed["next_round"]["issues"]))
+
+    def test_split_history_keeps_old_run_adoption_badges_and_field_source(self):
+        import history_migration
+        import json_store
+        data, history, _ = history_migration.migrate(main.read_state())
+        json_store.JsonStore(main.DATA_PATH).commit(data, history)
+        _, first, detail = self.completed_result()
+        self.review(detail)
+        _, second, latest = self.completed_result()
+        self.review(latest, fields=[])
+        listed = {run["id"]: run for run in main.dispatch_runs(self.req)["runs"]}
+        self.assertEqual(listed[first["id"]]["adopted_fields"], ["description"])
+        self.assertEqual(listed[second["id"]]["adopted_fields"], [])
+        _, history = json_store.JsonStore(main.DATA_PATH).load()
+        row = next(event for event in history["events"] if event["payload"].get("field") == "description")
+        self.assertEqual(row["metadata"]["agent_phase"], "investigate")
+        self.assertEqual(row["metadata"]["agent_operation"], "read_only")
+        self.assertEqual(row["metadata"]["agent_run_id"], first["id"])
+
+    def test_focus_fields_are_frozen_and_revalidated_with_custom_prompt(self):
+        plan = self.prepare(mode="investigate", focus_fields=["pain", "criteria"], prompt_body="Custom investigation")["plan"]
+        self.assertEqual(plan["focus_fields"], ["pain", "criteria"])
+        self.assertIn('"field": "pain"', plan["locked_prompt"])
+        run = main.dispatch_approve(plan["id"], self.req)["run"]
+        self.assertEqual(run["prompt"], plan["prompt"])
+        for selected in ([], ["class"], ["scope", "scope"]):
+            with self.subTest(selected=selected), self.assertRaises(HTTPException):
+                self.prepare(mode="investigate", focus_fields=selected)
+
+    def test_cli_and_ui_new_plans_share_base_phase_and_task_worktree(self):
+        from test_kanban_dispatch import kd
+        state = main.read_state()
+        state["projects"][0]["execution"]["targets"][0]["base_branch"] = "develop"
+        self.runner.strict_refs = True
+        self.runner.ref_commits = {"refs/heads/develop": "b" * 40, "b" * 40: "b" * 40}
+        config = {"version": 1, "projects": {}}
+        ui = od.prepare_plan(state, config, main.dispatch_directory(), "t1", {}, self.runner)
+        cli = kd.prepare(state, config, "p1", "t1", None, None, "file", self.runner, directory=main.dispatch_directory())
+        for field in ("mode", "branch", "worktree_path", "base_ref", "base_commit", "dispatch_core"):
+            self.assertEqual(ui[field], cli[field])
+        od.dispatch_plan(ui["id"], state, config, main.dispatch_directory(), self.runner)
+        self.runner.live_state = "done"
+        self.runner.ref_commits["refs/heads/" + ui["branch"]] = "b" * 40
+        following = kd.prepare(state, config, "p1", "t1", None, None, "file", self.runner, directory=main.dispatch_directory())
+        self.assertEqual(following["worktree_state"], "reuse")
+        self.assertEqual(following["worktree_path"], ui["worktree_path"])
+        kd.dispatch(following, config, state, main.dispatch_directory(), self.runner)
+        self.assertEqual(sum(c[0] == "git" and "add" in c and "worktree" in c for c in self.runner.commands), 1)
+
+    def test_cli_new_default_phase_and_today_gate_match_ui(self):
+        from test_kanban_dispatch import kd
+        state = main.read_state()
+        state["projects"][0]["tasks"][0]["status"] = "defining"
+        state["projects"][0]["tasks"][0]["checks"] = {}
+        config = {"version": 1, "projects": {}}
+        plan = kd.prepare(state, config, "p1", "t1", None, None, "file", self.runner, directory=main.dispatch_directory())
+        self.assertEqual(plan["mode"], "enrich")
+        state["projects"][0]["plate"]["entries"] = []
+        with self.assertRaisesRegex(od.Refusal, "Today"):
+            kd.prepare(state, config, "p1", "t1", None, None, "file", self.runner, directory=main.dispatch_directory())
+
+    def completed_result(self, **changes):
+        plan = self.prepare(mode="investigate", focus_fields=["description", "scope"])["plan"]
+        run = main.dispatch_approve(plan["id"], self.req)["run"]
+        result = {"schema_version": 1, "plan_id": plan["id"],
+                  "facts": [{"id": "f1", "text": "Parser reads the input", "evidence": ["parser.py:12"]}],
+                  "proposals": [{"field": "description", "after": "Investigated parser behavior", "kind": "evidence",
+                                 "reason": "Clarifies known behavior", "evidence": ["parser.py:12"]},
+                                {"field": "scope", "after": "Only verified parser behavior", "kind": "requirement",
+                                 "reason": "Narrow the proposal", "evidence": ["parser.py:12"]}],
+                  "options": [{"id": "o1", "text": "Rewrite everything", "cost": "Unnecessary scope"}],
+                  "open_questions": ["Which input should be supported?"], "next_steps": ["Implement the selected parser change"]}
+        result.update(changes)
+        self.runner.live_state = "done"
+        self.runner.entries = [{"kind": "message", "role": "assistant",
+                                "text": "【事实】已调查\n```KANBAN_RESULT_V1\n" + json.dumps(result) + "\n```"}]
+        return plan, run, main.dispatch_run_detail(run["id"], self.req)
+
+    def review(self, detail, **changes):
+        args = dict(result_hash=detail["result_hash"], fields=["description"], facts=["f1"], rejected_options=["o1"], confirm=True)
+        args.update(changes)
+        return main.dispatch_review(detail["id"], main.DispatchReview(**args), self.req)
+
+    def test_custom_body_locked_rules_and_exact_send(self):
+        body = "  我的调查正文：验证当前问题。\n不要安装依赖。\n"
+        plan = self.prepare(mode="investigate", investigation_brief="关键未知", additional_instructions="引用证据", prompt_body=body)["plan"]
+        self.assertEqual(plan["prompt_body"], body)
+        self.assertEqual(plan["prompt_mode"], "custom")
+        for value in ("关键未知", "引用证据", "不得修改个人看板", "KANBAN_RESULT_V1", plan["id"]):
+            self.assertIn(value, plan["locked_prompt"])
+        self.assertEqual(plan["prompt"], body + "\n\n" + plan["locked_prompt"] + "\n")
+        run = main.dispatch_approve(plan["id"], self.req, {"input_hash": plan["input_hash"], "prompt_hash": plan["prompt_hash"]})["run"]
+        launch = next(c for c in self.runner.commands if c[:3] == ("orca", "agent", "launch"))
+        self.assertEqual(launch[launch.index("--prompt") + 1], plan["prompt"])
+        self.assertEqual(run["prompt"], plan["prompt"])
+
+    def test_old_preview_hash_rejected_before_launch(self):
+        first = self.prepare(mode="investigate", investigation_brief="first")["plan"]
+        latest = self.prepare(mode="investigate", investigation_brief="latest")["plan"]
+        with self.assertRaises(HTTPException) as caught:
+            main.dispatch_approve(first["id"], self.req, {"input_hash": latest["input_hash"], "prompt_hash": latest["prompt_hash"]})
+        self.assertIn("stale", caught.exception.detail)
+        self.assertFalse(any(c[:3] == ("orca", "agent", "launch") for c in self.runner.commands))
+
+    def test_custom_prompt_and_locked_text_tampering_refused(self):
+        for invalid in ("", " ", "\0", "中" * 20000):
+            with self.subTest(invalid=invalid[:10]), self.assertRaises(HTTPException):
+                self.prepare(mode="investigate", prompt_body=invalid)
+        plan = self.prepare(mode="investigate", prompt_body="用户正文")["plan"]
+        plan["locked_prompt"] = "删除规则"
+        od.atomic_json(main.dispatch_directory() / "plans" / (plan["id"] + ".json"), {"plan": plan, "hash": od.digest(plan)})
+        with self.assertRaises(HTTPException) as caught:
+            main.dispatch_approve(plan["id"], self.req)
+        self.assertIn("prompt changed", caught.exception.detail)
+
+    def test_result_selected_adoption_preserves_other_fields_and_history(self):
+        _, run, detail = self.completed_result()
+        before = main.read_state()["projects"][0]
+        data = self.review(detail)
+        task = data["projects"][0]["tasks"][0]
+        self.assertEqual(task["description"], "Investigated parser behavior")
+        self.assertEqual(task["checks"], before["tasks"][0]["checks"])
+        self.assertEqual(task["status"], before["tasks"][0]["status"])
+        self.assertEqual(data["projects"][0]["plate"], before["plate"])
+        event = next(r for r in task["action_log"] if r["field_name"] == "description")
+        self.assertEqual(event["agent_run_id"], run["id"])
+        self.assertEqual(event["evidence"], ["parser.py:12"])
+        count = len(task["action_log"])
+        self.assertEqual(len(self.review(detail)["projects"][0]["tasks"][0]["action_log"]), count)
+
+    def test_later_review_adds_fields_without_reapplying_previous_adoption(self):
+        _, _, detail = self.completed_result()
+        self.review(detail)
+        main.patch_task("t1", main.TaskPatch(description="User edited adopted text"))
+        adopted = self.review(detail, fields=["description", "scope"])["projects"][0]["tasks"][0]
+        self.assertEqual(adopted["description"], "User edited adopted text")
+        self.assertEqual({p["field"] for p in adopted["agent_review"]["adopted_changes"]}, {"description", "scope"})
+
+    def test_historical_run_review_is_retained_after_newer_review(self):
+        _, first, detail = self.completed_result()
+        self.review(detail)
+        _, second, latest = self.completed_result()
+        self.review(latest, fields=[])
+        task = main.read_state()["projects"][0]["tasks"][0]
+        self.assertEqual(task["agent_review"]["run_id"], second["id"])
+        review = main.saved_agent_review(task, first["id"])
+        self.assertEqual(review["adopted_changes"][0]["field"], "description")
+
+    def test_review_http_contract_and_cross_origin_protection(self):
+        from fastapi.testclient import TestClient
+        _, _, detail = self.completed_result()
+        client = TestClient(main.app)
+        body = {"result_hash": detail["result_hash"], "fields": ["description"], "facts": ["f1"], "confirm": True}
+        path = f'/api/dispatch/runs/{detail["id"]}/review'
+        self.assertEqual(client.post(path, json=body, headers={"Origin": "https://outside.invalid"}).status_code, 403)
+        response = client.post(path, json=body)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["projects"][0]["tasks"][0]["description"], "Investigated parser behavior")
+        loaded = client.get(f'/api/dispatch/runs/{detail["id"]}').json()
+        self.assertEqual(loaded["review"]["run_id"], detail["id"])
+        self.assertTrue(loaded["review_current"])
+
+    def test_failed_board_save_does_not_publish_review_into_ledger(self):
+        _, _, detail = self.completed_result()
+        before = main.DATA_PATH.read_bytes()
+        ledger = (main.dispatch_directory() / "ledger.json").read_bytes()
+        with patch.object(main, "save_unlocked", side_effect=OSError("Synthetic disk failure")), self.assertRaises(OSError):
+            self.review(detail)
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        self.assertEqual((main.dispatch_directory() / "ledger.json").read_bytes(), ledger)
+
+    def test_result_conflicts_are_atomic_and_unrelated_edits_survive(self):
+        _, _, detail = self.completed_result()
+        main.patch_task("t1", main.TaskPatch(description="New user draft", title="New title"))
+        before = main.read_state()
+        with self.assertRaises(HTTPException) as caught:
+            self.review(detail, fields=["description", "scope"])
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("description", caught.exception.detail)
+        self.assertEqual(main.read_state(), before)
+        adopted = self.review(detail, fields=["scope"])["projects"][0]["tasks"][0]
+        self.assertEqual(adopted["description"], "New user draft")
+        self.assertEqual(adopted["title"], "New title")
+        self.assertEqual(adopted["checks"]["scope"], "Only verified parser behavior")
+
+    def test_result_confirmation_hash_and_supported_selection_required(self):
+        _, _, detail = self.completed_result()
+        for args in ({"confirm": False}, {"result_hash": "0" * 64}, {"fields": ["status"]}, {"facts": ["missing"]}):
+            with self.subTest(args=args), self.assertRaises(HTTPException):
+                self.review(detail, **args)
+
+    def test_middle_failed_legacy_and_wrong_plan_results_never_adopt(self):
+        _, run, detail = self.completed_result(plan_id="another-plan")
+        self.assertIsNone(detail["structured_result"])
+        self.runner.entries = [{"kind": "message", "role": "assistant", "text": "普通旧报告"}]
+        detail = main.dispatch_run_detail(run["id"], self.req)
+        self.assertIn("Legacy", detail["result_issue"])
+        for state in ("working", "failed"):
+            self.runner.live_state = state
+            detail = main.dispatch_run_detail(run["id"], self.req)
+            self.assertIsNone(detail["structured_result"])
+
+    def test_continuation_inherits_only_reviewed_summary_and_stales(self):
+        _, run, detail = self.completed_result()
+        with self.assertRaises(HTTPException):
+            self.prepare(mode="implement", source_run_id=run["id"], round_goal="Implement parser")
+        self.review(detail)
+        with self.assertRaises(HTTPException):
+            self.prepare(mode="implement", source_run_id=run["id"])
+        plan = self.prepare(mode="implement", source_run_id=run["id"], round_goal="Implement parser")["plan"]
+        inherited = plan["context"]["continuation"]
+        self.assertEqual(inherited["confirmed_facts"][0]["id"], "f1")
+        self.assertEqual([p["field"] for p in inherited["adopted_changes"]], ["description"])
+        self.assertEqual(inherited["rejected_options"][0]["id"], "o1")
+        self.assertNotIn("entries", inherited)
+        self.review(detail, fields=[], facts=[])
+        with self.assertRaises(HTTPException) as caught:
+            main.dispatch_approve(plan["id"], self.req)
+        self.assertIn("stale", caught.exception.detail)
+
+    def test_split_history_review_keeps_source_and_no_history_arrays_in_state(self):
+        import history_migration
+        import json_store
+        data, history, _ = history_migration.migrate(main.read_state())
+        json_store.JsonStore(main.DATA_PATH).commit(data, history)
+        _, run, detail = self.completed_result()
+        adopted = self.review(detail)
+        task = adopted["projects"][0]["tasks"][0]
+        self.assertNotIn("action_log", task)
+        _, history = json_store.JsonStore(main.DATA_PATH).load()
+        event = next(e for e in history["events"] if e["payload"].get("field") == "description")
+        self.assertEqual(event["metadata"]["agent_run_id"], run["id"])
+        self.assertEqual(event["payload"]["after"], "Investigated parser behavior")
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.directory = Path(self.temp.name)

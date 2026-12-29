@@ -34,6 +34,7 @@ import history_migration
 import json_store
 import orca_dispatch
 import task_enrichment
+import agent_results
 
 ROOT = Path(__file__).resolve().parent
 DATA_PATH = ROOT / "data.json"
@@ -1962,6 +1963,10 @@ class DispatchPrepare(BaseModel):
     investigation_brief: str = Field(default="", max_length=16400)
     read_sources: list[str] = Field(default_factory=list, max_length=20)
     additional_instructions: str = Field(default="", max_length=16384)
+    prompt_body: str | None = Field(default=None, max_length=32768)
+    source_run_id: str | None = Field(default=None, max_length=100)
+    round_goal: str = Field(default="", max_length=4000)
+    focus_fields: list[str] | None = Field(default=None, max_length=18)
 
 
 def dispatch_directory() -> Path:
@@ -2009,11 +2014,17 @@ def dispatch_prepare(task_id: str, body: DispatchPrepare, request: Request) -> d
 
 
 @app.post("/api/dispatch/plans/{plan_id}/approve")
-def dispatch_approve(plan_id: str, request: Request) -> dict:
+def dispatch_approve(plan_id: str, request: Request, body: dict | None = Body(default=None)) -> dict:
     require_dispatch_origin(request)
     directory = dispatch_directory()
     state = read_state()
     try:
+        if isinstance(body, dict) and body:
+            if not orca_dispatch.valid_plan_id(plan_id):
+                raise orca_dispatch.Refusal("Invalid plan ID")
+            frozen = orca_dispatch.read_json(directory / "plans" / (plan_id + ".json"))["plan"]
+            if any(body.get(key) != frozen.get(key) for key in ("prompt_hash", "input_hash")):
+                raise orca_dispatch.Refusal("Preview is stale; prepare and approve current inputs")
         config = orca_dispatch.load_local_config(directory)
         run = orca_dispatch.dispatch_plan(plan_id, state, config, directory, orca_dispatch.Runner())
         return {"run": orca_dispatch.public_run(run)}
@@ -2026,7 +2037,23 @@ def dispatch_runs(request: Request, project_id: str | None = None, task_id: str 
     require_dispatch_origin(request)
     directory = dispatch_directory()
     try:
-        return orca_dispatch.list_runs(directory, orca_dispatch.Runner(), project_id=project_id, task_id=task_id)
+        output = orca_dispatch.list_runs(directory, orca_dispatch.Runner(), project_id=project_id, task_id=task_id)
+        if not output["runs"]:
+            return output
+        with LOCK:
+            data = load_unlocked()
+            _, history = json_store.JsonStore(DATA_PATH).load()
+            index = agent_results.review_index([task for project in data["projects"] for task in project.get("tasks", [])], (history or {}).get("events", []))
+        for run in output["runs"]:
+            run.update(orca_dispatch.frozen_run_metadata(directory, run))
+            item = index.get(run["id"])
+            review = (item or {}).get("review")
+            run["review_status"] = "reviewed" if review and review.get("status") == "reviewed" else "not_reviewed"
+            run["adopted_fields"] = [change["field"] for change in (review or {}).get("adopted_changes", [])]
+            run["confirmed_fact_count"] = len((review or {}).get("confirmed_facts", []))
+            if item and item.get("reviewed_at"):
+                run["reviewed_at"] = item["reviewed_at"]
+        return output
     except orca_dispatch.Refusal as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -2046,9 +2073,111 @@ def dispatch_run_detail(run_id: str, request: Request) -> dict:
     require_dispatch_origin(request)
     directory = dispatch_directory()
     try:
-        return orca_dispatch.get_run_detail(directory, run_id, orca_dispatch.Runner())
+        detail = orca_dispatch.get_run_detail(directory, run_id, orca_dispatch.Runner())
+        try:
+            with LOCK:
+                project, task = orca_dispatch.find_task(load_unlocked(), detail["task_id"])
+                detail["review"] = saved_agent_review(task, run_id)
+                detail["review_current"] = (task.get("agent_review") or {}).get("run_id") == run_id
+                issues = orca_dispatch.readiness(task, "implement")
+                if task["id"] not in orca_dispatch.today_entries(project):
+                    issues.append("Move this task to Today Focus before preparing the next run")
+                if not detail["review_current"] or not detail["review"] or detail["review"].get("status") != "reviewed" or detail["review"].get("result_hash") != detail.get("result_hash"):
+                    issues.append("Explicitly review this final result first; continuation uses the latest reviewed summary")
+                detail["next_round"] = {"phase": "implement", "available": not issues, "issues": issues}
+        except orca_dispatch.Refusal:
+            detail["review"] = None
+            detail["next_round"] = {"phase": "implement", "available": False, "issues": ["Task no longer exists; history remains readable"]}
+        return detail
     except orca_dispatch.Refusal as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+class DispatchReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    result_hash: str = Field(max_length=64)
+    fields: list[str] = Field(default_factory=list, max_length=40)
+    facts: list[str] = Field(default_factory=list, max_length=40)
+    rejected_options: list[str] = Field(default_factory=list, max_length=40)
+    confirm: bool = False
+
+
+def saved_agent_review(task, run_id):
+    current = task.get("agent_review")
+    if current and current.get("run_id") == run_id:
+        return copy.deepcopy(current)
+    events = []
+    if "history_summary" in task:
+        _, history = json_store.JsonStore(DATA_PATH).load()
+        events = [event for event in (history or {}).get("events", []) if event.get("entity_id") == task["id"]]
+    return agent_results.review_index([task], events).get(run_id, {}).get("review")
+
+
+@app.post("/api/dispatch/runs/{run_id}/review")
+def dispatch_review(run_id: str, body: DispatchReview, request: Request) -> dict:
+    require_dispatch_origin(request)
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="Explicit human review confirmation is required")
+    directory = dispatch_directory()
+    # Board store is authoritative for review and adoption: one atomic publication,
+    # not a second ledger write that could diverge from history after interruption.
+    def mutate(data):
+        with orca_dispatch.locked(directory):
+            run = next((r for r in orca_dispatch.load_ledger(directory)["runs"] if r.get("id") == run_id), None)
+            if not run:
+                raise HTTPException(status_code=404, detail="Unknown run")
+            result, issue = orca_dispatch.final_result(directory, run)
+            if result is None or orca_dispatch.digest(result) != body.result_hash:
+                raise HTTPException(status_code=409, detail=issue or "Final result changed; refresh and review again")
+            project, index = require_task(data, run["task_id"])
+            if project["id"] != run["project_id"]:
+                raise HTTPException(status_code=409, detail="Task moved projects; review the current task")
+            task = project["tasks"][index]
+            try:
+                summary = agent_results.review_summary(result, run_id, body.result_hash, body.fields, body.facts, body.rejected_options)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            previous = saved_agent_review(task, run_id)
+            already = {}
+            if previous and previous.get("run_id") == run_id:
+                if previous.get("result_hash") != body.result_hash:
+                    raise HTTPException(status_code=409, detail="This run's reviewed result changed; use a new Investigate run rather than replacing adoption provenance")
+                already = {p["field"]: p for p in previous.get("adopted_changes", [])}
+            new_changes = [p for p in summary["adopted_changes"] if p["field"] not in already]
+            # Adoption is additive, not an undo action. Retain provenance for fields
+            # previously adopted even when deselected on a later review of this run.
+            summary["adopted_changes"] = list(already.values()) + new_changes
+            if previous == summary:
+                return  # Immediate replay does not produce duplicate history.
+            conflicts = [p["field"] for p in new_changes if agent_results.field_value(task, p["field"]) != p["before"]]
+            if conflicts:
+                raise HTTPException(status_code=409, detail="These fields changed since launch: " + ", ".join(conflicts) + ". Draft selections retained; deselect conflicts or start a fresh investigation. No fields were overwritten.")
+            checks = {p["field"]: p["after"] for p in new_changes if p["field"] in agent_results.TEXT_CHECKS}
+            if any(key in checks for key in AGREEMENT_FIELDS):
+                track_agreement(task, checks)
+            if "scope" in checks:
+                track_scope(task, checks["scope"])
+            for proposal in new_changes:
+                field = proposal["field"]
+                log_change(task, field, proposal["before"], proposal["after"], metadata={
+                    "agent_run_id": run_id, "agent_result_hash": body.result_hash,
+                    "human_action": "adopt_fields",
+                    "agent_phase": run.get("phase") or run.get("mode"), "agent_operation": agent_workflow.PHASE_ACTIONS.get(run.get("mode")),
+                    "evidence": proposal["evidence"], "change_kind": proposal["kind"], "reason": proposal["reason"]})
+                if field in agent_results.TEXT_CHECKS:
+                    task.setdefault("checks", {})[field] = proposal["after"]
+                else:
+                    task[field] = proposal["after"]
+            log_change(task, "Agent result review", previous, summary, metadata={"agent_run_id": run_id, "agent_result_hash": body.result_hash, "agent_review": summary,
+                       "human_action": "review_result",
+                       "agent_phase": run.get("phase") or run.get("mode"), "agent_operation": agent_workflow.PHASE_ACTIONS.get(run.get("mode"))})
+            task["agent_review"] = summary
+            sync_attention_aliases(task)
+            task["updated_at"] = now_iso()
+    try:
+        return update_state(mutate)
+    except orca_dispatch.Refusal as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/agent-workflow")

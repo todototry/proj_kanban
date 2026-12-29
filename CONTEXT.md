@@ -41,3 +41,15 @@ A personal workspace for executing tasks and planning key project outcomes.
 **Hidden milestone**: A milestone omitted from the current planning display without removing its outcome, history or task associations. Visibility is independent of completion.
 
 **Today**: A collection of task references with daily effort allocations, independent of milestone planning.
+
+**Agent phase**: The authorized kind of work for a round: Investigate (read-only discovery), Enrich (read-only task-definition proposals), or Implement (agreed implementation). A phase is not a task stage, and a default phase recommendation does not authorize a launch.
+
+**Agent round**: One explicitly approved goal and conversation, with its own execution outcome and result. Several rounds may work on one task; ending a round does not complete or advance the task.
+
+**Prepared Agent plan**: A frozen statement of one round's target, instructions and authorization, awaiting explicit approval. Preparing a plan is not starting the Agent or changing a task's stage.
+
+**Result review**: A human decision about an Agent's final claims, confirmed facts, rejected options and remaining questions. Review is distinct from accepting the task's delivery.
+
+**Field adoption**: An explicit human choice to write selected proposed values into that task's existing fields. Review can occur without adoption; adoption does not change stage, Today, progress or agreement confirmation by itself.
+
+**Round continuation**: A new round with its own goal and approval, inheriting a selected, confirmed summary of prior work rather than the whole conversation. It is not an automatic phase or task-stage transition.

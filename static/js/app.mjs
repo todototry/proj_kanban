@@ -79,7 +79,15 @@ detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(i
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
 const catalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 const projectSettings = createProjectSettings({ store });
-dispatch = createDispatch({ store, onChange: () => { if (store.state?.projects?.length) render(); }, onOpenSettings: () => projectSettings.open(currentId) });
+dispatch = createDispatch({ store, onChange: () => { if (store.state?.projects?.length) render(); }, onOpenSettings: () => projectSettings.open(currentId),
+  onTaskHistory: (id, runId) => showTaskHistory(id, null, runId),
+  onOpenTask: (id, field) => safe(() => detail.open(id, { checks: Boolean(field && !["title", "description", "attention_note"].includes(field)), checkId: field, attention: field === "attention_note" })),
+});
+document.addEventListener("kanban:open-agent-run", (event) => {
+  if (!event.detail?.runId) return;
+  if ($("history-dialog").open) $("history-dialog").close();
+  safe(() => dispatch.openRun(event.detail.runId));
+});
 function toggleFilter(key, value) {
   const selected = filterValues(filters[key]);
   filters[key] = !value ? [] : selected.includes(value) ? selected.filter((id) => id !== value) : [...selected, value];
@@ -441,17 +449,18 @@ function openDeleteProject() {
 }
 $("confirm-form").addEventListener("submit", (event) => { event.preventDefault(); const action = deleteAction; submitDialog(event.currentTarget, "confirm-error", () => store.mutate(action.path, { method: "DELETE" })); });
 
-async function showTaskHistory(id, field = null) {
+async function showTaskHistory(id, field = null, runId = null) {
   const task = store.task(id);
   if (!task) return;
   let events;
   try { events = await store.history({ entity_type: "task", entity_id: id }); }
   catch (error) { notify(error); return; }
-  const rows = historyRows(events, field);
+  const rows = historyRows(events, field).filter((row) => !runId || row.agent_run_id === runId);
   $("history-eyebrow").textContent = task.title;
-  $("history-title").textContent = field ? `${field === "attention" ? "Attention" : fieldName(field)} · history` : "Change history";
+  $("history-title").textContent = runId ? "Agent round · review & adopted changes" : field ? `${field === "attention" ? "Attention" : fieldName(field)} · history` : "Change history";
   const content = $("history-content");
   content.replaceChildren(el("p", { class: "dialog-note" }, ["Saved changes, newest first. Autosave keeps the data safe; finishing an editing session records its net changes here."]));
+  if (runId) content.append(el("p", { class: "field-hint" }, [`Current task: ${task.title} (${id}). Showing this Agent round's human review and selected field writes; source links open its run details.`]));
   content.append(historyTable(rows));
   openDialog("history-dialog");
 }

@@ -28,6 +28,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import agent_workflow
+import orca_dispatch as dispatch_core
+import json_store
 
 ALIASES = {"todo": "defining", "doing": "in_progress", "done": "delivering"}
 STATUSES = {"backlog", "defining", "in_progress", "blocked", "delivering", "archived"}
@@ -42,8 +44,7 @@ ATTENTION_ALIASES = {"normal": "none", "unclear": "clarify", "challenge": "solve
                      "wait": "follow_up", "hindrance": "follow_up", "阻碍性": "follow_up", "at-risk": "at_risk"}
 
 
-class Refusal(Exception):
-    pass
+Refusal = dispatch_core.Refusal
 
 
 def digest(value):
@@ -191,7 +192,22 @@ def load_board(config, source="auto"):
     path = Path(config.get("board_file", "")).expanduser()
     if not path.is_absolute() or not path.is_file():
         raise Refusal("Configured board_file must be an existing absolute file")
-    return normalize_state(read_json(path)), None, "file", warnings
+    store = json_store.JsonStore(path)
+    if store.journal_path.exists():
+        raise Refusal("Pending board/history transaction: use the board API for locked recovery; file mode will not repair personal state")
+    raw = read_json(path)
+    try:
+        if "history_ref" in raw:
+            if not store.history_path.is_file():
+                raise Refusal("Matching history.json is missing; restore the pair or use the board API")
+            json_store.validate_pair(raw, read_json(store.history_path))
+        elif store.history_path.exists():
+            raise Refusal("Unpaired history.json exists; use the board API or restore a complete pair")
+        if store.journal_path.exists():
+            raise Refusal("Board/history publication changed during file read; use the board API")
+    except json_store.StoreError as exc:
+        raise Refusal(str(exc)) from exc
+    return normalize_state(raw), None, "file", warnings
 
 
 def valid_hours(value):
@@ -347,7 +363,7 @@ def analyze(state, config, day=None):
                 continue
             mapping_error, target = None, None
             binding = config["projects"].get(project["id"], {})
-            mode = binding.get("task_overrides", {}).get(task["id"], {}).get("mode", "implement")
+            mode = dispatch_core.recommended_phase(task, dispatch_core.workflow_or_refusal())[0]
             try:
                 target, _, _ = select_target(config, project["id"], task["id"], task=task)
             except Refusal as exc:
@@ -579,42 +595,19 @@ def default_base(target, runner):
 
 
 def prepare(state, config, project_id, task_id, key, mode, source, runner, name=None,
-            read_sources=None, investigation_brief=""):
-    config = effective_config(state, config)
-    context = task_context(state, project_id, task_id)
-    workflow = workflow_or_refusal()
-    name = plan_name(context["task"]["title"], name)
-    target, binding, override = select_target(config, project_id, task_id, key, task=context["task"])
-    mode = mode or override.get("mode", "implement")
-    investigation = investigation_scope(mode, read_sources, investigation_brief)
-    issues = readiness(context["task"], mode)
-    if issues:
-        raise Refusal("; ".join(issues))
-    require_git_root(target["path"], runner)
-    matches = [r for r in repositories(runner) if Path(r.get("path") or "").resolve() == Path(target["path"])]
-    if len(matches) != 1:
-        raise Refusal("Target is not uniquely registered as a local Orca Git repo")
-    target["orca_repo_id"] = matches[0]["id"]
-    agent = agent_choice(binding, runner)
-    suffix = uuid.uuid4().hex[:16]
-    plan_id = f"plan-{name}-{suffix}"
-    worktree_name = f"kanban-{name}-{suffix}"
-    worktree_path = worktree_destination(target, worktree_name, runner)
-    base_ref, base_commit = default_base(target, runner)
-    prompt = build_prompt(context, target, mode, investigation, "", workflow)
-    if len(prompt.encode("utf-8")) > 100_000:
-        raise Refusal("Task/family prompt exceeds 100 KB; select a smaller task rather than silently truncate the agreement")
-    plan = {"version": 1, "id": plan_id, "name": name, "title": context["task"]["title"],
-            "created_at": timestamp(), "project_id": project_id, "task_id": task_id,
-            "context": context, "context_hash": digest(context), "config_hash": digest(config),
-            "workflow_hash": agent_workflow.workflow_digest(workflow), "source": source,
-            "target": target, "mode": mode, "phase": mode, "agent": agent, "branch": f"feature/kanban-{name}-{suffix}",
-            "worktree_name": worktree_name, "worktree_path": worktree_path, "worktree_backend": "git",
-            "base_ref": base_ref, "base_commit": base_commit, "language": "zh-CN",
-            "prompt": prompt}
-    if investigation is not None:
-        plan["investigation"] = investigation
-    return plan
+            read_sources=None, investigation_brief="", directory=None, prompt_body=None,
+            additional_instructions="", source_run_id=None, round_goal="", focus_fields=None):
+    """All new UI/CLI plans cross the same dispatch interface. Legacy dispatch stays below."""
+    actual_project, _ = dispatch_core.find_task(state, task_id)
+    if actual_project["id"] != project_id:
+        raise Refusal("Task is not in the selected project")
+    directory = directory or Path(config.get("board_file", ROOT / "data.json")).parent / ".kanban-dispatch"
+    return dispatch_core.prepare_plan(state, config, directory, task_id, {
+        "mode": mode, "repo": key, "name": name, "read_sources": read_sources or [],
+        "investigation_brief": investigation_brief, "prompt_body": prompt_body,
+        "additional_instructions": additional_instructions, "source_run_id": source_run_id,
+        "round_goal": round_goal, "board_source": source, "focus_fields": focus_fields,
+    }, runner)
 
 
 def load_ledger(directory):
@@ -653,6 +646,9 @@ def safe_feature(path, branch_prefix, target, runner):
 
 
 def dispatch(plan, config, state, directory, runner):
+    if plan.get("dispatch_core") == 2:
+        # Frozen file is authoritative, including the original prompt and path.
+        return dispatch_core.dispatch_plan(plan["id"], state, config, directory, runner)
     config = effective_config(state, config)
     if plan.get("config_hash") != digest(config) or plan.get("context_hash") != digest(task_context(state, plan["project_id"], plan["task_id"])):
         raise Refusal("Approved plan is stale; prepare and approve a new plan")
@@ -818,6 +814,11 @@ def main(argv=None):
             command.add_argument("--name", help="Meaningful short name, e.g. cps-case-routing-analysis (lowercase kebab-case, max 48 chars)")
             command.add_argument("--read-source", action="append", default=[], help="Explicit existing absolute local path for read-only investigation; repeat for each source")
             command.add_argument("--investigation-brief-file", type=Path, help="UTF-8 plan-level investigation instructions (max 16 KiB), frozen at preparation")
+            command.add_argument("--prompt-body-file", type=Path, help="Custom Investigate body; locked rules are appended by the server")
+            command.add_argument("--additional-instructions-file", type=Path)
+            command.add_argument("--source-run", help="Explicitly reviewed prior run ID")
+            command.add_argument("--round-goal", default="")
+            command.add_argument("--focus-field", action="append", default=None, help="Task text field to investigate; repeat to select multiple fields")
     discover = commands.add_parser("discover", help="Print redacted, paginated local Orca Git repository identities")
     discover.add_argument("--query", default="")
     discover.add_argument("--limit", type=int, default=10)
@@ -833,6 +834,7 @@ def main(argv=None):
     confirm.add_argument("--key", required=True)
     confirm.add_argument("--default", action="store_true")
     execute = commands.add_parser("dispatch")
+    execute.add_argument("--source", choices=("auto", "api", "file"), default="auto")
     execute.add_argument("--approve", required=True, help="Explicit approval of the exact prepared plan ID")
     commands.add_parser("ledger")
     report = commands.add_parser("record-result")
@@ -906,7 +908,7 @@ def main(argv=None):
                 atomic_json(args.config, config)
                 output = target
         else:
-            if args.command == "dispatch" and not valid_plan_id(args.approve):
+            if args.command == "dispatch" and not dispatch_core.valid_plan_id(args.approve):
                 raise Refusal("Invalid plan ID")
             config = load_source_config(args.config)
             if args.command == "dispatch":
@@ -914,7 +916,7 @@ def main(argv=None):
                 plan = envelope["plan"]
                 if envelope.get("hash") != digest(plan) or plan.get("id") != args.approve:
                     raise Refusal("Prepared plan was modified; prepare again")
-                state, _, _, _ = load_board(config, plan["source"])
+                state, _, _, _ = load_board(config, plan.get("board_source", args.source) if plan.get("source") == "board" else plan["source"])
                 output = dispatch(plan, config, state, directory, Runner())
             else:
                 state, workflow, source, warnings = load_board(config, args.source)
@@ -923,7 +925,10 @@ def main(argv=None):
                     output.update(source=source, warnings=warnings, workflow_available=workflow is not None)
                 else:
                     plan = prepare(state, config, args.project, args.task, args.repo, args.mode, source, Runner(), name=args.name,
-                                   read_sources=args.read_source, investigation_brief=read_investigation_brief(args.investigation_brief_file))
+                                   read_sources=args.read_source, investigation_brief=read_investigation_brief(args.investigation_brief_file), directory=directory,
+                                   prompt_body=read_investigation_brief(args.prompt_body_file) if args.prompt_body_file else None,
+                                   additional_instructions=read_investigation_brief(args.additional_instructions_file),
+                                   source_run_id=args.source_run, round_goal=args.round_goal, focus_fields=args.focus_field)
                     atomic_json(directory / "plans" / (plan["id"] + ".json"), {"hash": digest(plan), "plan": plan})
                     output = {"plan": plan, "warnings": warnings, "approved": False, "launched": False}
         print(json.dumps(output, ensure_ascii=False, indent=2))
