@@ -1,4 +1,4 @@
-import { improveTaskField, improveWholeTask, loadAiSettings } from "./ai-api.mjs";
+import { improveTaskField, improveWholeTask, loadAiSettings, previewAiPrompt } from "./ai-api.mjs";
 import { el } from "./ui.mjs";
 
 const KIND_LABEL = { wording: "Wording only", evidence: "Makes evidence explicit", proposal: "New requirement — review" };
@@ -67,9 +67,11 @@ export function buildTaskImproveRequest({ requestId, taskId, taskContext, projec
 export function createTaskEnrichPopup({
   taskId, projectTitle, getContext, getRelated, applyFields, isActive,
   openAiSettings = () => {},
+  openPromptSettings = () => {},
   loadSettings = loadAiSettings,
   generateField = improveTaskField,
   generateTask = improveWholeTask,
+  previewPrompt = previewAiPrompt,
 }) {
   const $ = (id) => document.getElementById(id);
   const dialog = $("task-enrich-dialog"), titleNode = $("task-enrich-title");
@@ -85,6 +87,10 @@ export function createTaskEnrichPopup({
   const refineText = $("task-enrich-refine-text"), refineError = $("task-enrich-refine-error");
   const refineClose = $("task-enrich-refine-close"), refineCancel = $("task-enrich-refine-cancel");
   const openSettingsButton = $("task-enrich-open-settings"), regenerateButton = $("task-enrich-regenerate"), applyButton = $("task-enrich-apply");
+  const promptDetails = $("task-enrich-prompt-details"), promptMeta = $("task-enrich-prompt-meta");
+  const promptStatus = $("task-enrich-prompt-status"), promptError = $("task-enrich-prompt-error");
+  const promptSystem = $("task-enrich-prompt-system"), promptUser = $("task-enrich-prompt-user");
+  const promptCopy = $("task-enrich-prompt-copy"), promptSettings = $("task-enrich-prompt-settings");
   const listeners = new AbortController();
   const listen = (node, type, handler) => node.addEventListener(type, handler, { signal: listeners.signal });
 
@@ -97,6 +103,7 @@ export function createTaskEnrichPopup({
   let errorMessage = "", notice = "", state = "idle", applied = false;
   let pendingRefine = null;
   let rowRefs = new Map();
+  let lastPreviewPayload = null, previewResult = null, previewSequence = 0, previewController = null;
 
   const fieldContract = () => projection?.field_contract || [];
   const fieldInfo = (id) => fieldContract().find((item) => item.id === id)
@@ -112,6 +119,80 @@ export function createTaskEnrichPopup({
 
   function updateHeader() {
     titleNode.textContent = mode === "task" ? "AI improve task" : `Improve ${fieldInfo(fieldId).label}`;
+  }
+
+  function currentPreviewPayload() {
+    if (lastPreviewPayload) return lastPreviewPayload;
+    const context = getContext();
+    const requestId = globalThis.crypto.randomUUID();
+    const related = typeof getRelated === "function" ? getRelated() : [];
+    if (mode === "field") {
+      return {
+        kind: "field",
+        request: buildFieldImproveRequest({ requestId, taskId, field: fieldId, taskContext: context, projectTitle, related }),
+      };
+    }
+    return {
+      kind: "task",
+      request: buildTaskImproveRequest({
+        requestId, taskId, taskContext: context, projectTitle, related,
+        targets: [...selectedTargets],
+      }),
+    };
+  }
+
+  function clearPromptPanel() {
+    previewSequence += 1;
+    previewController?.abort();
+    previewController = null;
+    previewResult = null;
+    if (promptDetails) promptDetails.open = false;
+    if (promptSystem) promptSystem.textContent = "";
+    if (promptUser) promptUser.textContent = "";
+    if (promptMeta) promptMeta.textContent = "";
+    if (promptStatus) promptStatus.textContent = "";
+    if (promptError) { promptError.textContent = ""; promptError.hidden = true; }
+    if (promptCopy) promptCopy.disabled = true;
+  }
+
+  async function loadPromptPreview() {
+    if (disposed || !dialog.open || !promptDetails?.open) return;
+    const active = ++previewSequence;
+    const payload = currentPreviewPayload();
+    previewController = new AbortController();
+    previewResult = null;
+    promptError.textContent = "";
+    promptError.hidden = true;
+    promptMeta.textContent = "";
+    promptSystem.textContent = "";
+    promptUser.textContent = "";
+    promptCopy.disabled = true;
+    promptStatus.textContent = "Loading prompt…";
+    try {
+      const response = await previewPrompt(payload.kind, payload.request, { signal: previewController.signal });
+      if (disposed || active !== previewSequence || !promptDetails.open) return;
+      previewResult = response;
+      promptSystem.textContent = String(response.system_prompt ?? "");
+      promptUser.textContent = String(response.user_prompt ?? "");
+      const endpoint = response.endpoint;
+      const endpointText = endpoint
+        ? `${endpoint.protocol} · ${endpoint.model} · ${endpoint.base_url}`
+        : "No endpoint configured";
+      promptMeta.textContent = `Prompt ${response.prompt_version} · revision ${response.prompt_revision} · ${endpointText}`;
+      promptStatus.textContent = `Editable config: ${response.prompt_path || "prompts/task-ai-enrichment.json"}`;
+      promptCopy.disabled = false;
+    } catch (error) {
+      if (disposed || active !== previewSequence) return;
+      previewResult = null;
+      promptStatus.textContent = "";
+      promptError.textContent = error?.message || String(error);
+      promptError.hidden = false;
+    }
+  }
+
+  function refreshPromptPreview() {
+    lastPreviewPayload = null;
+    if (promptDetails?.open) loadPromptPreview();
   }
 
   function renderFooter() {
@@ -201,6 +282,7 @@ export function createTaskEnrichPopup({
         if (checkbox.checked) selectedTargets.add(item.id); else selectedTargets.delete(item.id);
         if (legend) legend.textContent = `Fields to improve (${selectedTargets.size} selected)`;
         if (hasResult) notice = "Field selection changed. Click Regenerate to update suggestions.";
+        refreshPromptPreview();
         renderFooter();
       });
       targetGrid.append(el("label", { class: "checkbox-field" }, [checkbox, el("span", {}, [item.label])]));
@@ -262,10 +344,12 @@ export function createTaskEnrichPopup({
     rows = []; questions = []; warnings = [];
     errorMessage = ""; notice = ""; applied = false; pendingRefine = null;
     rowRefs = new Map();
+    lastPreviewPayload = null;
     rowsHost.replaceChildren();
     questionsHost.replaceChildren();
     summaryHost.replaceChildren();
     afterInput.value = "";
+    clearPromptPanel();
     if (refineDialog.open) refineDialog.close();
   }
 
@@ -294,6 +378,7 @@ export function createTaskEnrichPopup({
           ? rows.filter((row) => selectedTargets.has(row.change.field)).map((row) => ({ field: row.change.field, before: row.change.before, after: row.after, reason: row.change.reason, kind: row.change.kind }))
           : [],
       });
+    lastPreviewPayload = { kind: mode, request: structuredClone(payload) };
     requestController = new AbortController();
     const active = ++sequence;
     busy = true; state = "generating"; errorMessage = ""; notice = "";
@@ -337,6 +422,7 @@ export function createTaskEnrichPopup({
       if (!disposed && active === sequence) {
         busy = false; requestController = null;
         render();
+        if (promptDetails?.open) loadPromptPreview();
       }
     }
   }
@@ -402,6 +488,7 @@ export function createTaskEnrichPopup({
         reason: row.change.reason, kind: row.change.kind,
       }],
     });
+    lastPreviewPayload = { kind: "task", request: structuredClone(payload) };
     requestController = new AbortController();
     const active = ++sequence;
     busy = true; state = "generating"; errorMessage = ""; notice = "";
@@ -433,6 +520,7 @@ export function createTaskEnrichPopup({
         busy = false; requestController = null;
         renderRows();
         render();
+        if (promptDetails?.open) loadPromptPreview();
       }
     }
   }
@@ -539,6 +627,21 @@ export function createTaskEnrichPopup({
   listen(closeButton, "click", close);
   listen(doneButton, "click", close);
   listen(openSettingsButton, "click", () => openAiSettings());
+  listen(promptDetails, "toggle", () => {
+    if (promptDetails.open) loadPromptPreview();
+    else { previewSequence += 1; previewController?.abort(); previewController = null; }
+  });
+  listen(promptCopy, "click", async () => {
+    if (!previewResult) return;
+    const text = `=== System prompt ===\n${previewResult.system_prompt}\n\n=== User prompt ===\n${previewResult.user_prompt}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      promptStatus.textContent = "Prompt copied.";
+    } catch {
+      promptStatus.textContent = "Copy failed; select the prompt text manually.";
+    }
+  });
+  listen(promptSettings, "click", () => openPromptSettings());
   listen(regenerateButton, "click", () => {
     if (mode === "field") {
       const item = fieldInfo(fieldId);
@@ -588,6 +691,7 @@ export function createTaskEnrichPopup({
   function dispose() {
     disposed = true;
     sequence += 1;
+    previewSequence += 1;
     requestController?.abort();
     requestController = null;
     busy = false; applying = false;

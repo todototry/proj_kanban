@@ -1000,3 +1000,25 @@ dialog.dispatch-dialog .dialog-header .field-hint { margin: 2px 0 0; }/* Task AI
   .ai-alias-row { grid-template-columns: 1fr; }
   .ai-alias-editor { grid-template-columns: 1fr; }
 }
+
+/* AI prompt visibility and git-tracked prompt settings */
+.ai-prompt-details { border: 1px solid #d7e3d1; border-radius: 8px; background: #fafaf8; padding: 5px 8px; font-size: 12px; }
+.ai-prompt-details summary { cursor: pointer; color: var(--accent-dark); font-weight: 550; }
+.ai-prompt-panel { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; min-width: 0; }
+.ai-prompt-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ai-prompt-block { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ai-prompt-pre { margin: 0; padding: 7px 8px; max-height: 170px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: #333; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-prompt-settings-link { padding: 9px 11px; border: 1px solid #d7e3d1; border-radius: 9px; background: #f8fbf6; }
+.ai-prompt-settings-link p { margin: 0; }
+.ai-prompts-dialog { width: min(720px, calc(100vw - 32px)); max-width: 720px; max-height: min(88dvh, calc(100dvh - 32px)); }
+.ai-prompts-dialog .dialog-shell { max-height: min(88dvh, calc(100dvh - 32px)); }
+.ai-prompts-body { gap: 12px; }
+.ai-prompts-body h3 { margin: 0; font-size: 13px; }
+.ai-prompts-body label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 500; }
+.ai-prompts-body textarea { font: inherit; font-size: 12px; line-height: 1.45; padding: 7px 8px; border: 1px solid var(--line, #d4d4d8); border-radius: 6px; width: 100%; box-sizing: border-box; resize: vertical; }
+.ai-prompt-locked { padding: 8px 10px; border: 1px solid #d7e3d1; border-radius: 9px; background: #f8fbf6; }
+.ai-prompt-locked ul { margin: 4px 0 0 17px; padding: 0; font-size: 11px; color: var(--muted); }
+.ai-prompts-field-section { border: 1px solid #d9d9d4; border-radius: 9px; padding: 10px 11px; background: #fafaf8; display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 680px) {
+  .ai-prompts-dialog { width: calc(100vw - 20px); }
+}

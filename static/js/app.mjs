@@ -16,6 +16,7 @@ import { createSubtaskMove } from "./subtask-move.mjs";
 import { createProjectSettings } from "./project-settings.mjs";
 import { createDispatch } from "./dispatch.mjs";
 import { createAiSettings } from "./ai-settings.mjs";
+import { createAiPromptSettings } from "./ai-prompts.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -69,9 +70,10 @@ const board = createBoard({ board: $("board"), todayList: $("today-list"), today
 }, onSubtask: (id) => openCreate("task", { parentId: id }), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onBandwidth: (id) => safe(() => openToday(id, { edit: true })), onMove: openMove, onDragStart: () => { folded = false; applyFold(); }, onAdd: (status) => status ? openCreate("task") : openCreate("project"), onError: notify });
 let detail;
 const aiSettings = createAiSettings({ onChange: () => detail?.refreshAi?.() });
+const aiPromptSettings = createAiPromptSettings({ onChange: () => { detail?.refreshAi?.(); } });
 detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
   currentId = projectId; view = "gantt"; remember("proj_kanban_view", view); render(); gantt.openMilestone(milestoneId);
-}), onManageStakeholders: (projectId) => catalogs.open(projectId, "stakeholders"), onManageMeetings: (projectId) => catalogs.open(projectId, "scenes"), onOpenAiSettings: () => aiSettings.open() });
+}), onManageStakeholders: (projectId) => catalogs.open(projectId, "stakeholders"), onManageMeetings: (projectId) => catalogs.open(projectId, "scenes"), onOpenAiSettings: () => aiSettings.open(), onOpenPromptSettings: () => aiPromptSettings.open() });
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
 const catalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 const projectSettings = createProjectSettings({ store });
@@ -549,6 +551,7 @@ $("open-settings").replaceChildren(icon("settings"));
 $("open-settings").addEventListener("click", openSettings);
 $("open-ai-settings").addEventListener("click", () => aiSettings.open());
 $("ai-settings-button").addEventListener("click", () => { const dialog = $("settings-dialog"); if (dialog.open) dialog.close(); aiSettings.open(); });
+$("ai-prompt-settings-button").addEventListener("click", () => { const dialog = $("ai-settings-dialog"); if (dialog.open) dialog.close(); aiPromptSettings.open(); });
 $("project-menu-button").replaceChildren(icon("more"));
 $("project-menu-button").addEventListener("click", (event) => menu.open(event.currentTarget, [
   { label: "Project settings", icon: "settings", run: () => projectSettings.open(currentId), onError: notify },

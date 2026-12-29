@@ -138,6 +138,22 @@
         <p id="task-enrich-status" class="field-hint" role="status" aria-live="polite"></p>
         <p id="task-enrich-error" class="form-error" role="alert" hidden></p>
         <div id="task-enrich-setup" class="ai-setup" hidden><p id="task-enrich-setup-text" class="field-hint"></p></div>
+        <details id="task-enrich-prompt-details" class="ai-prompt-details">
+          <summary>View prompt</summary>
+          <div class="ai-prompt-panel">
+            <div class="ai-prompt-toolbar">
+              <span id="task-enrich-prompt-meta" class="field-hint"></span>
+              <div class="ai-row-actions">
+                <button id="task-enrich-prompt-copy" class="button quiet" type="button" disabled>Copy</button>
+                <button id="task-enrich-prompt-settings" class="button quiet" type="button">Prompt settings…</button>
+              </div>
+            </div>
+            <p id="task-enrich-prompt-status" class="field-hint" role="status" aria-live="polite"></p>
+            <p id="task-enrich-prompt-error" class="form-error" role="alert" hidden></p>
+            <div class="ai-prompt-block"><span class="field-hint">System prompt</span><pre id="task-enrich-prompt-system" class="ai-prompt-pre"></pre></div>
+            <div class="ai-prompt-block"><span class="field-hint">User prompt</span><pre id="task-enrich-prompt-user" class="ai-prompt-pre"></pre></div>
+          </div>
+        </details>
         <div id="task-enrich-questions" class="ai-questions" hidden></div>
         <fieldset id="task-enrich-targets" class="ai-target-fieldset" hidden><legend>Fields to improve</legend><div id="task-enrich-target-grid" class="ai-target-grid"></div></fieldset>
         <div id="task-enrich-preview" class="ai-preview" hidden>
@@ -269,10 +285,37 @@
         </section>
         <p id="ai-auth-status" class="field-hint"></p>
         <p id="ai-test-status" class="field-hint" role="status" aria-live="polite"></p>
+        <section class="ai-prompt-settings-link" aria-labelledby="ai-prompt-settings-link-title">
+          <div class="ai-section-head"><h3 id="ai-prompt-settings-link-title">Prompt settings</h3><button id="ai-prompt-settings-button" class="button secondary" type="button">Prompt settings…</button></div>
+          <p class="field-hint">Editable task-enrichment instructions and field templates live in a Git-tracked repository file, separate from this private endpoint config.</p>
+        </section>
         <section class="ai-settings-privacy"><h3>Privacy and limits</h3><p class="field-hint">Generating sends the current unsaved task draft, selected target fields, bounded parent/direct-child summaries and optional guidance. It never sends history, unrelated tasks, repository content, stakeholder directories or AI credentials. A loopback proxy may forward requests to a remote supplier, which may incur cost. Closing the task detail cancels the client request; upstream cancellation is best effort. Prompt and output bodies are not logged by this board.</p></section>
         <p id="ai-settings-error" class="form-error" role="alert" hidden></p>
       </div>
       <footer class="dialog-actions"><button class="button secondary" type="button" data-ai-settings-close>Close</button><button class="button primary" type="submit">Save AI settings</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="ai-prompts-dialog" class="ai-prompts-dialog" aria-labelledby="ai-prompts-title">
+    <form id="ai-prompts-form" class="dialog-shell">
+      <header class="dialog-header"><div><h2 id="ai-prompts-title">Prompt settings</h2><p class="field-hint">Git-tracked instructions for task enrichment.</p></div><button class="icon-button" type="button" data-ai-prompts-close aria-label="Close prompt settings">×</button></header>
+      <div class="dialog-body ai-prompts-body">
+        <p class="dialog-note">Editable prompt config lives in <code id="ai-prompts-path">prompts/task-ai-enrichment.json</code>. Saving updates the file in your Git working tree only; review and commit it yourself.</p>
+        <section class="ai-prompt-locked" aria-labelledby="ai-prompts-locked-title">
+          <h3 id="ai-prompts-locked-title">Locked rules (code-owned)</h3>
+          <ul id="ai-prompts-locked"></ul>
+        </section>
+        <label>Global instructions<textarea id="ai-prompts-global" rows="4" maxlength="4000" placeholder="e.g. Prefer concrete evidence and shorter sentences."></textarea><span class="field-hint">Appended to every task-enrichment prompt. It can refine wording and emphasis but cannot override locked rules or the output schema.</span></label>
+        <section class="ai-prompts-field-section" aria-labelledby="ai-prompts-field-title">
+          <div class="ai-section-head"><h3 id="ai-prompts-field-title">Field-specific instructions</h3><button id="ai-prompts-field-reset" class="button quiet" type="button">Clear field</button></div>
+          <label>Field<select id="ai-prompts-field" class="ai-input"></select></label>
+          <label>Field instructions<textarea id="ai-prompts-field-instructions" rows="3" maxlength="4000" placeholder="Optional instructions for this field only."></textarea></label>
+          <label id="ai-prompts-template-label">Field format template<textarea id="ai-prompts-field-template" rows="3" maxlength="4000"></textarea><span id="ai-prompts-template-hint" class="field-hint"></span></label>
+        </section>
+        <p id="ai-prompts-status" class="field-hint" role="status" aria-live="polite"></p>
+        <p id="ai-prompts-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-actions"><button class="button secondary" type="button" data-ai-prompts-close>Close</button><button class="button primary" type="submit">Save prompt settings</button></footer>
     </form>
   </dialog>
 
