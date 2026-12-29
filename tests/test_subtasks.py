@@ -139,6 +139,17 @@ class SubtaskTests(unittest.TestCase):
         child = result["projects"][0]["tasks"][-1]
         self.assertEqual((child["status"], child["progress"]), ("blocked", 0))
 
+    def test_new_child_inherits_parent_alias_unless_it_sets_its_own(self):
+        parent = next(item for item in self.data["projects"][0]["tasks"] if item["id"] == "parent")
+        parent["alias"] = "task/parent-feature"
+        self.write()
+        result = main.create_task(main.TaskIn(project_id="project", title="Child", parent_id="parent"))
+        child = result["projects"][0]["tasks"][-1]
+        self.assertEqual(child["alias"], "task/parent-feature")
+        result = main.create_task(main.TaskIn(project_id="project", title="Named child", parent_id="parent", alias="task/child-feature"))
+        named = result["projects"][0]["tasks"][-1]
+        self.assertEqual(named["alias"], "task/child-feature")
+
     def test_new_child_uses_latest_parent_status_without_later_sync(self):
         main.patch_task("parent", main.TaskPatch(status="blocked"))
         result = main.create_task(main.TaskIn(project_id="project", title="Child", parent_id="parent"))

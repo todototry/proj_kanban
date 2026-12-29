@@ -2484,6 +2484,7 @@ def create_task(body: TaskIn) -> dict:
         links = [item.model_dump() for item in body.stakeholders]
         validate_collaboration(project, links, body.scene_ids)
         parent_id = body.parent_id
+        parent = None
         if parent_id:
             parent = require_level_one(project["tasks"], parent_id)
             if parent.get("status") not in ("defining", "in_progress", "blocked", "delivering"):
@@ -2494,9 +2495,10 @@ def create_task(body: TaskIn) -> dict:
         else:
             status = body.status
             ensure_archive(None, status)
+        alias = body.alias or (parent.get("alias", "") if parent else "")
         append_new_task(
             data, project,
-            title=body.title, description=body.description, alias=body.alias, status=status,
+            title=body.title, description=body.description, alias=alias, status=status,
             attention_action=body.attention_action, stress_score=body.stress_score,
             attention_note=body.attention_note, priority=body.priority, progress=body.progress,
             parent_id=parent_id, estimate_hours=body.estimate_hours, started_at=body.started_at,
@@ -2542,11 +2544,12 @@ def create_subtasks(parent_id: str, body: SubtasksCreate) -> dict:
         if parent.get("status") not in ("defining", "in_progress", "blocked", "delivering"):
             raise HTTPException(status_code=400, detail="Subtasks can be created in Defining, In progress, Blocked or Delivering")
         status = parent["status"]
+        alias = parent.get("alias", "")
         ensure_archive(None, status)
         for draft in body.subtasks:
             append_new_task(
                 data, project,
-                title=draft.title, description=draft.description, status=status,
+                title=draft.title, description=draft.description, alias=alias, status=status,
                 parent_id=parent_id, checks=draft.checks,
             )
 

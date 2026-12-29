@@ -186,6 +186,9 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
         payload = self.payload_from_prompt(llm.calls[0])
         self.assertIsNone(payload["shadow_comment"])
         self.assertIn("concise, specific, actionable task title", llm.calls[0]["system"])
+        self.assertIn("at most 240 characters", llm.calls[0]["system"])
+        self.assertEqual(payload["concise_target_characters"], task_enrichment.CONCISE_FIELD_TARGET)
+        self.assertEqual(payload["concise_max_characters"], task_enrichment.CONCISE_FIELD_MAX)
 
     async def test_contract_excludes_choice_date_and_non_text_fields(self):
         for stage in task_enrichment.STAGES:
@@ -209,6 +212,7 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
             {"value": 42},
             {"value": "   "},
             {"value": "x" * 201},
+            {"value": "x" * 321},
             {"value": "x" * 4001},
             "not an object",
         ]
@@ -219,6 +223,29 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(AiError) as caught:
                     await task_enrichment.EnrichmentService(client=FakeLlm(output)).improve(raw)
                 self.assertEqual(caught.exception.code, "invalid_output")
+
+    async def test_concise_maximum_accepts_320_and_rejects_321_for_long_form_fields(self):
+        accepted = "x" * task_enrichment.CONCISE_FIELD_MAX
+        response = await task_enrichment.EnrichmentService(client=FakeLlm({"value": accepted})).improve(self.request(field="checks.criteria"))
+        self.assertEqual(len(response["after"]), 320)
+        too_long = "x" * (task_enrichment.CONCISE_FIELD_MAX + 1)
+        with self.assertRaises(AiError) as caught:
+            await task_enrichment.EnrichmentService(client=FakeLlm({"value": too_long})).improve(self.request(field="checks.criteria"))
+        self.assertEqual(caught.exception.code, "invalid_output")
+        self.assertIn("320", caught.exception.message)
+        raw = self.task_request()
+        accepted_task = {
+            "summary": "S" * 300,
+            "changes": [
+                {"field": "checks.criteria", "after": accepted, "reason": "r", "kind": "wording"},
+                {"field": "checks.scope", "after": too_long, "reason": "r", "kind": "wording"},
+            ],
+            "questions": [],
+        }
+        task_response = await task_enrichment.EnrichmentService(client=FakeLlm(accepted_task)).improve_task(raw)
+        self.assertLessEqual(len(task_response["summary"]), task_enrichment.SUBTASK_PLAN_SUMMARY_MAX)
+        self.assertEqual([item["field"] for item in task_response["changes"]], ["checks.criteria"])
+        self.assertEqual(len(task_response["changes"][0]["after"]), 320)
 
     async def test_field_output_can_include_questions_but_no_review_metadata(self):
         llm = FakeLlm({"value": "When an owner is in review, they need an export, but options are unclear, resulting in delays.", "questions": ["Who accepts the export?", "What comparison is required?"]})
@@ -556,26 +583,36 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
             await LlmClient(FakeTransport([oversized])).complete_json_text(self.profile, "s", "u", timeout=5.0)
         self.assertEqual(caught.exception.code, "invalid_output")
 
-    async def test_timeout_and_busy_are_distinct_and_never_queue(self):
-        class SlowTransport:
-            def __init__(self):
-                self.started = asyncio.Event()
-                self.release = asyncio.Event()
+    async def test_timeout_and_concurrency_limit_are_distinct_and_never_queue(self):
+        started_count = 0
+        all_started = asyncio.Event()
+        release = asyncio.Event()
 
+        class SlowTransport:
             async def post(self, url, headers, payload, *, timeout):
-                self.started.set()
-                await self.release.wait()
+                nonlocal started_count
+                started_count += 1
+                if started_count >= 5:
+                    all_started.set()
+                await release.wait()
                 return TransportResponse(200, json.dumps(anthropic_envelope('{"value":"Improved"}')).encode())
 
-        slow = SlowTransport()
-        client = LlmClient(slow)
-        first = asyncio.create_task(client.complete_json_text(self.profile, "s", "u", timeout=2.0))
-        await slow.started.wait()
+        client = LlmClient(SlowTransport())
+        self.assertEqual(client.max_concurrency, 5)
+        tasks = [asyncio.create_task(client.complete_json_text(self.profile, "s", "u", timeout=2.0)) for _ in range(5)]
+        await asyncio.wait_for(all_started.wait(), timeout=2.0)
+        self.assertEqual(client.active_requests, 5)
         with self.assertRaises(AiError) as caught:
             await client.complete_json_text(self.profile, "s", "u", timeout=2.0)
         self.assertEqual(caught.exception.code, "busy")
-        slow.release.set()
-        await first
+        self.assertEqual(started_count, 5, "The rejected request never reaches the transport")
+        release.set()
+        results = await asyncio.gather(*tasks)
+        self.assertEqual([result["value"] for result in results], ["Improved"] * 5)
+        self.assertEqual(client.active_requests, 0)
+        followup = await client.complete_json_text(self.profile, "s", "u", timeout=2.0)
+        self.assertEqual(followup["value"], "Improved")
+        self.assertEqual(client.active_requests, 0)
 
         class SleepTransport:
             async def post(self, url, headers, payload, *, timeout):
@@ -584,6 +621,35 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(AiError) as caught:
             await LlmClient(SleepTransport()).complete_json_text(self.profile, "s", "u", timeout=0.01)
         self.assertEqual(caught.exception.code, "timeout")
+
+    async def test_background_alias_uses_a_separate_lane_from_user_requests(self):
+        alias_started = asyncio.Event()
+        release_alias = asyncio.Event()
+
+        class LaneTransport:
+            async def post(self, url, headers, payload, *, timeout):
+                if "branch/worktree alias" in json.dumps(payload):
+                    alias_started.set()
+                    await release_alias.wait()
+                    return TransportResponse(200, json.dumps(anthropic_envelope('{"alias":"task/demo"}')).encode())
+                return TransportResponse(200, json.dumps(anthropic_envelope('{"value":"Improved"}')).encode())
+
+        service = task_enrichment.EnrichmentService(client=LlmClient(LaneTransport()))
+        alias_task = asyncio.create_task(service.generate_alias({
+            "schema_version": 1, "request_id": "alias-lane", "task_id": "task-1", "title": "Demo",
+        }))
+        await asyncio.wait_for(alias_started.wait(), timeout=2.0)
+        self.assertEqual(service.client.active_requests, 0, "Background alias does not hold a user request slot")
+        self.assertEqual(service.alias_client.active_requests, 1)
+        improved = await asyncio.gather(*[
+            service.improve(self.request(field="checks.criteria")) for _ in range(5)
+        ])
+        self.assertEqual([item["after"] for item in improved], ["Improved"] * 5)
+        release_alias.set()
+        alias = await alias_task
+        self.assertEqual(alias["alias"], "task/demo")
+        self.assertEqual(service.client.active_requests, 0)
+        self.assertEqual(service.alias_client.active_requests, 0)
 
     async def test_synthetic_test_records_metadata_only_for_the_saved_endpoint(self):
         llm = FakeLlm({"status": "ok"})

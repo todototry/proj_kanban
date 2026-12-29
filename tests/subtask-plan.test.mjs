@@ -78,11 +78,48 @@ test("normalize needs_definition keeps gaps and discards subtasks, and validates
     subtasks: [{ title: "Dropped" }],
   }, { requestId: "req-3", taskId: "task-3" });
   assert.equal(normalized.status, "needs_definition");
-  assert.deepEqual(normalized.gaps, [{ field: "checks.scope", note: "Name exclusions." }]);
+  assert.deepEqual(normalized.gaps, [{ field: "checks.scope", note: "Name exclusions.", question: "", draft: "" }]);
   assert.deepEqual(normalized.subtasks, []);
   assert.throws(() => normalizeSubtaskPlanResponse({ request_id: "other", task_id: "task-3", status: "ready" }, { requestId: "req-3", taskId: "task-3" }), /did not match/);
   assert.throws(() => normalizeSubtaskPlanResponse({ request_id: "req-3", task_id: "other", status: "ready" }, { requestId: "req-3", taskId: "task-3" }), /did not match/);
   assert.throws(() => normalizeSubtaskPlanResponse({ request_id: "req-3", task_id: "task-3", status: "maybe" }, { requestId: "req-3", taskId: "task-3" }), /unexpected subtask plan/);
+});
+
+test("normalize enforces hard information budgets and keeps gap question/draft", () => {
+  const fields = SUBTASK_DEFINITION_FIELDS;
+  const gaps = fields.map((field) => ({
+    field,
+    note: "N".repeat(400),
+    question: "Q".repeat(300),
+    draft: "D".repeat(500),
+  }));
+  const normalized = normalizeSubtaskPlanResponse({
+    schema_version: 1, request_id: "req-4", task_id: "task-4", status: "needs_definition",
+    summary: "S".repeat(400),
+    gaps: [...gaps, { field: fields[0], note: "duplicate dropped" }],
+    questions: Array.from({ length: 9 }, (_, index) => `Question ${index}`),
+    warnings: [],
+  }, { requestId: "req-4", taskId: "task-4" });
+  assert.equal(normalized.summary.length, 160);
+  const sentence = normalizeSubtaskPlanResponse({
+    schema_version: 1, request_id: "req-s", task_id: "task-s", status: "needs_definition",
+    summary: "First sentence. Second sentence.", gaps: [{ field: "checks.scope", note: "N" }], questions: [], warnings: [],
+  }, { requestId: "req-s", taskId: "task-s" });
+  assert.equal(sentence.summary, "First sentence.");
+  assert.equal(normalized.gaps.length, 8);
+  assert.equal(normalized.questions.length, 3);
+  assert.ok(normalized.gaps.every((gap) => gap.note.length <= 240 && gap.question.length <= 160));
+  assert.equal(normalized.gaps[0].draft.length, 200);
+  assert.equal(normalized.gaps[1].draft.length, 240);
+
+  const ready = normalizeSubtaskPlanResponse({
+    schema_version: 1, request_id: "req-5", task_id: "task-5", status: "ready",
+    summary: "Steps.",
+    subtasks: Array.from({ length: 9 }, (_, index) => ({ title: `Step ${index + 1}`, description: "D", rationale: "R".repeat(400), checks: {} })),
+    warnings: [],
+  }, { requestId: "req-5", taskId: "task-5" });
+  assert.equal(ready.subtasks.length, 6);
+  assert.equal(ready.subtasks[0].rationale.length, 240);
 });
 
 test("context snapshot key changes when definition or status changes and ignores check order", () => {
