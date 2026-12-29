@@ -689,6 +689,7 @@ def options_for_task(state, local_config, directory, task_id, runner):
     return {
         "task": {"id": task["id"], "title": task.get("title", ""), "status": task.get("status"),
                  "project_id": project["id"], "project_name": project.get("name", project["id"])},
+        "in_today": task_id in today_entries(project),
         "readiness": readiness_by_phase,
         "recommended_phase": recommended_mode,
         "recommended_mode": recommended_mode,
@@ -712,6 +713,8 @@ def options_for_task(state, local_config, directory, task_id, runner):
 
 def prepare_plan(state, local_config, directory, task_id, request, runner):
     project, task = find_task(state, task_id)
+    if task_id not in today_entries(project):
+        raise Refusal("Move this task to Today Focus before launching an agent")
     config = effective_config(state, local_config)
     context = task_context(state, project["id"], task_id)
     workflow = workflow_or_refusal()
@@ -826,7 +829,10 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
     if not isinstance(plan, dict) or envelope.get("hash") != digest(plan) or plan.get("id") != plan_id:
         raise Refusal("Prepared plan was modified; prepare again")
     config = effective_config(state, local_config)
-    if plan.get("config_hash") != digest(config) or plan.get("context_hash") != digest(task_context(state, plan["project_id"], plan["task_id"])):
+    current_context = task_context(state, plan["project_id"], plan["task_id"])
+    if plan.get("source") == "board" and not current_context.get("today"):
+        raise Refusal("Move this task to Today Focus before launching an agent")
+    if plan.get("config_hash") != digest(config) or plan.get("context_hash") != digest(current_context):
         raise Refusal("Approved plan is stale; prepare and approve a new plan")
     context = plan["context"]
     workflow = None

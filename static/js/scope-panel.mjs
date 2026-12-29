@@ -11,7 +11,7 @@ const ALIGNMENT_PROMPTS = [
 const ALIGNMENT_TEMPLATE = "Goal-changed: \nCost-changed: \nConsensus-aligned: \nNext Actions: ";
 
 /** Optional reflection; drafts use the same serialized task save as every other field. */
-export function createScopePanel({ task, onOperation, onHistoryOpen = async () => true, onLoadHistory = null }) {
+export function createScopePanel({ task, onOperation, onRecorded = () => {}, onHistoryOpen = async () => true, onLoadHistory = null }) {
   let currentTask = task, expanded = false, operating = false;
   let loadedRows = null;
   const input = el("textarea", { name: "agreement_note", rows: 7, maxlength: 4000,
@@ -70,6 +70,7 @@ export function createScopePanel({ task, onOperation, onHistoryOpen = async () =
     try {
       await onOperation(getNote());
       input.value = "";
+      onRecorded();
       showPanel(false);
       refresh(currentTask);
       historyButton.focus();

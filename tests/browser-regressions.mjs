@@ -288,6 +288,30 @@ test("Selected communication tags and task choices have a dark fill, white text 
     assert(!getComputedStyle(unselected, "::before").content.includes("✓"), "Unselected tags have no checkmark");
   } finally { host.remove(); }
 });
+test("Board cards expose existing agent runs while launch controls stay in Today", () => {
+  const run = { id: "run-visible", state: "launched", live_state: "working", runCount: 2, worktree_path: "/tmp/agent-worktree" };
+  const task = { id: "agent-visible", title: "Agent visible", status: "in_progress" };
+  const boardWithRun = cardView(task, { rules, agentRun: run });
+  const boardWithoutRun = cardView(task, { rules });
+  const todayWithRun = cardView(task, { rules, today: true, agentRun: run });
+  const todayWithoutRun = cardView(task, { rules, today: true });
+  const history = boardWithRun.querySelector('[data-action="agent"]');
+  assert(history, "Board card shows an existing agent run entry outside Today");
+  equal(history.textContent, "Agent working · 2 runs");
+  assert(history.title.includes(run.worktree_path), "History entry opens the recorded worktree");
+  assert(!boardWithRun.querySelector('[data-action="agent-new"]'), "Board card never starts another run");
+  assert(!boardWithoutRun.querySelector('[data-action="agent"], [data-action="agent-new"]'), "Board card without history has no launch entry");
+  equal(todayWithoutRun.querySelector('[data-action="agent"]').textContent, "Launch agent");
+  assert(!todayWithoutRun.querySelector('[data-action="agent-new"]'), "Today needs history before showing a repeat-run shortcut");
+  assert(todayWithRun.querySelector('[data-action="agent-new"]'), "Today keeps the new-run shortcut");
+  const host = el("div"), today = el("div"), panel = el("section");
+  panel.append(today);
+  const local = createBoard({ board: host, todayList: today, todayPanel: panel, onOpen() {}, onMenu() {}, onDrop() {}, onAdd() {}, onError() {}, runFor: (id) => id === "agent-visible" ? run : null });
+  local.render({ project: { id: "agent-wiring", tasks: [task, { ...task, id: "b", title: "No agent run" }], plate: { closed: false, entries: [{ task_id: "agent-visible", active: true }] } }, rules, filters: {}, showBacklog: false, showArchived: false, mobileStatus: "in_progress" });
+  assert(host.querySelector('.card[data-task-id="agent-visible"][data-source="board"] [data-action="agent"]'), "Board wiring passes existing runs to ordinary cards");
+  assert(!host.querySelector('.card[data-task-id="b"][data-source="board"] [data-action="agent"]'), "Ordinary cards without runs stay clean");
+  assert(today.querySelector('.card[data-task-id="agent-visible"][data-source="today"] [data-action="agent-new"]'), "Today wiring keeps the launch shortcut");
+});
 test("Attention note sits below attention and due date and truncates to one line", () => {
   const next = structuredClone(initial);
   const note = "Confirm the next action with the team.\n" + "Follow up on the dependency. ".repeat(30);

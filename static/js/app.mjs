@@ -355,7 +355,7 @@ function openTaskMenu(id, anchor) {
   const run = typeof dispatch === "undefined" ? null : dispatch?.watch(id);
   const items = [item("Open details", "edit", () => detail.open(id))];
   if (run) items.push(item(run.runCount > 1 ? `View agent runs (${run.runCount})` : "View agent run", "spark", () => { if (typeof dispatch !== "undefined") return dispatch.openRun(run.id); }));
-  items.push(item(run ? "Launch another agent run…" : "Launch agent…", "spark", () => { if (typeof dispatch !== "undefined") return dispatch.openLaunch(id); }));
+  if (planned) items.push(item(run ? "Launch another agent run…" : "Launch agent…", "spark", () => { if (typeof dispatch !== "undefined") return dispatch.openLaunch(id); }));
   if (task.status !== "archived") items.push(item(planned ? "Remove from today" : "Add to today", "sun", () => planned ? removeToday(id) : openToday(id)));
   if (planned) items.push(item("Adjust bandwidth", "edit", () => openToday(id, { edit: true })));
   items.push({ separator: true }, { caption: "Next steps" });

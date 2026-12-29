@@ -73,6 +73,16 @@ export function createSaveSession({ initial, persist, onStatus = () => {}, idleM
       if (autosave && keyOf(draft) !== persistedKey) timer = schedule(() => { timer = null; save().catch(() => {}); }, idleMs);
     },
     save,
+    /** Sync the baseline after an awaited direct server mutation such as /agreement. */
+    markSaved(next) {
+      cancel(timer); timer = null;
+      draft = clone(next);
+      origin = clone(next);
+      persistedKey = keyOf(draft);
+      lastError = null;
+      attemptKey = attemptId = null;
+      status();
+    },
     dispose() { disposed = true; cancel(timer); timer = null; },
   };
 }
@@ -368,7 +378,8 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     agreement.append(agreementHeader, el("div", { class: "agreement-fields check-rows" }, agreementEditors));
     let alignmentAttemptKey = null, alignmentAttemptId = null;
     scopePanel = createScopePanel({ task, readAgreement: () => readForm().checks, onHistoryOpen: commit,
-      onLoadHistory: store.history ? () => store.history({ entity_type: "task", entity_id: id }) : null, onOperation: async (note) => {
+      onLoadHistory: store.history ? () => store.history({ entity_type: "task", entity_id: id }) : null,
+      onRecorded: () => session?.markSaved(readForm()), onOperation: async (note) => {
       if (aiApplying) throw new Error("Wait for the AI apply to finish before recording alignment.");
       decidingScope = true;
       form.inert = true;

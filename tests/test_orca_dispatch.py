@@ -163,6 +163,7 @@ class DispatchTests(unittest.TestCase):
     def test_options_are_read_only_and_describe_readiness(self):
         before = copy.deepcopy(main.read_state())
         result = self.options()
+        self.assertTrue(result["in_today"])
         self.assertEqual(result["recommended_mode"], "implement")
         self.assertEqual(result["readiness"]["implement"], [])
         self.assertEqual(result["selected_target"], "repo_one")
@@ -170,6 +171,23 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(result["suggested_name"], "a-scoped-change")
         self.assertEqual(main.read_state(), before)
         self.assertFalse((self.directory / ".kanban-dispatch" / "ledger.json").exists())
+
+    def test_prepare_and_approve_require_task_in_today(self):
+        self.data["projects"][0]["plate"]["entries"] = []
+        self.write()
+        options = self.options()
+        self.assertFalse(options["in_today"])
+        with self.assertRaises(HTTPException) as caught:
+            self.prepare()
+        self.assertIn("Today", caught.exception.detail)
+        self.data["projects"][0]["plate"]["entries"] = [{"id": "e1", "task_id": "t1", "active": True, "bandwidth": 1}]
+        self.write()
+        plan = self.prepare()["plan"]
+        self.data["projects"][0]["plate"]["entries"] = []
+        self.write()
+        with self.assertRaises(HTTPException) as caught:
+            main.dispatch_approve(plan["id"], self.req)
+        self.assertIn("Today", caught.exception.detail)
 
     def test_prepare_is_read_only_until_approve(self):
         before = copy.deepcopy(main.read_state())
@@ -334,6 +352,7 @@ class DispatchTests(unittest.TestCase):
         import shutil
         # Another task using the same alias must not steal the existing worktree.
         self.data["projects"][0]["tasks"].append({**copy.deepcopy(self.data["projects"][0]["tasks"][0]), "id": "t2", "title": "Other", "alias": "task/cps-export-review"})
+        self.data["projects"][0]["plate"]["entries"].append({"id": "e2", "task_id": "t2", "active": True, "bandwidth": 1})
         self.write()
         second = main.dispatch_prepare("t2", main.DispatchPrepare(name="other"), self.req)["plan"]
         self.assertEqual(second["branch"], "task/cps-export-review-t2")
