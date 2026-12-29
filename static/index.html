@@ -134,13 +134,52 @@
 
   <dialog id="task-enrich-dialog" class="ai-enrich-dialog" aria-labelledby="task-enrich-title">
     <div class="dialog-shell">
-      <header class="dialog-header"><div><h2 id="task-enrich-title">AI improve</h2></div><button id="task-enrich-close" class="icon-button" type="button" aria-label="Close AI improve">×</button></header>
+      <header class="dialog-header">
+        <div><h2 id="task-enrich-title">AI improve</h2></div>
+        <div class="ai-header-actions">
+          <div class="menu-wrap ai-enrich-menu-wrap">
+            <button id="task-enrich-menu-button" class="icon-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋯</button>
+            <div id="task-enrich-menu" class="ai-enrich-menu" role="menu" hidden>
+              <button type="button" role="menuitem" data-enrich-action="prompt">View prompt</button>
+              <button type="button" role="menuitem" data-enrich-action="prompt-settings">Prompt settings…</button>
+              <button type="button" role="menuitem" data-enrich-action="ai-settings">AI settings…</button>
+            </div>
+          </div>
+          <button id="task-enrich-close" class="icon-button" type="button" aria-label="Close AI improve">×</button>
+        </div>
+      </header>
+      <div id="task-enrich-status-tabs" class="ai-status-tabs" role="tablist" aria-label="Task status" hidden></div>
       <div class="dialog-body">
         <p id="task-enrich-status" class="field-hint" role="status" aria-live="polite"></p>
         <p id="task-enrich-error" class="form-error" role="alert" hidden></p>
         <div id="task-enrich-setup" class="ai-setup" hidden><p id="task-enrich-setup-text" class="field-hint"></p></div>
-        <details id="task-enrich-prompt-details" class="ai-prompt-details">
-          <summary>View prompt</summary>
+        <section id="task-enrich-screen-review" class="ai-review-screen">
+          <p id="task-enrich-summary" class="ai-main-issue" hidden></p>
+          <details id="task-enrich-questions" class="ai-questions" open hidden>
+            <summary id="task-enrich-questions-summary">Questions for you</summary>
+            <ul id="task-enrich-questions-list"></ul>
+          </details>
+          <div id="task-enrich-review-grid" class="ai-review-grid">
+            <div id="task-enrich-rail" class="ai-field-rail" role="tablist" aria-orientation="vertical" aria-label="Fields"></div>
+            <section id="task-enrich-detail" class="ai-field-detail" aria-live="polite">
+              <div class="ai-detail-head"><strong id="task-enrich-field-label"></strong><span id="task-enrich-kind" class="ai-kind" hidden></span></div>
+              <p id="task-enrich-field-question" class="field-question"></p>
+              <div id="task-enrich-diff" class="ai-diff">
+                <div class="ai-side"><span class="field-hint">Current</span><div id="task-enrich-before" class="ai-before"></div></div>
+                <label class="ai-side"><span class="field-hint">Suggested</span><textarea id="task-enrich-after" rows="4"></textarea></label>
+              </div>
+              <p id="task-enrich-reason" class="field-hint ai-reason" hidden></p>
+              <p id="task-enrich-field-note" class="empty-note" hidden></p>
+              <div class="ai-detail-actions"><button id="task-enrich-regenerate-field" class="button quiet small" type="button" hidden>Regenerate this field</button></div>
+            </section>
+          </div>
+          <p id="task-enrich-warning" class="field-hint ai-previous" hidden></p>
+        </section>
+        <section id="task-enrich-screen-fields" class="ai-secondary-screen" hidden>
+          <p id="task-enrich-fields-note" class="field-hint"></p>
+          <div id="task-enrich-fields-grid" class="ai-scope-grid"></div>
+        </section>
+        <section id="task-enrich-screen-prompt" class="ai-secondary-screen" hidden>
           <div class="ai-prompt-panel">
             <div class="ai-prompt-toolbar">
               <div class="ai-row-actions">
@@ -148,29 +187,32 @@
                 <button id="task-enrich-prompt-settings" class="button quiet" type="button">Prompt settings…</button>
               </div>
             </div>
+            <p id="task-enrich-prompt-revision" class="field-hint"></p>
             <p id="task-enrich-prompt-status" class="field-hint" role="status" aria-live="polite"></p>
             <p id="task-enrich-prompt-error" class="form-error" role="alert" hidden></p>
             <div class="ai-prompt-block"><span class="field-hint">System prompt</span><pre id="task-enrich-prompt-system" class="ai-prompt-pre"></pre></div>
             <div class="ai-prompt-block"><span class="field-hint">User prompt</span><pre id="task-enrich-prompt-user" class="ai-prompt-pre"></pre></div>
           </div>
-        </details>
-        <div id="task-enrich-questions" class="ai-questions" hidden></div>
-        <fieldset id="task-enrich-targets" class="ai-target-fieldset" hidden><legend>Fields to improve</legend><div id="task-enrich-target-grid" class="ai-target-grid"></div></fieldset>
-        <div id="task-enrich-preview" class="ai-preview" hidden>
-          <div id="task-enrich-summary" class="ai-summary" hidden></div>
-          <div id="task-enrich-single" class="ai-diff">
-            <div class="ai-side"><span class="field-hint">Current</span><div id="task-enrich-before" class="ai-before"></div></div>
-            <label class="ai-side"><span class="field-hint">Suggested</span><textarea id="task-enrich-after" rows="4"></textarea></label>
-          </div>
-          <div id="task-enrich-rows" class="ai-change-list" hidden></div>
-          <p id="task-enrich-warning" class="field-hint ai-previous" hidden></p>
-        </div>
+        </section>
       </div>
-      <footer class="dialog-actions">
+      <footer id="task-enrich-footer-review" class="dialog-actions">
+        <button id="task-enrich-fields-button" class="button quiet" type="button" hidden>Fields…</button>
         <button id="task-enrich-open-settings" class="button quiet" type="button" hidden>AI settings…</button>
+        <span class="ai-footer-spacer"></span>
+        <button id="task-enrich-accept-all" class="button secondary" type="button" hidden>Accept all</button>
         <button id="task-enrich-regenerate" class="button secondary" type="button" hidden>Regenerate</button>
         <button id="task-enrich-apply" class="button primary" type="button" hidden>Apply</button>
         <button id="task-enrich-done" class="button secondary" type="button">Close</button>
+      </footer>
+      <footer id="task-enrich-footer-fields" class="dialog-actions" hidden>
+        <button id="task-enrich-fields-back" class="button secondary" type="button">Back</button>
+        <span class="ai-footer-spacer"></span>
+        <button id="task-enrich-fields-reset" class="button quiet" type="button">Reset defaults</button>
+        <button id="task-enrich-fields-regenerate" class="button primary" type="button">Regenerate fields</button>
+      </footer>
+      <footer id="task-enrich-footer-prompt" class="dialog-actions" hidden>
+        <button id="task-enrich-prompt-back" class="button secondary" type="button">Back</button>
+        <span class="ai-footer-spacer"></span>
       </footer>
     </div>
   </dialog>
@@ -336,21 +378,46 @@
       <header class="dialog-header"><div><h2 id="ai-prompts-title">Prompt settings</h2><p class="field-hint">Git-tracked instructions for task enrichment.</p></div><button class="icon-button" type="button" data-ai-prompts-close aria-label="Close prompt settings">×</button></header>
       <div class="dialog-body ai-prompts-body">
         <p class="dialog-note">Editable prompt config lives in <code id="ai-prompts-path">prompts/task-ai-enrichment.json</code>. Saving updates the file in your Git working tree only; review and commit it yourself.</p>
-        <section class="ai-prompt-locked" aria-labelledby="ai-prompts-locked-title">
-          <h3 id="ai-prompts-locked-title">Locked rules (code-owned)</h3>
-          <ul id="ai-prompts-locked"></ul>
+        <div class="ai-ps-tabs" role="tablist" aria-label="Prompt settings sections">
+          <button type="button" class="ai-ps-tab is-selected" role="tab" data-ai-prompts-tab="system" aria-selected="true">System prompt</button>
+          <button type="button" class="ai-ps-tab" role="tab" data-ai-prompts-tab="fields" aria-selected="false">Fields</button>
+          <button type="button" class="ai-ps-tab" role="tab" data-ai-prompts-tab="statuses" aria-selected="false">Status defaults</button>
+        </div>
+        <section id="ai-prompts-panel-system" class="ai-ps-panel" role="tabpanel">
+          <div class="ai-ps-block">
+            <div class="ai-section-head"><label for="ai-prompts-system-task">System prompt · Whole-task review</label><button id="ai-prompts-system-task-reset" class="button quiet small" type="button">Reset to default</button></div>
+            <textarea id="ai-prompts-system-task" class="ai-prompts-system" rows="8" maxlength="12000"></textarea>
+          </div>
+          <div class="ai-ps-block">
+            <div class="ai-section-head"><label for="ai-prompts-system-field">System prompt · Single field</label><button id="ai-prompts-system-field-reset" class="button quiet small" type="button">Reset to default</button></div>
+            <textarea id="ai-prompts-system-field" class="ai-prompts-system" rows="8" maxlength="12000"></textarea>
+          </div>
+          <label>Global instructions (optional)<textarea id="ai-prompts-global" rows="4" maxlength="4000" placeholder="e.g. Prefer concrete evidence and shorter sentences."></textarea></label>
+          <section class="ai-prompt-locked" aria-labelledby="ai-prompts-locked-title">
+            <h3 id="ai-prompts-locked-title">Locked contract appended by server (read-only)</h3>
+            <ul id="ai-prompts-locked"></ul>
+          </section>
         </section>
-        <label>Global instructions<textarea id="ai-prompts-global" rows="4" maxlength="4000" placeholder="e.g. Prefer concrete evidence and shorter sentences."></textarea><span class="field-hint">Appended to every task-enrichment prompt. It can refine wording and emphasis but cannot override locked rules or the output schema.</span></label>
-        <section class="ai-prompts-field-section" aria-labelledby="ai-prompts-field-title">
-          <div class="ai-section-head"><h3 id="ai-prompts-field-title">Field-specific instructions</h3><button id="ai-prompts-field-reset" class="button quiet" type="button">Clear field</button></div>
+        <section id="ai-prompts-panel-fields" class="ai-ps-panel" role="tabpanel" hidden>
           <label>Field<select id="ai-prompts-field" class="ai-input"></select></label>
-          <label>Field instructions<textarea id="ai-prompts-field-instructions" rows="3" maxlength="4000" placeholder="Optional instructions for this field only."></textarea></label>
-          <label id="ai-prompts-template-label">Field format template<textarea id="ai-prompts-field-template" rows="3" maxlength="4000"></textarea><span id="ai-prompts-template-hint" class="field-hint"></span></label>
+          <label>Question shown before Current / Suggested (also sent to the model)<textarea id="ai-prompts-field-question" rows="2" maxlength="500"></textarea></label>
+          <label>Field instructions (appended to prompt for this field)<textarea id="ai-prompts-field-instructions" rows="3" maxlength="4000"></textarea></label>
+          <label id="ai-prompts-template-label">Output template / shadow comment shape<textarea id="ai-prompts-field-template" rows="3" maxlength="4000"></textarea><span id="ai-prompts-template-hint" class="field-hint"></span></label>
+          <div class="ai-section-head"><span></span><button id="ai-prompts-field-reset" class="button quiet" type="button">Reset this field</button></div>
+        </section>
+        <section id="ai-prompts-panel-statuses" class="ai-ps-panel" role="tabpanel" hidden>
+          <p class="field-hint">Default fields per status (used when opening that status tab and by Fields → Reset defaults). Each status needs at least one field.</p>
+          <div id="ai-prompts-status-defaults"></div>
         </section>
         <p id="ai-prompts-status" class="field-hint" role="status" aria-live="polite"></p>
         <p id="ai-prompts-error" class="form-error" role="alert" hidden></p>
       </div>
-      <footer class="dialog-actions"><button class="button secondary" type="button" data-ai-prompts-close>Close</button><button class="button primary" type="submit">Save prompt settings</button></footer>
+      <footer class="dialog-actions">
+        <button class="button quiet" type="button" id="ai-prompts-reset">Reset defaults</button>
+        <span class="ai-footer-spacer"></span>
+        <button class="button secondary" type="button" data-ai-prompts-close>Close</button>
+        <button class="button primary" type="submit" id="ai-prompts-save">Save prompt config</button>
+      </footer>
     </form>
   </dialog>
 
