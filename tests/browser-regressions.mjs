@@ -3077,7 +3077,7 @@ test("Recent Agent Run history filters by date presets and jumps to Run detail",
     equal([...list.querySelectorAll(".recent-run-row")].map((row) => row.dataset.runId), ["run-today"]);
     // Switching to 7d updates immediately without refetch.
     range.value = "7d"; range.dispatchEvent(new Event("change", { bubbles: true }));
-    equal(summary.textContent, "3 tasks · 5 runs · Within 7 days");
+    equal(summary.textContent, "3 tasks · 5 runs · 7 days");
     equal(list.querySelectorAll(".recent-task-group").length, 3);
     const firstGroup = list.querySelector(".recent-task-group");
     assert(firstGroup.textContent.includes("Task One") && firstGroup.textContent.includes("Project One"), "Task group heading/project missing");
@@ -3086,11 +3086,11 @@ test("Recent Agent Run history filters by date presets and jumps to Run detail",
     assert(firstGroup.textContent.includes("1/1 fields · 0/0 artifacts") || firstGroup.textContent.includes("artifacts"), "Run row counts missing");
     // Preset filters update immediately without refetch.
     range.value = "1d"; range.dispatchEvent(new Event("change", { bubbles: true }));
-    equal(summary.textContent, "1 task · 1 run · Within 1 day");
+    equal(summary.textContent, "1 task · 1 run · 1 day");
     range.value = "3d"; range.dispatchEvent(new Event("change", { bubbles: true }));
-    equal(summary.textContent, "2 tasks · 3 runs · Within 3 days");
+    equal(summary.textContent, "2 tasks · 3 runs · 3 days");
     range.value = "5d"; range.dispatchEvent(new Event("change", { bubbles: true }));
-    equal(summary.textContent, "2 tasks · 4 runs · Within 5 days");
+    equal(summary.textContent, "2 tasks · 4 runs · 5 days");
     // Specific date input switches mode to date and filters exactly.
     dateInput.value = dateKey(2);
     dateInput.dispatchEvent(new Event("change", { bubbles: true }));

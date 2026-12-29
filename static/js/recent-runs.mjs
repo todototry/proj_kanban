@@ -29,10 +29,10 @@ export function createRecentRuns({ store, request = api, onOpenRun = () => {} } 
   }
 
   function filterLabel() {
-    const preset = rangeSelect?.value || "7d";
+    const preset = rangeSelect?.value || "today";
     if (preset === "today") return "Today";
     if (preset === "date") return dateInput?.value || localDateKey(new Date());
-    return { "1d": "Within 1 day", "3d": "Within 3 days", "5d": "Within 5 days", "7d": "Within 7 days" }[preset] || "Within 7 days";
+    return { "1d": "1 day", "3d": "3 days", "5d": "5 days", "7d": "7 days" }[preset] || "Today";
   }
 
   function renderRunRow(run) {
@@ -85,7 +85,7 @@ export function createRecentRuns({ store, request = api, onOpenRun = () => {} } 
     if (!groups.length) {
       listNode.replaceChildren(el("div", { class: "agent-runs-empty" }, [
         el("strong", {}, ["No Agent runs in this time range"]),
-        el("p", { class: "field-hint" }, ["Choose another date or a wider range (up to 7 days)."]),
+        el("p", { class: "field-hint" }, ["Try another date or a wider range."]),
       ]));
       return;
     }

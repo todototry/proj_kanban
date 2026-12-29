@@ -36,13 +36,13 @@
           <button id="view-stakeholders" class="button quiet" type="button" aria-pressed="false">Stakeholders</button>
           <button id="view-scenes" class="button quiet" type="button" aria-pressed="false">Meetings</button>
         </div>
-        <button id="open-agent-runs" class="button quiet recent-runs-entry" type="button" title="最近 Agent Run 历史 · Recent Agent Run history" aria-label="Open recent Agent Run history" aria-haspopup="dialog" aria-controls="agent-runs-dialog"><span id="agent-runs-icon" aria-hidden="true"></span> Recent Agent Runs</button>
         <p id="project-summary" class="project-summary" aria-live="polite"></p>
         <div id="board-column-switches" class="view-switches" aria-label="Board columns">
           <button id="toggle-backlog" class="button quiet column-switch" type="button" aria-label="Show or hide Backlog" title="Show or hide Backlog" aria-pressed="false"><span id="backlog-icon" aria-hidden="true"></span><span id="backlog-count" class="small-count">0</span></button>
           <button id="toggle-archive" class="button quiet column-switch" type="button" aria-label="Show or hide Archive" title="Show or hide Archive" aria-pressed="false"><span id="archive-icon" aria-hidden="true"></span><span id="archive-count" class="small-count">0</span></button>
         </div>
         <div class="board-filters">
+          <button id="open-agent-runs" class="button quiet recent-runs-entry" type="button" title="Recent Agent Runs" aria-label="Open recent Agent Runs" aria-haspopup="dialog" aria-controls="agent-runs-dialog"><span id="agent-runs-icon" aria-hidden="true"></span> Recent Agent Runs</button>
           <label class="search-box"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="Find a task…" aria-label="Find a task" autocomplete="off"></label>
           <div id="active-filters" class="collaboration-tags" aria-label="Selected filters"></div>
           <button id="toggle-filters" class="button quiet" type="button" aria-expanded="false" aria-controls="filter-panel">Filter</button>
@@ -505,31 +505,26 @@
   <dialog id="agent-runs-dialog" class="agent-runs-dialog" aria-labelledby="agent-runs-title">
     <div class="dialog-shell">
       <header class="dialog-header">
-        <div><span class="eyebrow">AGENT HISTORY</span><h2 id="agent-runs-title">Recent Agent Run history</h2><p class="field-hint">最近运行过的 Task 及其 Agent Run 记录；点击任一 run 打开 Run detail。</p></div>
-        <button class="icon-button" type="button" data-dismiss="agent-runs-dialog" aria-label="Close recent Agent Run history">×</button>
+        <h2 id="agent-runs-title">Recent Agent Runs</h2>
+        <button class="icon-button" type="button" data-dismiss="agent-runs-dialog" aria-label="Close recent Agent Runs">×</button>
       </header>
       <div class="dialog-body agent-runs-body">
-        <div class="agent-runs-filters">
-          <label>Time range
-            <select id="agent-runs-range">
-              <option value="today" selected>Today</option>
-              <option value="1d">Within 1 day</option>
-              <option value="3d">Within 3 days</option>
-              <option value="5d">Within 5 days</option>
-              <option value="7d">Within 7 days</option>
-              <option value="date">Specific date</option>
-            </select>
-          </label>
-          <label>Specific date
-            <input id="agent-runs-date" type="date" aria-label="Filter Agent Runs on a specific date">
-          </label>
+        <div class="agent-runs-toolbar">
+          <select id="agent-runs-range" aria-label="Time range">
+            <option value="today" selected>Today</option>
+            <option value="1d">1 day</option>
+            <option value="3d">3 days</option>
+            <option value="5d">5 days</option>
+            <option value="7d">7 days</option>
+            <option value="date">Date</option>
+          </select>
+          <input id="agent-runs-date" type="date" aria-label="Specific date">
           <button id="agent-runs-refresh" class="button secondary" type="button">Refresh</button>
+          <span id="agent-runs-summary" class="agent-runs-summary field-hint" role="status"></span>
         </div>
-        <p id="agent-runs-summary" class="field-hint agent-runs-summary" role="status"></p>
         <p id="agent-runs-error" class="form-error" role="alert" hidden></p>
         <div id="agent-runs-list" class="agent-runs-list"></div>
       </div>
-      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="agent-runs-dialog">Close</button></footer>
     </div>
   </dialog>
 
