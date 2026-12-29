@@ -204,3 +204,4 @@ python3 -m http.server 8099 -d docs/prototypes
 - 已决策历史 run 只读回放；Task detail 的 Artifacts / Evidence 卡片读取 `task.artifacts`（不复制文件），Artifact popover 作为顶层模态小窗支持 Copy location / Open link / Open source run。
 - `agent_results.py` 统一输出 v2 读模型（v1 解析时归一化字段提案且不改历史 ledger）；模板配置保留 v1 内存兼容并在下次保存时写回 version 2。
 - `history_migration.migrate` 也会识别 legacy action_log 中带 `_history_event: artifact_adopted` 的行，迁移为 `artifact_adopted` 事件（保留 legacy_row 审计覆盖）。
+- Launch 模板 tabs 保留 `None` 的同时新增内置 `Blank` 临时查询项：Complete prompt 初始为空，不注入 template / task snapshot / v2 output contract / footer，内容按用户原文发送；launch 仍使用当前 task 的 worktree/branch，具体 Branch / Worktree 在 Prepared plan 中确认。

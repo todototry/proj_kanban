@@ -219,6 +219,39 @@ test("launch dialog recommends stage template, shows objective/fields/artifacts,
   assert(next.body.prompt === "Edited complete prompt.\n\nEdited launch footer.\n", "prompt overwritten by input change");
 });
 
+test("blank template starts empty and sends a temporary query exactly as typed", async () => {
+  pending.length = 0;
+  const oldConfirm = window.confirm;
+  window.confirm = () => true;
+  try {
+    dispatch.openLaunch("t");
+    await until(() => pending.length >= 1);
+    const initial = pending.shift();
+    initial.resolve({ plan: makePlan(initial.body) });
+    await until(() => !$("dispatch-approve").disabled);
+    const blankTab = document.querySelector('#dispatch-template-tabs [data-template-id="__blank__"]');
+    assert(blankTab && blankTab.textContent.includes("Blank") && blankTab.textContent.includes("Temporary query"), "Blank temporary query tab missing");
+    blankTab.click();
+    assert($("dispatch-prompt-body").value === "", "Blank template should start with an empty Complete prompt");
+    assert($("dispatch-template-info").textContent.includes("Blank temporary query") && $("dispatch-template-info").textContent.includes("branch"), "Blank template info should explain temporary query and branch reuse");
+    assert($("dispatch-approve").disabled, "Empty blank prompt should not be launchable yet");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert(pending.length === 0, "Empty blank prompt should not send a prepare request");
+    assert($("dispatch-plan-status").textContent.includes("Type a prompt"), "Blank prompt should explain what is missing");
+    input($("dispatch-prompt-body"), "Check the current branch and list three open questions.");
+    await until(() => pending.length >= 1);
+    const request = pending.shift();
+    assert(request.body.template_id === null, "Blank query should not attach a template id");
+    assert(request.body.prompt === "Check the current branch and list three open questions.", "Blank query must send the exact typed prompt without prefill or footer");
+    assert(!request.body.prompt.includes("## Request") && !request.body.prompt.includes("worktree"), "Blank query injected a template or footer");
+    request.resolve({ plan: makePlan(request.body) });
+    await until(() => !$("dispatch-approve").disabled);
+    assert($("dispatch-plan").textContent.includes("Template") && $("dispatch-plan").textContent.includes("None"), "Blank plan should record no template");
+  } finally {
+    window.confirm = oldConfirm;
+  }
+});
+
 test("stale prepare responses and IME composition never enable launch", async () => {
   const field = $("dispatch-form").elements.name;
   input(field, "older"); await until(() => pending.length); const older = pending.shift();

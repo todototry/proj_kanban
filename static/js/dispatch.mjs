@@ -80,6 +80,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
   let currentDetail = null;
   let runOpenSequence = 0;
   let templateId = null;
+  let blankTemplate = false;
   let promptFooter = "";
   let lastTaskId = null;
   let lastRunId = null;
@@ -201,14 +202,22 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
   function renderTemplateTabs() {
     const host = $("dispatch-template-tabs");
     if (!host || !optionsData) return;
-    const entries = [{ id: "", label: "None", stage: null, target_fields: [], expected_artifacts: [] }, ...sortedTemplates()];
+    const entries = [
+      { id: "__blank__", label: "Blank", blank: true, stage: null, target_fields: [], expected_artifacts: [] },
+      ...sortedTemplates(),
+      { id: "", label: "None", stage: null, target_fields: [], expected_artifacts: [] },
+    ];
     const taskStatus = optionsData.task_status || taskById(currentTaskId)?.status || "";
     const buttons = entries.map((item) => {
-      const active = item.id ? templateId === item.id : templateId === null;
-      const star = item.stage && item.stage === taskStatus ? " ★" : "";
-      const small = item.id
-        ? `${stageLabel(item.stage)} · ${(item.target_fields || []).length} fields · ${(item.expected_artifacts || []).length} artifacts`
-        : "Free prompt";
+      const active = item.blank
+        ? blankTemplate
+        : !blankTemplate && (item.id ? templateId === item.id : templateId === null);
+      const star = !item.blank && item.stage && item.stage === taskStatus ? " ★" : "";
+      const small = item.blank
+        ? "Temporary query"
+        : item.id
+          ? `${stageLabel(item.stage)} · ${(item.target_fields || []).length} fields · ${(item.expected_artifacts || []).length} artifacts`
+          : "Free prompt";
       const button = el("button", {
         type: "button",
         class: "template-tab",
@@ -218,7 +227,8 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
       }, [el("span", {}, [`${item.label || item.id || "None"}${star}`]), el("small", {}, [small])]);
       button.addEventListener("click", () => {
         if (formBusy()) return;
-        templateId = item.id || null;
+        blankTemplate = Boolean(item.blank);
+        templateId = item.blank ? null : (item.id || null);
         renderTemplateTabs();
         renderTemplateInfo();
         applyTemplate();
@@ -235,6 +245,14 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     const template = selectedTemplate();
     const task = taskById(currentTaskId) || {};
     const taskStatus = task.status || optionsData?.task_status || "";
+    if (blankTemplate) {
+      host.replaceChildren(el("div", { class: "template-info-card blank-query-card" }, [
+        el("strong", {}, ["Blank temporary query"]),
+        el("p", {}, ["Complete prompt starts empty and is sent exactly as typed — no template, task snapshot, output contract or footer is injected."]),
+        el("p", { class: "field-hint" }, ["Launch still prepares/reuses this task's worktree and branch; check Branch / Worktree in the Prepared plan before approving."]),
+      ]));
+      return;
+    }
     if (!template) {
       host.replaceChildren(el("div", { class: "template-info-card muted" }, [
         el("p", { class: "field-hint" }, ["None selected — the task snapshot is prefilled and fully editable."]),
@@ -277,6 +295,11 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
 
   function applyTemplate() {
     if (!optionsData) return;
+    if (blankTemplate) {
+      $("dispatch-prompt-body").value = "";
+      $("dispatch-template-hint").textContent = "Blank temporary query — type anything. Nothing is prefilled; Launch still uses this task's worktree and branch.";
+      return;
+    }
     const template = selectedTemplate();
     $("dispatch-prompt-body").value = renderLaunchPrompt(optionsData.task_snapshot || "", template, promptFooter);
     $("dispatch-template-hint").textContent = template?.hint || "None selected — the task snapshot is prefilled and fully editable.";
@@ -284,7 +307,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
 
   function syncFooterInPrompt(previousFooter, nextFooter) {
     const area = $("dispatch-prompt-body");
-    if (!area) return;
+    if (!area || blankTemplate) return;
     const prompt = area.value;
     const oldFooter = String(previousFooter ?? "");
     const newFooter = String(nextFooter ?? "");
@@ -331,6 +354,11 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     if (!currentTaskId || !optionsData || composing || formBusy()) return;
     const form = $("dispatch-form");
     const fields = form.elements;
+    if (blankTemplate && !fields.namedItem("prompt").value.trim()) {
+      clearPlan("Type a prompt for this blank temporary query.");
+      showError("dispatch-error");
+      return;
+    }
     const name = fields.namedItem("name").value.trim();
     if (!name) {
       clearPlan("Enter a short English name for the worktree and branch.");
@@ -608,6 +636,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     optionsData = null;
     currentPlan = null;
     templateId = null;
+    blankTemplate = false;
     promptFooter = "";
     frozenDraft = null;
     composing = false;

@@ -1307,3 +1307,4 @@ dialog.artifact-popover::backdrop { background: transparent; }
   .template-info, .proposal-body { grid-template-columns: 1fr; }
   .history-dock { width: 100%; }
 }
+.template-info-card.blank-query-card { background: #fbfbf9; border-style: dashed; }
