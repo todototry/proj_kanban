@@ -1,0 +1,1135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PROTOTYPE · Agent Launch 阶段型 Playbook</title>
+  <!--
+    THROWAWAY PROTOTYPE — not production code, no persistence, no API calls.
+    Run:  python3 -m http.server 8099 -d docs/prototypes
+    Open: http://127.0.0.1:8099/stage-playbook-prototype.html
+    Question answered:
+      stage playbook launch → multi-field/artifact result review → task artifacts
+      + left-edge hover History / Agent-run switcher → next launch.
+  -->
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f8f7f4; --surface: #fff; --text: #343630; --muted: #6d7267; --faint: #7c8177;
+      --line: #e5e6df; --soft: #f2f3ed; --accent: #52705b; --accent-dark: #3d5946; --accent-soft: #eaf1e9;
+      --danger: #a44e43; --warn-bg: #fbf3e4; --warn-line: #e5c98b; --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--canvas); color: var(--text); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; border: 0; }
+    [hidden] { display: none !important; }
+    h1, h2, h3, h4, p { margin: 0; }
+    .proto-banner { display: flex; align-items: center; gap: 10px; padding: 7px 18px; background: #3d5946; color: #fff; font-size: 12px; position: sticky; top: 0; z-index: 30; }
+    .proto-banner strong { letter-spacing: .08em; }
+    .proto-banner span { color: #d6e6d8; }
+    .shell { max-width: 1380px; margin: 0 auto; padding: 16px 18px 140px; }
+    .topbar { display: flex; align-items: flex-start; gap: 14px; padding: 6px 0 14px; border-bottom: 1px solid var(--line); }
+    .topbar .title { flex: 1; min-width: 0; }
+    .topbar h1 { font-size: 18px; line-height: 1.3; }
+    .topbar .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
+    .badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .badge.green { background: var(--accent-soft); border-color: #cfe0cd; color: var(--accent-dark); }
+    .badge.amber { background: var(--warn-bg); border-color: var(--warn-line); color: #8a5f1e; }
+    .badge.red { background: #f8e9e6; border-color: #e7c1ba; color: var(--danger); }
+    .badge.blue { background: #eaf1f8; border-color: #c5d7ea; color: #355f8a; }
+    .badge.gray { background: #f0f0ed; color: var(--muted); }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 8px 14px; border-radius: 9px; background: transparent; font-weight: 500; }
+    .button.primary { background: var(--accent); color: #fff; box-shadow: 0 2px 4px #3d594612; }
+    .button.primary:hover { background: var(--accent-dark); }
+    .button.secondary { background: var(--surface); border: 1px solid var(--line); }
+    .button.secondary:hover { background: var(--soft); }
+    .button.quiet { color: var(--muted); }
+    .button.quiet:hover { background: #eceee6; color: var(--text); }
+    .button.danger { color: var(--danger); background: #f8ecea; border: 1px solid #e7c1ba; }
+    .button:disabled { opacity: .5; cursor: default; }
+    .button.small { min-height: 28px; padding: 4px 10px; font-size: 12px; border-radius: 7px; }
+    .steps { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 16px; }
+    .step { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: 12px; }
+    .step b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--soft); font-size: 10px; color: var(--muted); }
+    .step[aria-current="step"] { border-color: var(--accent-dark); color: var(--accent-dark); font-weight: 600; }
+    .step[aria-current="step"] b { background: var(--accent-dark); color: #fff; }
+    .step.done b { background: var(--accent-soft); color: var(--accent-dark); }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+    .card + .card { margin-top: 12px; }
+    .card h2 { font-size: 15px; }
+    .card h3 { font-size: 13px; }
+    .eyebrow { color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .13em; text-transform: uppercase; }
+    .field-hint { color: var(--muted); font-size: 11.5px; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .row.between { justify-content: space-between; }
+    .stack { display: grid; gap: 10px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .panel { border: 1px solid var(--line); border-radius: 10px; background: #fcfcfa; padding: 12px; }
+    .panel.tinted { background: var(--accent-soft); border-color: #cfe0cd; }
+    .panel.warn { background: var(--warn-bg); border-color: var(--warn-line); }
+    .panel.plain { background: var(--surface); }
+    .mono { font-family: var(--mono); font-size: 11.5px; }
+    .muted { color: var(--muted); }
+    .chips { display: flex; gap: 5px; flex-wrap: wrap; }
+    .chip { display: inline-flex; padding: 2px 8px; border-radius: 6px; background: var(--soft); border: 1px solid var(--line); font-size: 11px; font-weight: 500; }
+    .chip.field { background: #eef3ea; border-color: #d3e0ce; color: var(--accent-dark); font-family: var(--mono); font-weight: 600; }
+    .chip.artifact { background: #f1eef8; border-color: #d9d1ec; color: #5b4a82; }
+    .chip.on { outline: 2px solid #9db7a0; }
+    .stage-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 12px; }
+    .stage-tab { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); text-align: left; font-size: 12px; }
+    .stage-tab small { color: var(--muted); font-size: 10px; }
+    .stage-tab:hover { border-color: #b8cbb2; background: #f5f9f3; }
+    .stage-tab[aria-selected="true"] { background: var(--accent-dark); border-color: var(--accent-dark); color: #fff; }
+    .stage-tab[aria-selected="true"] small { color: #dbe9dd; }
+    .tab-pair { border-bottom: 1px solid var(--line); display: flex; gap: 14px; margin-top: 12px; }
+    .tab-pair button { padding: 7px 2px; background: transparent; color: var(--muted); border-bottom: 2px solid transparent; font-size: 12px; }
+    .tab-pair button[aria-selected="true"] { color: var(--accent-dark); border-bottom-color: var(--accent-dark); font-weight: 600; }
+    textarea.prompt { width: 100%; min-height: 260px; resize: vertical; border: 1px solid var(--line); border-radius: 10px; background: #fcfcfa; padding: 12px; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; }
+    .snapshot { max-height: 230px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 11px; line-height: 1.6; }
+    .kv { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 12px; font-size: 12px; }
+    .kv dt { color: var(--muted); }
+    .kv dd { margin: 0; overflow-wrap: anywhere; }
+    .proposal { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 12px; display: grid; gap: 8px; }
+    .proposal.selected { border-color: #a9c3ab; box-shadow: inset 3px 0 0 var(--accent); }
+    .proposal.conflict { border-color: #e0a79e; background: #fdf7f6; }
+    .proposal.decided-adopted { background: #f7fbf5; border-color: #b7cfb4; }
+    .proposal.decided-dismissed { opacity: .75; }
+    .proposal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .proposal-head input[type="checkbox"], .artifact-row input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); margin: 0; }
+    .proposal-body { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .text-box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fbfbf9; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
+    .text-box.after { background: #f6faf4; border-color: #d6e4d2; }
+    .text-box.before { background: #f7f7f5; color: var(--muted); }
+    .text-box .label { display: block; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin-bottom: 3px; }
+    .evidence { display: flex; gap: 5px; flex-wrap: wrap; }
+    .evidence code { font-family: var(--mono); font-size: 10.5px; background: var(--soft); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th { text-align: left; font-weight: 600; color: var(--muted); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    td { padding: 8px 8px; border-bottom: 1px solid #f0f1eb; vertical-align: top; }
+    tr:last-child td { border-bottom: 0; }
+    td.c { width: 34px; }
+    .metrics { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 3px; }
+    .metric { font-family: var(--mono); font-size: 10.5px; background: #eef3ea; border: 1px solid #d3e0ce; border-radius: 5px; padding: 1px 6px; color: var(--accent-dark); }
+    .adopt-bar { position: sticky; bottom: 0; z-index: 10; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; padding: 12px 14px; background: rgba(255,255,255,.96); backdrop-filter: blur(4px); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 -4px 18px #34363012; }
+    .adopt-bar .count { flex: 1; min-width: 180px; font-size: 12px; color: var(--muted); }
+    .task-field { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; }
+    .task-field.updated { border-color: #a9c3ab; background: #f7fbf5; }
+    .task-field .field-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .task-field h4 { margin: 0; font-family: var(--mono); font-size: 11.5px; color: var(--accent-dark); }
+    .task-field p { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .artifact-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; }
+    .timeline { display: grid; gap: 0; }
+    .timeline-item { display: grid; grid-template-columns: 92px 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 12px; }
+    .timeline-item:last-child { border-bottom: 0; }
+    .timeline-item time { color: var(--faint); font-size: 11px; }
+    .link { color: var(--accent-dark); background: transparent; text-decoration: underline; text-underline-offset: 3px; font-size: inherit; padding: 0; }
+    .empty { color: var(--muted); font-size: 12px; padding: 12px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+    .review-status-line { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    details > summary { cursor: pointer; font-size: 12px; color: var(--accent-dark); }
+
+    /* ---------- Expandable History column to the LEFT of the agent panel (opened from topbar button) ---------- */
+    .agent-layout { display: flex; justify-content: flex-end; align-items: flex-start; gap: 10px; }
+    .history-dock { flex: none; width: 330px; }
+    .history-panel { width: 330px; max-height: 84vh; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 10px 32px #34363012; overflow: hidden; }
+    .history-panel header { display: flex; align-items: flex-start; gap: 8px; padding: 12px 12px 8px; border-bottom: 1px solid var(--line); }
+    .history-panel header .h-title { flex: 1; min-width: 0; }
+    .history-panel header h2 { font-size: 13px; }
+    .history-panel .drawer-tabs { display: flex; gap: 4px; padding: 6px 12px 0; border-bottom: 1px solid var(--line); }
+    .history-panel .drawer-tabs button { padding: 6px 8px; background: transparent; color: var(--muted); font-size: 12px; border-bottom: 2px solid transparent; }
+    .history-panel .drawer-tabs button[aria-selected="true"] { color: var(--accent-dark); border-bottom-color: var(--accent-dark); font-weight: 600; }
+    .drawer-body { flex: 1; overflow: auto; padding: 10px 12px 16px; display: grid; gap: 8px; align-content: start; }
+    .run-row { display: grid; gap: 4px; width: 100%; text-align: left; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+    .run-row:hover { border-color: #b8cbb2; background: #f5f9f3; }
+    .run-row[aria-current="true"] { border-color: var(--accent-dark); background: var(--accent-soft); }
+    .run-row .run-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .run-row .run-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 11px; }
+    .drawer-hint { padding: 6px 12px; border-top: 1px solid var(--line); color: var(--faint); font-size: 10.5px; display: flex; justify-content: space-between; gap: 8px; }
+    .agent-frame { flex: 0 0 960px; max-width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 0 10px 32px #34363012; overflow: hidden; }
+    .frame-bar { padding: 12px 14px 0; border-bottom: 1px solid var(--line); background: #fcfcfa; }
+    .frame-bar .steps { margin: 10px 0 12px; }
+    .frame-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; min-height: 70vh; }
+    #stage { min-width: 0; padding: 14px; }
+    @media (max-width: 1120px) {
+      .agent-frame { flex: 1 1 auto; }
+      .history-dock { width: 300px; }
+      .history-panel { width: 300px; }
+    }
+    @media (max-width: 760px) {
+      .grid-2, .grid-3, .proposal-body { grid-template-columns: 1fr; }
+      .kv { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="proto-banner">
+    <strong>PROTOTYPE</strong>
+    <span>阶段型 Playbook 启动 → Run → Result review（多字段/产物）→ Task（字段 + Artifacts + History）· History / Runs 为 Agent 弹窗左侧可点击展开的独立栏（不遮挡主面板）</span>
+  </div>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="title">
+        <div class="eyebrow">Project · Kanban workspace / Task snapshot</div>
+        <h1>Export retry loop fails on large projects</h1>
+        <div class="meta">
+          <span class="badge green">In progress</span>
+          <span class="badge">task_id: t-80ead55e</span>
+          <span class="badge" id="artifact-count-badge">0 artifacts</span>
+          <span class="field-hint">History &amp; runs 在 Launch agent 右侧：点击展开左侧历史栏（向外扩，不遮挡主面板）</span>
+        </div>
+      </div>
+      <div class="row">
+        <button class="button secondary" type="button" onclick="alert('Prototype: 独立的 AI improve task 入口，只做单字段/文本优化，不产出 run 或 artifacts。')">✨ AI improve</button>
+        <button class="button primary" type="button" id="open-launch-btn">Launch agent</button>
+        <button class="button secondary" type="button" id="open-drawer-btn" aria-expanded="false" aria-controls="history-dock">History &amp; runs <b id="rail-count" style="display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--accent-soft);color:var(--accent-dark);font-size:10px">2</b></button>
+      </div>
+    </header>
+
+    <div class="agent-layout" id="agent-layout">
+      <aside class="history-dock" id="history-dock" aria-label="Task history and agent runs" hidden>
+        <div class="history-panel" id="rail-panel">
+          <header>
+            <div class="h-title">
+              <div class="eyebrow">Task history · agent runs</div>
+              <h2>Export retry loop fails on large projects</h2>
+              <div class="row" style="gap:5px; margin-top:5px">
+                <span class="badge green">In progress</span>
+                <span class="badge mono">t-80ead55e</span>
+              </div>
+            </div>
+            <button class="icon-button" id="drawer-close" type="button" title="Collapse history column" aria-label="Collapse history column" style="width:30px;height:30px;border-radius:7px;background:transparent;color:var(--muted)">×</button>
+          </header>
+          <div class="drawer-tabs" role="tablist" aria-label="History views">
+            <button type="button" role="tab" id="drawer-tab-runs" aria-selected="true">Agent runs (2)</button>
+            <button type="button" role="tab" id="drawer-tab-timeline" aria-selected="false">Timeline</button>
+          </div>
+          <div class="drawer-body" id="drawer-body"></div>
+          <div class="drawer-hint"><span>由顶部 History &amp; runs 展开（在 panel 左侧向外扩，不遮挡主面板）</span><span>run 可回放 review</span></div>
+        </div>
+      </aside>
+      <section class="agent-frame" id="agent-frame" aria-label="Agent launch dialog (mock)">
+        <div class="frame-bar">
+          <div class="row between">
+            <div>
+              <div class="eyebrow">Agent dialog (modal) · one panel, 4 flow tabs + shared left History column</div>
+              <h2 style="font-size:15px">Export retry loop fails on large projects</h2>
+            </div>
+            <span class="badge">In progress · t-80ead55e</span>
+          </div>
+          <nav class="steps" aria-label="Prototype flow">
+            <button class="step" data-step="1" type="button"><b>1</b> Launch · 选阶段 Playbook</button>
+            <button class="step" data-step="2" type="button"><b>2</b> Run · 冻结快照与原始结果</button>
+            <button class="step" data-step="3" type="button"><b>3</b> Result review · 多选采纳</button>
+            <button class="step" data-step="4" type="button"><b>4</b> Task · 字段 + Artifacts + History</button>
+          </nav>
+        </div>
+        <div class="frame-body">
+          <main id="stage"></main>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <details style="position:fixed; right:16px; bottom:16px; z-index:25; width:min(430px, calc(100vw - 32px)); border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:0 10px 32px #34363026; overflow:hidden">
+    <summary style="padding:8px 12px; font-size:11px; font-weight:600; color:var(--muted); background:var(--soft)">STATE INSPECTOR · 当前内存状态</summary>
+    <pre id="state-json" style="margin:0; padding:12px; max-height:36vh; overflow:auto; font-family:var(--mono); font-size:10.5px; line-height:1.55; background:#fcfcfa"></pre>
+  </details>
+
+<script>
+(() => {
+  "use strict";
+
+  // Task snapshot BEFORE the current run (already includes results adopted from run-5e2a10).
+  const SNAPSHOT = {
+    id: "t-80ead55e",
+    title: "Export retry loop fails on large projects",
+    status: "in_progress",
+    priority: "High",
+    fields: {
+      description: "工作约定：修复大项目 export retry 失败；交付修复 + 回归 + 5k 基准。",
+      pain: "Large project exports (5k+ tasks) retry once, then fail with a closed stream; support manually re-runs exports.",
+      value: "",
+      scope: "Retry handling of export stream in the board exporter.",
+      deliverable: "Fix + regression test + benchmark on a 5k-task project.",
+      criteria: "Retry succeeds 3x in a row on 5k tasks; no temp file leak.",
+      who: "Owner: I744932; review: backend peer",
+      class: "class: bug",
+      approach: "",
+      find: "",
+      risk: "",
+      ship: "",
+      stuck: "",
+      wait: "",
+      when: "",
+      next: "",
+      verify: "",
+      fit: "",
+    },
+    artifacts: [
+      { id: "artifact_note_run-5e2a10", kind: "note", subtype: "decision", label: "工作约定记录", location: "data.json · task fields", summary: "scope / deliverable / criteria / who 已对齐", metrics: [], run_id: "run-5e2a10", template_id: "define-task", adopted_at: "2026-12-28 10:15", source: "agent_result" },
+    ],
+  };
+
+  const TEMPLATES = [
+    { id: "clarify-value", label: "Clarify value", hint: "Clarify pain, beneficiary and value before committing to work.", stage: "backlog", stageLabel: "Backlog", objective: "判断是否值得推进，补齐问题与价值", target_fields: ["pain", "value", "description"], expected_artifacts: ["note"], prompt: "按任务信息判断是否值得推进；补齐 pain、value、description，信息不足先提问。" },
+    { id: "define-task", label: "Define task", hint: "Turn the idea into an executable work agreement.", stage: "defining", stageLabel: "Defining", objective: "形成可执行的工作约定", target_fields: ["scope", "deliverable", "criteria", "who", "description"], expected_artifacts: ["note"], prompt: "把任务整理成可执行的工作约定：补齐 scope、deliverable、criteria、who 和 description；不要擅自修改 class 枚举。" },
+    { id: "start-development", label: "Start development", hint: "Implement the agreed task and report verified artifacts.", stage: "in_progress", stageLabel: "In progress", objective: "完成已约定的实现并验证结果", target_fields: ["approach", "find", "risk", "ship", "description"], expected_artifacts: ["commit", "file", "test_result", "benchmark"], prompt: "实现已约定的改动；运行相关测试和一次基准；记录 approach、find、risk、ship 与 description 本轮摘要。" },
+    { id: "unblock-task", label: "Unblock task", hint: "Identify the blocker, dependency, follow-up date and next step.", stage: "blocked", stageLabel: "Blocked", objective: "找到阻塞原因和下一步", target_fields: ["stuck", "wait", "when", "next", "attention_note"], expected_artifacts: ["note", "link"], prompt: "定位当前阻塞：补齐 stuck、wait（Dependency）、when、next 和 attention_note；给出可执行的下一步。" },
+    { id: "verify-delivery", label: "Verify delivery", hint: "Verify the delivery against criteria and record follow-ups.", stage: "delivering", stageLabel: "Delivering", objective: "验证交付与后续动作", target_fields: ["verify", "fit", "next", "description"], expected_artifacts: ["test_result", "benchmark", "report"], prompt: "对照 criteria 验证交付结果；记录 verify、fit、next 和 description，附上实际验证产物。" },
+    { id: "investigate-task", label: "Investigate task", hint: "Specialist: time-boxed investigation, no code changes required.", stage: "specialist", stageLabel: "Specialist", objective: "专项调查，给出发现与建议", target_fields: ["find", "risk", "description"], expected_artifacts: ["report", "file"], prompt: "只做调查不改代码；记录 find、risk 与 description，附证据。" },
+    { id: "assess-risk", label: "Assess risk", hint: "Specialist: surface delivery risks and mitigation options.", stage: "specialist", stageLabel: "Specialist", objective: "专项评估风险与缓解方案", target_fields: ["risk", "next"], expected_artifacts: ["report"], prompt: "评估交付风险，记录 risk 与 next，说明证据与前提。" },
+  ];
+
+  const RUNS = [
+    {
+      id: "run-5e2a10",
+      template_id: "define-task",
+      template_label: "Define task",
+      template_stage: "defining",
+      completed_at: "2026-12-28 10:12",
+      target_fields: ["scope", "deliverable", "criteria", "who", "description"],
+      expected_artifacts: ["note"],
+      worktree: ".worktrees/feature/define-export-retry",
+      branch: "feature/define-export-retry",
+      base: "main@2f8b1de",
+      agent: "pi",
+      model: "default",
+      beforeSnapshot: {
+        description: "原始描述：Export retry loop fails on large projects; customer sees stream closed.",
+        scope: "", deliverable: "", criteria: "", who: "",
+      },
+      result: {
+        schema: "kanban.result.v2",
+        summary: "已把任务收敛为可执行的修复约定：范围、交付物、验收和责任人齐全。",
+        field_proposals: [
+          { field: "scope", content: "Retry handling of export stream in the board exporter.", reason: "问题只出现在 export retry 路径，避免扩大到整个导出链路。", evidence: ["src/export/stream.ts:88"] },
+          { field: "deliverable", content: "Fix + regression test + benchmark on a 5k-task project.", reason: "交付物需要可验证，包含代码、测试和基准。", evidence: ["docs/agent-stage-playbook-plan.md"] },
+          { field: "criteria", content: "Retry succeeds 3x in a row on 5k tasks; no temp file leak.", reason: "把“能用”变成可检查的条件。", evidence: ["support case A-1042"] },
+          { field: "who", content: "Owner: I744932; review: backend peer", reason: "明确执行与评审责任人。", evidence: ["team roster"] },
+          { field: "description", content: "工作约定：修复大项目 export retry 失败；交付修复 + 回归 + 5k 基准。", reason: "作为工作约定记录追加到 description 顶部。", evidence: [] },
+        ],
+        artifacts: [
+          { kind: "note", subtype: "decision", label: "工作约定记录", location: "data.json · task fields", summary: "scope / deliverable / criteria / who 已对齐", metrics: [] },
+        ],
+        evidence: ["src/export/stream.ts:88", "support case A-1042"],
+        open_questions: [],
+      },
+      initialDecision: {
+        status: "adopted",
+        fields: {
+          scope: { status: "adopted", at: "2026-12-28 10:15" },
+          deliverable: { status: "adopted", at: "2026-12-28 10:15" },
+          criteria: { status: "adopted", at: "2026-12-28 10:15" },
+          who: { status: "adopted", at: "2026-12-28 10:15" },
+          description: { status: "adopted", at: "2026-12-28 10:15" },
+        },
+        artifacts: { "0": { status: "adopted", at: "2026-12-28 10:15" } },
+      },
+    },
+    {
+      id: "run-7f3a9c",
+      template_id: "start-development",
+      template_label: "Start development",
+      template_stage: "in_progress",
+      completed_at: "2026-12-29 14:02",
+      target_fields: ["approach", "find", "risk", "ship", "description"],
+      expected_artifacts: ["commit", "file", "test_result", "benchmark"],
+      worktree: ".worktrees/feature/fix-export-retry",
+      branch: "feature/fix-export-retry",
+      base: "main@2f8b1de",
+      agent: "pi",
+      model: "default",
+      beforeSnapshot: {
+        approach: "", find: "", risk: "", ship: "", criteria: SNAPSHOT.fields.criteria,
+        description: SNAPSHOT.fields.description,
+      },
+      result: {
+        schema: "kanban.result.v2",
+        summary: "Retry 复用同一流导致二次失败；已改为每次重试新建流并补充回归测试与基准。",
+        field_proposals: [
+          { field: "approach", content: "在 export stream 读取层为每次重试创建独立 stream，并把重试上限抽成可配置常量。", reason: "原实现重试时复用已关闭的 stream，导致第二次重试直接失败。", evidence: ["src/export/stream.ts:88", "commit 4a91c2e"] },
+          { field: "find", content: "失败集中在 5k+ 任务的项目；小项目因数据量小未触发 stream 过早关闭。", reason: "复现与定位结论，便于后续排查同类问题。", evidence: ["benchmarks/export-retry.json"] },
+          { field: "risk", content: "重试会重新拉取数据，超大项目（20k+）需要关注内存峰值；当前基准只覆盖 5k。", reason: "避免把 5k 的验证结果误当成无上限保证。", evidence: ["benchmarks/export-retry.json"] },
+          { field: "ship", content: "已提交修复与 3 个回归用例；本地测试全绿。", reason: "记录本轮实际交付物。", evidence: ["commit 4a91c2e", "tests/export-retry.test.ts"] },
+          { field: "description", content: "本轮实现与验证摘要：修复 export retry 复用已关闭 stream 的问题；补充 3 个回归用例；5k 任务基准失败率从 8% 降到 0%。遗留：20k+ 项目内存峰值未基准。", reason: "作为新的 Agent 记录追加到 description 顶部，保留旧内容。", evidence: ["commit 4a91c2e", "tests passed"] },
+          { field: "criteria", content: "Retry succeeds 3x in a row on 5k tasks; no temp file leak; benchmark records failure_rate = 0.", reason: "额外发现：原 acceptance criteria 没写基准指标，建议补上可度量条件。", evidence: ["benchmarks/export-retry.json"] },
+        ],
+        artifacts: [
+          { kind: "commit", subtype: "fix", label: "修复重试流复用", location: "4a91c2e", summary: "修复 retry 复用已关闭 stream 的问题", metrics: [] },
+          { kind: "file", subtype: "test", label: "回归测试", location: "tests/export-retry.test.ts", summary: "新增 3 个重试用例", metrics: [] },
+          { kind: "test_result", subtype: "unit", label: "Test suite", location: "npm test — export", summary: "全绿（3 new, 42 passed）", metrics: [] },
+          { kind: "benchmark", subtype: "failure_rate", label: "Benchmark run", location: "benchmarks/export-retry.json", summary: "大项目重试失败率从 8% 降到 0%", metrics: [{ name: "failure_rate", value: 0, unit: "ratio" }, { name: "cases", value: 3, unit: "count" }] },
+          { kind: "report", subtype: "investigation", label: "额外调查报告", location: "notes/memory-profile.md", summary: "20k+ 项目内存峰值初步观察（未纳入目标产物）", metrics: [{ name: "peak_mb", value: 780, unit: "MB" }] },
+        ],
+        evidence: ["commit 4a91c2e", "tests passed", "benchmarks/export-retry.json"],
+        open_questions: ["20k+ 项目是否需要单独 benchmark 后再关闭任务？"],
+      },
+      initialDecision: null,
+    },
+  ];
+
+  const state = {
+    step: 1,
+    launchTab: "playbook",
+    selectedTemplateId: "start-development",
+    promptEdited: null,
+    runFrozen: false,
+    activeRunId: "run-7f3a9c",
+    conflictSim: false,
+    decisions: { "run-5e2a10": structuredClone(RUNS[0].initialDecision) },
+    selections: {},
+    conflictFields: [],
+    taskFields: structuredClone(SNAPSHOT.fields),
+    taskArtifacts: structuredClone(SNAPSHOT.artifacts),
+    events: [
+      { time: "2026-12-28 10:12", type: "run_launched", run_id: "run-5e2a10", template: "Define task" },
+      { time: "2026-12-28 10:15", type: "field_changed", run_id: "run-5e2a10", field: "scope" },
+      { time: "2026-12-28 10:15", type: "field_changed", run_id: "run-5e2a10", field: "deliverable" },
+      { time: "2026-12-28 10:15", type: "field_changed", run_id: "run-5e2a10", field: "criteria" },
+      { time: "2026-12-28 10:15", type: "field_changed", run_id: "run-5e2a10", field: "who" },
+      { time: "2026-12-28 10:15", type: "field_changed", run_id: "run-5e2a10", field: "description" },
+      { time: "2026-12-28 10:15", type: "artifact_adopted", run_id: "run-5e2a10", kind: "note", label: "工作约定记录" },
+      { time: "2026-12-29 13:58", type: "run_launched", run_id: "run-7f3a9c", template: "Start development" },
+    ],
+    drawer: { open: false, tab: "runs" },
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmt = (value) => Array.isArray(value) ? value.join("\n") : String(value ?? "");
+  const selectedTemplate = () => TEMPLATES.find((t) => t.id === state.selectedTemplateId) || null;
+  const runById = (id) => RUNS.find((r) => r.id === id);
+  const activeRun = () => runById(state.activeRunId) || RUNS[1];
+  const decisionOf = (run) => state.decisions[run.id] || null;
+  const templateOf = (run) => TEMPLATES.find((t) => t.id === run.template_id);
+
+  function selection(runId) {
+    if (!state.selections[runId]) {
+      const run = runById(runId);
+      const tpl = templateOf(run);
+      state.selections[runId] = {
+        fields: new Set(run.result.field_proposals.filter((p) => tpl.target_fields.includes(p.field)).map((p) => p.field)),
+        artifacts: new Set(run.result.artifacts.map((a, i) => tpl.expected_artifacts.includes(a.kind) ? i : -1).filter((i) => i >= 0)),
+      };
+    }
+    return state.selections[runId];
+  }
+
+  function decisionLabel(dec) {
+    if (!dec) return { text: "Awaiting review", cls: "blue" };
+    if (dec.status === "adopted") return { text: "Adopted", cls: "green" };
+    if (dec.status === "partially_adopted") return { text: "Partially adopted", cls: "amber" };
+    if (dec.status === "dismissed") return { text: "Dismissed", cls: "gray" };
+    return { text: dec.status, cls: "gray" };
+  }
+
+  function decisionCounts(run, dec) {
+    if (!dec) return `${run.result.field_proposals.length} fields · ${run.result.artifacts.length} artifacts`;
+    const fields = Object.values(dec.fields || {});
+    const adoptedFields = fields.filter((f) => f.status === "adopted").length;
+    const conflicts = fields.filter((f) => f.status === "conflict").length;
+    const arts = Object.values(dec.artifacts || {});
+    const adoptedArts = arts.filter((a) => a.status === "adopted").length;
+    return `${adoptedFields}/${run.result.field_proposals.length} fields${conflicts ? ` · ${conflicts} conflict` : ""} · ${adoptedArts}/${run.result.artifacts.length} artifacts`;
+  }
+
+  function renderPrompt(template) {
+    const snapLines = [
+      `## Task snapshot`,
+      `- task_id: ${SNAPSHOT.id}`,
+      `- title: ${SNAPSHOT.title}`,
+      `- 当前 status: ${SNAPSHOT.status}（仅作上下文，不是门禁）`,
+      `- 已有字段: ${Object.entries(SNAPSHOT.fields).filter(([, v]) => v).map(([k, v]) => `${k}: ${String(v).slice(0, 80)}`).join(" | ")}`,
+      `- 近期 artifacts（摘要）: ${SNAPSHOT.artifacts.map((a) => `${a.kind}/${a.subtype || "-"}:${a.label}`).join(", ") || "无"}`,
+    ].join("\n");
+    const lastField = template.target_fields[template.target_fields.length - 1];
+    const contractExample = {
+      schema: "kanban.result.v2",
+      summary: "一句话总结这个阶段的结果",
+      field_proposals: [
+        { field: template.target_fields[0], content: "建议写入的完整文本", reason: "为什么建议这样修改", evidence: ["path:line", "commit 4a91c2e"] },
+        { field: lastField, content: "……", reason: "……", evidence: [] },
+      ],
+      artifacts: [
+        { kind: "commit", subtype: "fix", label: "修复重试逻辑", location: "4a91c2e", summary: "……" },
+        { kind: "benchmark", subtype: "failure_rate", label: "Benchmark run", location: "benchmarks/export-retry.json", summary: "……", metrics: [{ name: "failure_rate", value: 0, unit: "ratio" }] },
+      ],
+      evidence: ["..."],
+      open_questions: ["..."],
+    };
+    return `## Request
+${template.prompt}
+
+## 阶段目标
+${template.objective}
+
+${snapLines}
+
+## 期望处理的字段（target_fields，可额外返回合理建议；最终按字段白名单校验）
+${template.target_fields.join(", ")}
+
+## 期望产物（expected_artifacts，按 kind 匹配；subtype/metrics 可选）
+${template.expected_artifacts.join(", ")}
+
+## Output
+最终回复末尾输出一个 kanban.result.v2 JSON 代码块（field_proposals 可有多个字段，artifacts 可带 subtype/metrics）：
+\`\`\`json
+${JSON.stringify(contractExample, null, 2)}
+\`\`\`
+
+## Footer
+- 不直接修改看板数据；所有字段/产物交由人工在 Result review 勾选采纳。
+- before 值由服务端按启动时冻结快照提供，不需要你传。
+- 若结果无法按要求输出，保留完整报告即可，不要伪造 JSON。
+`;
+  }
+
+  function goStep(n) {
+    if (n !== 1 && !state.runFrozen && n >= 2) state.runFrozen = true;
+    state.step = n;
+    render();
+  }
+
+  function selectRun(runId, step = 3) {
+    state.activeRunId = runId;
+    state.decisionSimReset();
+    state.step = step;
+    render();
+  }
+  state.decisionSimReset = () => { state.conflictSim = false; state.conflictFields = []; };
+
+  function renderTop() {
+    $("artifact-count-badge").textContent = `${state.taskArtifacts.length} artifact${state.taskArtifacts.length === 1 ? "" : "s"}`;
+    const pendingCount = RUNS.filter((r) => !decisionOf(r)).length;
+    $("rail-count").textContent = pendingCount ? `${RUNS.length} · ${pendingCount} pending` : String(RUNS.length);
+    document.querySelectorAll(".step").forEach((btn) => {
+      const n = Number(btn.dataset.step);
+      btn.setAttribute("aria-current", n === state.step ? "step" : "false");
+      btn.classList.toggle("done", n < state.step);
+    });
+  }
+
+  // ---------- Left expandable History column (opened from the topbar button right of Launch agent) ----------
+  function renderDrawer() {
+    $("history-dock").hidden = !state.drawer.open;
+    $("agent-layout").classList.toggle("dock-open", state.drawer.open);
+    $("open-drawer-btn").setAttribute("aria-expanded", String(state.drawer.open));
+    $("open-drawer-btn").setAttribute("aria-pressed", String(state.drawer.open));
+    $("drawer-tab-runs").textContent = `Agent runs (${RUNS.length})`;
+    $("drawer-tab-runs").setAttribute("aria-selected", String(state.drawer.tab === "runs"));
+    $("drawer-tab-timeline").setAttribute("aria-selected", String(state.drawer.tab === "timeline"));
+    const body = $("drawer-body");
+
+    if (state.drawer.tab === "runs") {
+      const rows = [...RUNS].reverse().map((run) => {
+        const dec = decisionOf(run);
+        const label = decisionLabel(dec);
+        const current = run.id === state.activeRunId;
+        return `<button class="run-row" type="button" data-open-run="${esc(run.id)}" aria-current="${current}">
+          <div class="run-top">
+            <strong>${esc(run.template_label)}</strong>
+            <span class="badge">${esc(run.template_stage)}</span>
+            <span class="badge ${label.cls}">${esc(label.text)}</span>
+          </div>
+          <div class="run-meta">
+            <span class="mono">${esc(run.id)}</span><span>·</span><span>${esc(run.completed_at)}</span>
+          </div>
+          <div class="run-meta">
+            <span>${esc(decisionCounts(run, dec))}</span>
+          </div>
+          <div class="run-meta">
+            <span>Result review ${dec ? "已决策" : "待处理"} · ${esc(run.result.artifacts.length)} artifacts (${esc([...new Set(run.result.artifacts.map((a) => a.kind))].join(", "))})</span>
+          </div>
+        </button>`;
+      }).join("");
+      body.innerHTML = `
+        <p class="field-hint">这是 task 级 Agent List：每个 run 一行，显示模板/阶段、Result review 状态、已采纳字段与产物数量。点击任意 run 回放该次 Result review。</p>
+        ${rows}
+        <div class="panel" style="margin-top:4px">
+          <div class="eyebrow">其他入口（一致）</div>
+          <p class="field-hint" style="margin-top:4px">Agent 窗口内 Run detail 的 Run history 列表、Task detail 的 History 按钮、本抽屉使用同一份 runs/decisions 数据；History 时间线里每条记录也回链对应 run。</p>
+        </div>`;
+    } else {
+      const sorted = [...state.events].reverse();
+      const items = sorted.map((ev) => {
+        let text = "";
+        if (ev.type === "run_launched") text = `<span class="badge blue">run</span> Launch <strong>${esc(ev.template)}</strong>`;
+        else if (ev.type === "field_changed") text = `<span class="badge green">field</span> Updated <strong class="mono">${esc(ev.field)}</strong> · before/after 已记录`;
+        else if (ev.type === "artifact_adopted") text = `<span class="badge">artifact</span> Adopted <strong>${esc(ev.label)}</strong> <span class="muted">(${esc(ev.kind)})</span>`;
+        else if (ev.type === "run_dismissed") text = `<span class="badge gray">decision</span> Dismissed result`;
+        const run = runById(ev.run_id);
+        return `<div class="timeline-item">
+          <time>${esc(ev.time)}</time>
+          <div>${text} · <button class="link mono" type="button" data-open-run="${esc(ev.run_id)}" title="Open result review">${esc(ev.run_id)}</button>${run ? `<div class="field-hint">${esc(run.template_label)} · ${esc(run.template_stage)}</div>` : ""}</div>
+        </div>`;
+      }).join("");
+      body.innerHTML = `<p class="field-hint">Task-level History：按时间倒序，展示做了哪些行动、结果是什么、产出的字段/产物；点击 run 回放 Result review。</p><div class="panel timeline">${items}</div>`;
+    }
+
+    body.querySelectorAll("[data-open-run]").forEach((btn) => btn.addEventListener("click", () => {
+      selectRun(btn.dataset.openRun, 3);
+    }));
+  }
+
+  // ---------- Step 1: Launch ----------
+  function renderLaunch() {
+    const template = selectedTemplate();
+    const prompt = state.promptEdited ?? renderPrompt(template);
+    const stageOrder = ["backlog", "defining", "in_progress", "blocked", "delivering", "specialist"];
+    const tabs = stageOrder.map((stage) => TEMPLATES.filter((t) => t.stage === stage)).flat();
+    const recommended = TEMPLATES.find((t) => t.stage === "in_progress");
+    return `
+      <section class="card" aria-label="Launch agent">
+        <div class="row between">
+          <div>
+            <div class="eyebrow">Launch agent · Step 1</div>
+            <h2>从一个阶段 Playbook 开始</h2>
+            <p class="field-hint">模板负责“阶段目标 + 建议字段 + 期望产物”，不再绑定单个 target_field。stage 只做推荐分组，不参与门禁。</p>
+          </div>
+          <span class="badge green">当前状态推荐：${esc(recommended.label)}</span>
+        </div>
+
+        <div class="stage-tabs" role="tablist" aria-label="模板">
+          ${tabs.map((t) => {
+            const isRec = t.id === recommended.id;
+            return `<button class="stage-tab" type="button" role="tab" data-template="${esc(t.id)}" aria-selected="${t.id === state.selectedTemplateId}">
+              <span>${esc(t.label)} ${isRec ? "★" : ""}</span>
+              <small>${esc(t.stageLabel)} · ${t.target_fields.length} fields · ${t.expected_artifacts.length} artifacts</small>
+            </button>`;
+          }).join("")}
+        </div>
+
+        <div class="grid-2">
+          <div class="panel tinted">
+            <div class="row between">
+              <h3>${esc(template.label)}</h3>
+              <span class="badge">${esc(template.stageLabel)}</span>
+            </div>
+            <p style="margin-top:6px"><strong>阶段目标：</strong>${esc(template.objective)}</p>
+            <p class="field-hint" style="margin-top:4px">${esc(template.hint)}</p>
+            <div style="margin-top:10px">
+              <div class="eyebrow">target_fields <span class="muted" style="text-transform:none;letter-spacing:0">（期望返回，不限制额外建议）</span></div>
+              <div class="chips" style="margin-top:5px">${template.target_fields.map((f) => `<span class="chip field">${esc(f)}</span>`).join("")}</div>
+            </div>
+            <div style="margin-top:10px">
+              <div class="eyebrow">expected_artifacts</div>
+              <div class="chips" style="margin-top:5px">${template.expected_artifacts.map((a) => `<span class="chip artifact">${esc(a)}</span>`).join("")}</div>
+            </div>
+            <p class="field-hint" style="margin-top:10px">可额外返回其他字段建议或 open questions；不匹配 stage 也不阻断 launch。</p>
+          </div>
+
+          <div class="panel">
+            <div class="eyebrow">任务快照（启动时冻结，用于 before 对比）</div>
+            <div class="row" style="margin-top:6px; gap:6px">
+              <span class="badge green">status: ${esc(SNAPSHOT.status)}</span>
+              <span class="badge">priority: ${esc(SNAPSHOT.priority)}</span>
+            </div>
+            <div class="snapshot" style="margin-top:8px">${esc(Object.entries(SNAPSHOT.fields).map(([key, value]) => `${key.padEnd(12)} : ${value || "—"}`).join("\n"))}</div>
+            <div style="margin-top:8px" class="field-hint">近期 artifacts 摘要：${SNAPSHOT.artifacts.map((a) => esc(`${a.kind}/${a.subtype || "-"} · ${a.label}`)).join("；") || "暂无"}</div>
+          </div>
+        </div>
+
+        <div class="tab-pair" role="tablist" aria-label="Prompt view">
+          <button type="button" role="tab" aria-selected="${state.launchTab === "playbook"}">完整 Prompt（可编辑）</button>
+          <button type="button" role="tab" aria-selected="${state.launchTab === "plan"}">Prepared plan 冻结内容</button>
+        </div>
+
+        ${state.launchTab === "playbook" ? `
+          <textarea class="prompt" id="prompt-area" aria-label="Complete Prompt">${esc(prompt)}</textarea>
+          <p class="field-hint" style="margin-top:6px">用户可完全编辑 Prompt；最终发送严格等于这里的完整原文（与现有 launch 行为一致）。</p>
+        ` : `
+          <div class="panel" style="margin-top:10px">
+            <dl class="kv">
+              <dt>template id / label</dt><dd>${esc(template.id)} / ${esc(template.label)}</dd>
+              <dt>stage</dt><dd>${esc(template.stage)}（仅推荐分组）</dd>
+              <dt>target_fields snapshot</dt><dd class="mono">${esc(template.target_fields.join(", "))}</dd>
+              <dt>expected_artifacts</dt><dd class="mono">${esc(template.expected_artifacts.join(", "))}</dd>
+              <dt>prompt snapshot</dt><dd>完整 Prompt 原文（含 footer）</dd>
+              <dt>task context</dt><dd>启动时 task snapshot，用于后续 before &amp; 冲突检测</dd>
+              <dt>execution</dt><dd class="mono">agent: pi · model: default · branch: feature/fix-export-retry · base: main@2f8b1de</dd>
+            </dl>
+          </div>
+        `}
+
+        <div class="row between" style="margin-top:14px">
+          <span class="field-hint">校验：模板/字段白名单在服务端；stage 不匹配只提示不阻断。</span>
+          <div class="row">
+            <button class="button secondary" type="button" id="prepare-plan-btn">Prepare plan</button>
+            <button class="button primary" type="button" id="launch-btn">Launch agent</button>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  // ---------- Step 2: Run ----------
+  function renderRun() {
+    const run = activeRun();
+    const t = templateOf(run);
+    const dec = decisionOf(run);
+    return `
+      <section class="card">
+        <div class="row between">
+          <div>
+            <div class="eyebrow">Run · Step 2</div>
+            <h2>Run detail · ${esc(run.template_label)}</h2>
+            <p class="field-hint">Run 完成不推进任务状态；只产生 run record + 原始结果，等待人工 Result review。</p>
+          </div>
+          <span class="badge green">done · ${dec ? "reviewed" : "awaiting review"}</span>
+        </div>
+
+        <div class="grid-2" style="margin-top:12px">
+          <div class="panel">
+            <dl class="kv">
+              <dt>run id</dt><dd class="mono">${esc(run.id)}</dd>
+              <dt>template</dt><dd>${esc(run.template_label)} <span class="badge">stage: ${esc(run.template_stage)}</span></dd>
+              <dt>target_fields</dt><dd class="mono">${esc(run.target_fields.join(", "))}</dd>
+              <dt>expected_artifacts</dt><dd class="mono">${esc(run.expected_artifacts.join(", "))}</dd>
+              <dt>worktree / branch</dt><dd class="mono">${esc(run.worktree)} · ${esc(run.branch)}</dd>
+              <dt>base / agent</dt><dd class="mono">${esc(run.base)} · ${esc(run.agent)} · ${esc(run.model)}</dd>
+              <dt>review status</dt><dd><span class="badge ${decisionLabel(dec).cls}">${esc(decisionLabel(dec).text)}</span> <button class="link" type="button" data-open-review="${esc(run.id)}">打开 Result review</button></dd>
+            </dl>
+          </div>
+          <div class="panel">
+            <div class="eyebrow">Prompt snapshot</div>
+            <div class="snapshot" style="margin-top:6px">${esc(renderPrompt(t))}</div>
+          </div>
+        </div>
+
+        <div class="panel plain" style="margin-top:12px">
+          <div class="row between">
+            <div><strong>原始 Run 层（opaque / 不入 board data）</strong><div class="field-hint">.kanban-dispatch/ledger.json · .kanban-dispatch/results/${esc(run.id)}.json</div></div>
+            <span class="badge">final message · conversation snapshot · parsed result</span>
+          </div>
+          <div class="panel" style="margin-top:8px">
+            <div class="eyebrow">Final message（尾部 JSON 代码块摘录）</div>
+            <div class="snapshot" style="margin-top:6px">${esc(JSON.stringify(run.result, null, 2))}</div>
+          </div>
+        </div>
+
+        <div class="row between" style="margin-top:14px">
+          <button class="button quiet" type="button" data-goto-step="1">← Back to plan</button>
+          <div class="row">
+            <button class="button secondary" type="button" id="run-switch-btn">Runs 列表 / 切换历史</button>
+            <button class="button primary" type="button" data-open-review="${esc(run.id)}">Open Result review →</button>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  // ---------- Step 3: Result review ----------
+  function renderReview() {
+    const run = activeRun();
+    const dec = decisionOf(run);
+    const sel = selection(run.id);
+    const readonly = Boolean(dec);
+    const conflictFields = (!readonly && state.conflictSim) ? ["criteria"] : (dec ? Object.entries(dec.fields || {}).filter(([, v]) => v.status === "conflict").map(([k]) => k) : []);
+    const chip = decisionLabel(dec);
+
+    const proposals = run.result.field_proposals.map((p) => {
+      const isTarget = run.target_fields.includes(p.field);
+      const fieldDec = dec?.fields?.[p.field];
+      const conflict = fieldDec?.status === "conflict" || conflictFields.includes(p.field);
+      const selected = readonly ? (fieldDec ? fieldDec.status === "adopted" : false) : sel.fields.has(p.field);
+      const statusBadge = readonly && fieldDec
+        ? `<span class="badge ${fieldDec.status === "adopted" ? "green" : fieldDec.status === "dismissed" ? "gray" : "red"}">${esc(fieldDec.status)}</span>`
+        : "";
+      return `
+        <div class="proposal ${selected ? "selected" : ""} ${readonly && fieldDec?.status === "adopted" ? "decided-adopted" : ""} ${readonly && fieldDec?.status !== "adopted" ? "decided-dismissed" : ""} ${conflict ? "conflict" : ""}" data-proposal="${esc(p.field)}">
+          <div class="proposal-head">
+            <input type="checkbox" data-field-check="${esc(p.field)}" ${selected ? "checked" : ""} ${readonly ? "disabled" : ""} aria-label="采纳字段 ${esc(p.field)}">
+            <span class="chip field">${esc(p.field)}</span>
+            ${isTarget ? `<span class="badge green">target_field</span>` : `<span class="badge">额外建议 · 默认不选</span>`}
+            ${p.field === "description" ? `<span class="badge blue">追加到 description 顶部（保留旧内容）</span>` : `<span class="badge">替换字段值</span>`}
+            ${statusBadge}
+            ${conflict ? `<span class="badge red">冲突：launch 后已被修改</span>` : ""}
+          </div>
+          <p><span class="muted">Reason · </span>${esc(p.reason)}</p>
+          <div class="proposal-body">
+            <div class="text-box before"><span class="label">Before · 启动时服务端快照</span>${esc(run.beforeSnapshot[p.field] || "（空）")}</div>
+            <div class="text-box after"><span class="label">After · proposal.content</span>${esc(p.content)}</div>
+          </div>
+          <div class="evidence">${p.evidence.map((e) => `<code>${esc(e)}</code>`).join("")}</div>
+        </div>`;
+    }).join("");
+
+    const artifactRows = run.result.artifacts.map((a, i) => {
+      const expected = run.expected_artifacts.includes(a.kind);
+      const artDec = dec?.artifacts?.[String(i)];
+      const selected = readonly ? artDec?.status === "adopted" : sel.artifacts.has(i);
+      return `
+        <tr data-artifact="${i}">
+          <td class="c"><input type="checkbox" data-artifact-check="${i}" ${selected ? "checked" : ""} ${readonly ? "disabled" : ""} aria-label="采纳产物 ${esc(a.label)}"></td>
+          <td><span class="chip artifact">${esc(a.kind)}${a.subtype ? ` / ${esc(a.subtype)}` : ""}</span>${expected ? `<div class="field-hint" style="margin-top:3px">预期 kind</div>` : `<div class="field-hint" style="margin-top:3px">额外产物</div>`}${readonly && artDec ? `<div><span class="badge ${artDec.status === "adopted" ? "green" : "gray"}">${esc(artDec.status)}</span></div>` : ""}</td>
+          <td><strong>${esc(a.label)}</strong><div class="muted">${esc(a.summary)}</div></td>
+          <td class="mono">${esc(a.location)}</td>
+          <td>${a.metrics.length ? `<div class="metrics">${a.metrics.map((m) => `<span class="metric">${esc(m.name)} = ${esc(m.value)} ${esc(m.unit)}</span>`).join("")}</div>` : `<span class="muted">—</span>`}</td>
+        </tr>`;
+    }).join("");
+
+    const selectedFieldCount = readonly
+      ? Object.values(dec.fields || {}).filter((f) => f.status === "adopted").length
+      : sel.fields.size;
+    const selectedArtifactCount = readonly
+      ? Object.values(dec.artifacts || {}).filter((a) => a.status === "adopted").length
+      : sel.artifacts.size;
+
+    return `
+      <section class="card">
+        <div class="row between">
+          <div>
+            <div class="eyebrow">Result review · Step 3 ${readonly ? "· 历史 run（只读回放）" : ""}</div>
+            <h2>${readonly ? "已决策的 Result review" : "按字段 / 产物多选采纳"}</h2>
+            <p class="field-hint">Template 建议字段 ≠ Agent 返回字段 ≠ 最终采纳字段；三者分开展示。可从左侧 History/Runs 任意切换 run。</p>
+          </div>
+          <span class="badge ${readonly ? "green" : ""}">${esc(chip.text)}</span>
+        </div>
+
+        <div class="panel" style="margin-top:10px">
+          <div class="review-status-line">
+            <span class="badge">Run ID: <span class="mono">${esc(run.id)}</span></span>
+            <span class="badge">Task: ${esc(SNAPSHOT.title)} · <span class="mono">${esc(SNAPSHOT.id)}</span></span>
+            <span class="badge">Template: ${esc(run.template_label)} · stage ${esc(run.template_stage)}</span>
+            <span class="badge">Contract: ${esc(run.result.schema)}</span>
+            <span class="badge ${chip.cls}">Decision: ${esc(dec ? dec.status : "pending")}</span>
+          </div>
+          <p style="margin-top:8px">${esc(run.result.summary)}</p>
+          ${run.result.open_questions.length ? `<div style="margin-top:8px"><span class="field-hint">Open questions：</span>${run.result.open_questions.map((q) => `<span class="chip">${esc(q)}</span>`).join(" ")}</div>` : ""}
+        </div>
+
+        <div class="row between" style="margin-top:14px">
+          <h3>Field proposals <span class="muted">（${run.result.field_proposals.length}）</span></h3>
+          ${readonly ? "" : `<label class="row" style="gap:6px; font-size:12px"><input type="checkbox" id="conflict-sim" ${state.conflictSim ? "checked" : ""}> 模拟：criteria 在 launch 后被改过（冲突）</label>`}
+        </div>
+        <div class="stack" style="margin-top:8px">${proposals}</div>
+
+        <h3 style="margin-top:16px">Artifacts / Numbers <span class="muted">（${run.result.artifacts.length}）</span></h3>
+        <p class="field-hint">未勾选的 artifacts 仍保留在 Run detail 中，不丢失；勾选的会写入 task.artifacts + history provenance。kind 是固定小集合，subtype 为建议细分；未知 kind 归入 other 并保留 raw_kind。</p>
+        <div class="panel" style="margin-top:8px; padding:0; overflow-x:auto">
+          <table>
+            <thead><tr><th></th><th>Kind / subtype</th><th>Label / Summary</th><th>Location</th><th>Metrics</th></tr></thead>
+            <tbody>${artifactRows}</tbody>
+          </table>
+        </div>
+
+        ${dec ? `
+          <div class="panel tinted" style="margin-top:12px">
+            <strong>Decision recorded ${readonly ? "（历史，只读）" : ""}</strong>
+            <p class="field-hint" style="margin-top:4px">partial adoption：只写入勾选的字段与产物；其余字段/产物保留在 Run detail，不进入 task。</p>
+            <pre class="mono" style="margin-top:8px; overflow:auto">${esc(JSON.stringify(dec, null, 2))}</pre>
+            ${conflictFields.length ? `<div class="panel warn" style="margin-top:8px">冲突字段未写入，需人工合并：<span class="mono">${esc(conflictFields.join(", "))}</span></div>` : ""}
+            <div class="row" style="margin-top:10px">
+              <button class="button primary" type="button" data-goto-step="4">查看当前 Task →</button>
+              ${readonly ? `<button class="button secondary" type="button" id="reset-review-btn">返回最新待审 run</button>` : ""}
+            </div>
+          </div>
+        ` : `
+          <div class="adopt-bar">
+            <div class="count">
+              已选 <strong>${selectedFieldCount}</strong> 个字段 · <strong>${selectedArtifactCount}</strong> 个 artifacts
+              <span class="field-hint">（默认选中 target_fields 内字段 + 预期类型产物）</span>
+            </div>
+            <button class="button quiet" type="button" id="select-all-btn">全选</button>
+            <button class="button danger" type="button" id="dismiss-btn">Not adopt / Dismiss</button>
+            <button class="button primary" type="button" id="adopt-btn" ${selectedFieldCount + selectedArtifactCount === 0 ? "disabled" : ""}>Adopt selected</button>
+          </div>
+        `}
+      </section>
+    `;
+  }
+
+  // ---------- Step 4: Task ----------
+  function renderTask() {
+    const order = ["description", "pain", "value", "scope", "deliverable", "criteria", "who", "class", "approach", "find", "risk", "ship", "verify", "fit", "next"];
+    const fieldCards = order.filter((f) => state.taskFields[f]).map((f) => {
+      const updated = state.events.some((e) => e.type === "field_changed" && e.field === f && e.run_id === "run-7f3a9c");
+      const earliestAgentRun = state.events.find((e) => e.type === "field_changed" && e.field === f);
+      return `
+        <div class="task-field ${updated ? "updated" : ""}">
+          <div class="field-line">
+            <h4>${esc(f)}</h4>
+            ${updated ? `<span class="badge green">agent · run-7f3a9c</span>` : ""}
+            ${updated && f === "description" ? `<span class="badge blue">新记录追加在顶部</span>` : ""}
+            ${updated && f !== "description" ? `<span class="badge">替换</span>` : ""}
+            ${earliestAgentRun ? `<button class="link" type="button" data-open-review="${esc(earliestAgentRun.run_id)}">${updated ? "查看 Result review" : `来源 ${esc(earliestAgentRun.run_id)}`}</button>` : ""}
+          </div>
+          <p>${esc(fmt(state.taskFields[f]))}</p>
+        </div>`;
+    }).join("");
+
+    const artifacts = state.taskArtifacts.length ? state.taskArtifacts.map((a) => `
+      <div class="artifact-card">
+        <div class="row" style="gap:6px">
+          <span class="chip artifact">${esc(a.kind)}${a.subtype ? ` / ${esc(a.subtype)}` : ""}</span>
+          <strong>${esc(a.label)}</strong>
+          <span class="badge">source: ${esc(a.source)}</span>
+          <span class="badge mono">run: ${esc(a.run_id)}</span>
+        </div>
+        <div class="muted">${esc(a.summary)}</div>
+        <div class="row" style="gap:8px">
+          <span class="mono">${esc(a.location)}</span>
+          ${a.metrics?.length ? `<div class="metrics">${a.metrics.map((m) => `<span class="metric">${esc(m.name)} = ${esc(m.value)} ${esc(m.unit)}</span>`).join("")}</div>` : ""}
+        </div>
+        <div class="field-hint">template: ${esc(a.template_id)} · adopted_at: ${esc(a.adopted_at)} · <button class="link" type="button" data-open-review="${esc(a.run_id)}">打开 run review</button></div>
+      </div>`).join("") : `<div class="empty">暂无已采纳 artifacts。采纳自 Result review 后会出现在这里，并作为下一轮 Launch 的近期摘要。</div>`;
+
+    const timelineItems = [...state.events].reverse().map((ev) => {
+      let text = "";
+      if (ev.type === "run_launched") text = `<span class="badge blue">run</span> Launch <strong>${esc(ev.template)}</strong>`;
+      else if (ev.type === "field_changed") text = `<span class="badge green">field</span> Updated <strong class="mono">${esc(ev.field)}</strong> · before/after 已记录`;
+      else if (ev.type === "artifact_adopted") text = `<span class="badge">artifact</span> Adopted <strong>${esc(ev.label)}</strong> <span class="muted">(${esc(ev.kind)})</span>`;
+      else if (ev.type === "run_dismissed") text = `<span class="badge gray">decision</span> Dismissed result`;
+      return `<div class="timeline-item">
+        <time>${esc(ev.time)}</time>
+        <div>${text} · <button class="link mono" type="button" data-open-review="${esc(ev.run_id)}">${esc(ev.run_id)}</button></div>
+      </div>`;
+    }).join("");
+
+    return `
+      <section class="card">
+        <div class="row between">
+          <div>
+            <div class="eyebrow">Task detail · Step 4</div>
+            <h2>字段 + Artifacts + History（闭环落点）</h2>
+            <p class="field-hint">仍为 In progress（run 不自动改状态）；如开发完成，由人显式推进到 Delivering。左侧抽屉与这里的 History 是同一入口。</p>
+          </div>
+          <div class="row">
+            <button class="button secondary small" type="button" id="pill-open-drawer">☰ History &amp; runs</button>
+            <span class="badge green">In progress</span>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-top:12px; align-items:start">
+          <div>
+            <h3 style="margin-bottom:8px">Fields</h3>
+            <div class="stack">${fieldCards}</div>
+          </div>
+          <div class="stack">
+            <div>
+              <h3 style="margin-bottom:8px">Artifacts / Evidence <span class="muted">（task.artifacts · ${state.taskArtifacts.length}）</span></h3>
+              <div class="stack">${artifacts}</div>
+            </div>
+            <details class="panel">
+              <summary>Artifact 类型表（kind / subtype / 兜底）</summary>
+              <div class="field-hint" style="margin-top:8px; line-height:1.7">
+                commit (fix/feat/refactor/merge) · file (source/test/config/doc) · test_result (unit/integration/e2e/regression) · benchmark (latency/throughput/memory/cost/failure_rate) · dataset (input/output/fixture) · report (investigation/risk/review) · metric (count/ratio/duration) · command (test/build/repro) · note (decision/handoff) · link (issue/pr/doc/dashboard) · <strong>other</strong>（未知/不覆盖的情况：归入 other，保留 raw_kind + tags + summary，仍可采纳，不需要改 schema）
+              </div>
+            </details>
+            <div>
+              <h3 style="margin-bottom:8px">History <span class="muted">（${state.events.length}）</span></h3>
+              <div class="panel timeline">${timelineItems}</div>
+            </div>
+            <div class="panel tinted">
+              <strong>下一轮 Launch</strong>
+              <p class="field-hint" style="margin-top:4px">任务快照只带最近/摘要 artifacts（kind + label + metrics 摘要），避免 Prompt 过长；若开发已完成，推荐切换到 Delivering 的 <em>Verify delivery</em>。</p>
+              <div class="row" style="margin-top:8px">
+                <button class="button primary" type="button" data-goto-step="1">再次 Launch agent</button>
+                <button class="button secondary" type="button" onclick="alert('Prototype: 显式推进到 Delivering 后，Launch tabs 会优先推荐 Verify delivery。')">推进到 Delivering</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  function nowTime() {
+    return new Date().toISOString().slice(0, 16).replace("T", " ");
+  }
+
+  function applyAdoption() {
+    const run = activeRun();
+    const sel = selection(run.id);
+    const decision = { status: "partially_adopted", fields: {}, artifacts: {} };
+    const adoptedFields = [];
+    const conflictFields = state.conflictSim ? ["criteria"] : [];
+    state.conflictFields = conflictFields;
+    const now = nowTime();
+
+    for (const p of run.result.field_proposals) {
+      if (!sel.fields.has(p.field)) {
+        decision.fields[p.field] = { status: "dismissed" };
+        continue;
+      }
+      if (conflictFields.includes(p.field)) {
+        decision.fields[p.field] = { status: "conflict", reason: "changed_since_launch" };
+        continue;
+      }
+      decision.fields[p.field] = { status: "adopted", at: now };
+      const before = state.taskFields[p.field];
+      if (p.field === "description") {
+        const header = `[2026-12-29 · Agent run ${run.id} · ${run.template_label}]\n`;
+        state.taskFields.description = `${header}${p.content}\n\n---\n\n${before ?? ""}`;
+      } else {
+        state.taskFields[p.field] = p.content;
+      }
+      adoptedFields.push(p.field);
+    }
+
+    for (let i = 0; i < run.result.artifacts.length; i++) {
+      const a = run.result.artifacts[i];
+      if (!sel.artifacts.has(i)) {
+        decision.artifacts[String(i)] = { status: "dismissed" };
+        continue;
+      }
+      decision.artifacts[String(i)] = { status: "adopted", at: now };
+      state.taskArtifacts.push({
+        id: `artifact_${i}_${run.id}`,
+        kind: a.kind, subtype: a.subtype, label: a.label, location: a.location, summary: a.summary, metrics: a.metrics,
+        run_id: run.id, template_id: run.template_id, adopted_at: now, source: "agent_result",
+      });
+      state.events.push({ time: now, type: "artifact_adopted", run_id: run.id, kind: a.kind, label: a.label });
+    }
+
+    const adoptedArtifactCount = Object.values(decision.artifacts).filter((x) => x.status === "adopted").length;
+    const anyAdopted = adoptedFields.length > 0 || adoptedArtifactCount > 0;
+    if (anyAdopted && (adoptedFields.length < run.result.field_proposals.length || adoptedArtifactCount < run.result.artifacts.length || conflictFields.length)) {
+      decision.status = "partially_adopted";
+    } else if (anyAdopted) {
+      decision.status = "adopted";
+    } else {
+      decision.status = "dismissed";
+    }
+    state.decisions[run.id] = decision;
+    for (const f of adoptedFields) {
+      state.events.push({ time: now, type: "field_changed", run_id: run.id, field: f });
+    }
+    if (!anyAdopted) state.events.push({ time: now, type: "run_dismissed", run_id: run.id });
+  }
+
+  function render() {
+    renderTop();
+    const stage = $("stage");
+    stage.innerHTML = state.step === 1 ? renderLaunch() : state.step === 2 ? renderRun() : state.step === 3 ? renderReview() : renderTask();
+    bind();
+    renderDrawer();
+    $("state-json").textContent = JSON.stringify({
+      step: state.step,
+      activeRunId: state.activeRunId,
+      drawer: state.drawer,
+      decisions: state.decisions,
+      taskFields: state.taskFields,
+      taskArtifacts: state.taskArtifacts,
+      events: state.events,
+    }, null, 2);
+  }
+
+  function bind() {
+    document.querySelectorAll(".stage-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.selectedTemplateId = btn.dataset.template;
+        state.promptEdited = null;
+        render();
+      });
+    });
+    const promptArea = $("prompt-area");
+    if (promptArea) promptArea.addEventListener("input", () => { state.promptEdited = promptArea.value; });
+    document.querySelectorAll(".tab-pair button").forEach((btn, index) => {
+      btn.addEventListener("click", () => { state.launchTab = index === 0 ? "playbook" : "plan"; render(); });
+    });
+    const prepare = $("prepare-plan-btn");
+    if (prepare) prepare.addEventListener("click", () => { state.launchTab = "plan"; render(); });
+    const launch = $("launch-btn");
+    if (launch) launch.addEventListener("click", () => {
+      state.runFrozen = true;
+      state.activeRunId = "run-7f3a9c";
+      state.step = 2;
+      render();
+    });
+
+    document.querySelectorAll("[data-goto-step]").forEach((btn) => {
+      btn.addEventListener("click", () => goStep(Number(btn.dataset.gotoStep)));
+    });
+    document.querySelectorAll("[data-open-review]").forEach((btn) => {
+      btn.addEventListener("click", () => selectRun(btn.dataset.openReview, 3));
+    });
+    const runSwitch = $("run-switch-btn");
+    if (runSwitch) runSwitch.addEventListener("click", () => openDock("runs"));
+    const pillDrawer = $("pill-open-drawer");
+    if (pillDrawer) pillDrawer.addEventListener("click", () => openDock("runs"));
+
+    // Field/artifact checkboxes (pending run only)
+    document.querySelectorAll("[data-field-check]").forEach((box) => {
+      box.addEventListener("change", () => {
+        const run = activeRun();
+        const sel = selection(run.id);
+        if (box.checked) sel.fields.add(box.dataset.fieldCheck); else sel.fields.delete(box.dataset.fieldCheck);
+        render();
+      });
+    });
+    document.querySelectorAll("[data-artifact-check]").forEach((box) => {
+      box.addEventListener("change", () => {
+        const run = activeRun();
+        const sel = selection(run.id);
+        const index = Number(box.dataset.artifactCheck);
+        if (box.checked) sel.artifacts.add(index); else sel.artifacts.delete(index);
+        render();
+      });
+    });
+    const conflictSim = $("conflict-sim");
+    if (conflictSim) conflictSim.addEventListener("change", () => { state.conflictSim = conflictSim.checked; render(); });
+    const selectAll = $("select-all-btn");
+    if (selectAll) selectAll.addEventListener("click", () => {
+      const run = activeRun();
+      const sel = selection(run.id);
+      sel.fields = new Set(run.result.field_proposals.map((p) => p.field));
+      sel.artifacts = new Set(run.result.artifacts.map((_, i) => i));
+      render();
+    });
+    const adopt = $("adopt-btn");
+    if (adopt) adopt.addEventListener("click", () => { applyAdoption(); render(); });
+    const dismiss = $("dismiss-btn");
+    if (dismiss) dismiss.addEventListener("click", () => {
+      const run = activeRun();
+      const now = nowTime();
+      state.decisions[run.id] = {
+        status: "dismissed",
+        fields: Object.fromEntries(run.result.field_proposals.map((p) => [p.field, { status: "dismissed" }])),
+        artifacts: Object.fromEntries(run.result.artifacts.map((_, i) => [String(i), { status: "dismissed" }])),
+      };
+      state.events.push({ time: now, type: "run_dismissed", run_id: run.id });
+      state.conflictFields = [];
+      render();
+    });
+    const resetReview = $("reset-review-btn");
+    if (resetReview) resetReview.addEventListener("click", () => selectRun("run-7f3a9c", 3));
+  }
+
+  // ---------- History column interactions (click only) ----------
+  function openDock(tab) {
+    state.drawer.open = true;
+    if (tab) state.drawer.tab = tab;
+    render();
+  }
+  function closeDock() {
+    state.drawer.open = false;
+    render();
+  }
+
+  $("open-drawer-btn").addEventListener("click", () => {
+    if (state.drawer.open) closeDock();
+    else openDock("runs");
+  });
+  $("drawer-close").addEventListener("click", closeDock);
+  $("drawer-tab-runs").addEventListener("click", () => { state.drawer.tab = "runs"; render(); });
+  $("drawer-tab-timeline").addEventListener("click", () => { state.drawer.tab = "timeline"; render(); });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.drawer.open) { closeDock(); event.stopPropagation(); }
+  });
+
+  document.querySelectorAll(".step").forEach((btn) => btn.addEventListener("click", () => {
+    const target = Number(btn.dataset.step);
+    if (target === 1 || state.runFrozen) goStep(target);
+  }));
+  $("open-launch-btn").addEventListener("click", () => goStep(1));
+
+  selection("run-7f3a9c");
+  render();
+})();
+</script>
+</body>
+</html>
