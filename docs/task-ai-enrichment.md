@@ -59,7 +59,7 @@ The **AI improve** popup includes a collapsed **View prompt** section. Expanding
 rendered **System prompt** and **User prompt** that the current request sends. Technical metadata
 (version/revision, endpoint/model/URL and config path) stays out of this panel. The preview uses the same server-side
 prompt assembly as generation through `POST /api/ai/prompt-preview`; it does not call the model,
-write board state, take the busy slot or log prompt bodies. Keeping the preview collapsed avoids
+write board state, take a generation slot or log prompt bodies. Keeping the preview collapsed avoids
 loading it until you ask to inspect it.
 
 Editable prompt guidance is stored in a Git-tracked repository file,
@@ -89,7 +89,7 @@ can tell which prompt revision generated a suggestion.
 
 Each eligible text field has its own compact **✨** button:
 
-- Title, Notes/description, Attention note
+- Title, Description, Attention note
 - Pain, Value, Scope, Deliverable, Criteria, Who
 - Ship, Approach, Find, Risk, Stuck, Dependency, Verify, Fit, Next
 
@@ -134,7 +134,7 @@ for example:
 - Scope: `Address [main pain] for [key value]; exclude [out of scope].`
 - Deliverable: `Provide [usable output] for [who] to [use].`
 - Attention note: the template for the current category (Clarify / Align / Solve / Follow up / At Risk)
-- Notes: `Context, ideas, or the next small step…`
+- Description: `Context, ideas, or the next small step…`
 - Title: no bracket template; a concise, specific, actionable title rule is used instead
 
 Whole-task suggestions include each target field's shadow comment in the prompt, while Title uses
@@ -173,8 +173,10 @@ refines the current output instead of starting over.
 ## Cancel, apply failure and recovery
 
 - Closing the dialog during generation aborts the browser request. The server cancels the upstream
-  task when the client disconnects and releases its single-request busy slot promptly, so closing
-  and retrying no longer leaves `Another AI request is still running`.
+  task when the client disconnects and releases its concurrency slot promptly. User-initiated AI
+  requests allow up to five concurrent upstream calls; background alias generation uses a separate
+  lane, so it does not consume one of those slots. A sixth concurrent user request still fails
+  fast with `busy` instead of queuing.
 - The dialog closes on successful apply. If saving fails, adopted values remain in the draft and
   the dialog shows the failure; close it and use the task footer's Retry/Save & close mechanism.
 - Model responses are parsed tolerantly: one JSON object is extracted even if a provider wraps it

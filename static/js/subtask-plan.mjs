@@ -1,5 +1,5 @@
-import { improveWholeTask, loadAiSettings, planSubtasks } from "./ai-api.mjs";
-import { buildTaskImproveRequest, taskPayloadFields } from "./task-enrich.mjs";
+import { loadAiSettings, planSubtasks } from "./ai-api.mjs";
+import { taskPayloadFields } from "./task-enrich.mjs";
 import { el } from "./ui.mjs";
 import { stageName } from "./workflow.mjs";
 
@@ -8,6 +8,16 @@ export const SUBTASK_DEFINITION_FIELDS = [
   "checks.deliverable", "checks.criteria", "checks.who",
 ];
 export const SUBTASK_CHECK_KEYS = ["pain", "value", "scope", "deliverable", "criteria", "approach"];
+export const SUBTASK_PLAN_LIMITS = {
+  maxGaps: SUBTASK_DEFINITION_FIELDS.length,
+  maxQuestions: 3,
+  maxSubtasks: 6,
+  summary: 160,
+  note: 240,
+  question: 160,
+  rationale: 240,
+  draft: 240,
+};
 
 const FIELD_LABELS = {
   title: "Title", description: "Description", attention_note: "Attention note",
@@ -18,10 +28,17 @@ const FIELD_LABELS = {
   "checks.verify": "Verify", "checks.fit": "Fit", "checks.next": "Next",
 };
 const FIELD_LIMITS = { title: 200, description: 4000, attention_note: 500 };
-const KIND_LABEL = { wording: "Wording only", evidence: "Makes evidence explicit", proposal: "New requirement — review" };
 
 const labelOf = (field) => FIELD_LABELS[field] || field;
 const limitOf = (field) => FIELD_LIMITS[field] || 4000;
+const collapseText = (value) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "");
+const truncateText = (text, max) => (text.length > max ? text.slice(0, max).trimEnd() : text);
+const cleanText = (value, max) => truncateText(collapseText(value), max);
+const cleanSentence = (value, max) => {
+  const text = collapseText(value);
+  const first = text.split(/(?<=[.!?])\s+|(?<=[。！？])/, 1)[0].trim();
+  return truncateText(first, max);
+};
 
 export function buildSubtaskPlanRequest({ requestId, taskId, taskContext, projectTitle = "", related = [] }) {
   return {
@@ -60,7 +77,7 @@ function fieldValue(context, field) {
   return "";
 }
 
-/** Normalize a subtask plan response; reject mismatched envelopes and malformed plans. */
+/** Normalize a subtask plan response and enforce the information budget. */
 export function normalizeSubtaskPlanResponse(response, { requestId, taskId }) {
   if (!response || response.request_id !== requestId || response.task_id !== taskId) {
     throw new Error("The AI response did not match this task request.");
@@ -68,11 +85,25 @@ export function normalizeSubtaskPlanResponse(response, { requestId, taskId }) {
   if (!["needs_definition", "ready"].includes(response.status)) {
     throw new Error("The AI returned an unexpected subtask plan.");
   }
+  const seenGaps = new Set();
   const gaps = (Array.isArray(response.gaps) ? response.gaps : [])
-    .filter((item) => item && typeof item.field === "string" && SUBTASK_DEFINITION_FIELDS.includes(item.field))
-    .map((item) => ({ field: item.field, note: typeof item.note === "string" ? item.note : "" }));
+    .filter((item) => {
+      if (!item || typeof item.field !== "string" || !SUBTASK_DEFINITION_FIELDS.includes(item.field)) return false;
+      if (seenGaps.has(item.field) || seenGaps.size >= SUBTASK_PLAN_LIMITS.maxGaps) return false;
+      seenGaps.add(item.field);
+      return true;
+    })
+    .map((item) => ({
+      field: item.field,
+      note: cleanText(item.note, SUBTASK_PLAN_LIMITS.note),
+      question: cleanText(item.question, SUBTASK_PLAN_LIMITS.question),
+      draft: typeof item.draft === "string"
+        ? item.draft.trim().slice(0, Math.min(limitOf(item.field), SUBTASK_PLAN_LIMITS.draft))
+        : "",
+    }));
   const subtasks = (Array.isArray(response.subtasks) ? response.subtasks : [])
     .filter((item) => item && typeof item.title === "string" && item.title.trim())
+    .slice(0, SUBTASK_PLAN_LIMITS.maxSubtasks)
     .map((item) => {
       const checks = {};
       for (const [rawKey, rawValue] of Object.entries(item.checks && typeof item.checks === "object" ? item.checks : {})) {
@@ -85,26 +116,28 @@ export function normalizeSubtaskPlanResponse(response, { requestId, taskId }) {
         title: item.title.trim().slice(0, 200),
         description: typeof item.description === "string" ? item.description.trim().slice(0, 4000) : "",
         checks,
-        rationale: typeof item.rationale === "string" ? item.rationale.trim() : "",
+        rationale: cleanText(item.rationale, SUBTASK_PLAN_LIMITS.rationale),
       };
     })
     .filter((item) => item.title);
   return {
     status: response.status,
-    summary: typeof response.summary === "string" ? response.summary : "",
+    summary: cleanSentence(response.summary, SUBTASK_PLAN_LIMITS.summary),
     gaps: response.status === "needs_definition" ? gaps : [],
-    questions: (Array.isArray(response.questions) ? response.questions : []).filter((item) => typeof item === "string" && item.trim()),
+    questions: (Array.isArray(response.questions) ? response.questions : [])
+      .filter((item) => typeof item === "string" && item.trim())
+      .slice(0, SUBTASK_PLAN_LIMITS.maxQuestions)
+      .map((item) => cleanText(item, SUBTASK_PLAN_LIMITS.question)),
     subtasks: response.status === "ready" ? subtasks : [],
     warnings: (Array.isArray(response.warnings) ? response.warnings : []).filter((item) => typeof item === "string" && item.trim()),
   };
 }
 
-/** Subtask planning dialog: definition check, optional field completion, then reviewed one-level creation. */
+/** Subtask planning dialog: gap answers first, then a compact subtask checklist. */
 export function createSubtaskPlanPopup({
   taskId, projectTitle, getContext, getRelated, applyFields, createSubtasks, isActive,
   openAiSettings = () => {},
   loadSettings = loadAiSettings,
-  generateTask = improveWholeTask,
   generatePlan = planSubtasks,
 }) {
   const $ = (id) => document.getElementById(id);
@@ -112,15 +145,15 @@ export function createSubtaskPlanPopup({
   const closeButton = $("subtask-plan-close"), doneButton = $("subtask-plan-done");
   const statusNode = $("subtask-plan-status"), errorNode = $("subtask-plan-error");
   const setup = $("subtask-plan-setup"), setupText = $("subtask-plan-setup-text");
-  const questionsHost = $("subtask-plan-questions"), preview = $("subtask-plan-preview");
-  const summaryHost = $("subtask-plan-summary"), existingNode = $("subtask-plan-existing");
-  const definitionSection = $("subtask-plan-definition"), gapsHost = $("subtask-plan-gaps");
-  const fieldSelect = $("subtask-plan-fields"), fieldGrid = $("subtask-plan-field-grid");
-  const suggestionsHost = $("subtask-plan-suggestions"), subtasksHost = $("subtask-plan-subtasks");
+  const preview = $("subtask-plan-preview");
+  const headlineNode = $("subtask-plan-headline"), noSplitNode = $("subtask-plan-no-split");
+  const existingNode = $("subtask-plan-existing");
+  const definitionSection = $("subtask-plan-definition"), gapCardsHost = $("subtask-plan-gap-cards");
+  const gapTabs = $("subtask-plan-gap-tabs");
+  const subtasksHost = $("subtask-plan-subtasks");
   const warningNode = $("subtask-plan-warning");
   const openSettingsButton = $("subtask-plan-open-settings");
-  const improveButton = $("subtask-plan-improve"), applyButton = $("subtask-plan-apply");
-  const recheckButton = $("subtask-plan-recheck"), regenerateButton = $("subtask-plan-regenerate");
+  const recheckButton = $("subtask-plan-recheck"), acceptAllButton = $("subtask-plan-accept-all"), regenerateButton = $("subtask-plan-regenerate");
   const createButton = $("subtask-plan-create");
   const listeners = new AbortController();
   const listen = (node, type, handler) => node.addEventListener(type, handler, { signal: listeners.signal });
@@ -129,12 +162,11 @@ export function createSubtaskPlanPopup({
   let sequence = 0, requestController = null;
   let state = "idle", errorMessage = "", notice = "";
   let planResult = null;
-  let selectedDefinitionFields = new Set();
-  let suggestions = [];
+  let gapCards = [], activeGapIndex = 0, gapEdits = new Map();
   let subtasks = [];
-  let questions = [], warnings = [];
+  let warnings = [];
   let plannedContextKey = null;
-  let suggestionRefs = new Map(), subtaskRefs = new Map();
+  let gapRefs = new Map(), subtaskRefs = new Map();
 
   function setupProblem() {
     if (!settingsLoaded) return "Loading AI settings…";
@@ -151,109 +183,142 @@ export function createSubtaskPlanPopup({
     const ready = planResult?.status === "ready";
     const needs = planResult?.status === "needs_definition";
     openSettingsButton.hidden = !(problem && settingsLoaded);
-    improveButton.hidden = !needs || Boolean(problem);
-    improveButton.disabled = locked() || !selectedDefinitionFields.size;
-    const selectedSuggestions = suggestions.filter((row) => row.selected && !row.applied);
-    applyButton.hidden = !needs || !suggestions.length || Boolean(problem);
-    applyButton.disabled = locked() || !selectedSuggestions.length;
     recheckButton.hidden = !needs || Boolean(problem);
-    recheckButton.disabled = locked();
+    const acceptedCount = gapCards.filter((card) => card.accepted).length;
+    recheckButton.disabled = locked() || !acceptedCount;
+    recheckButton.textContent = acceptedCount
+      ? (acceptedCount === gapCards.length
+        ? `Save all ${acceptedCount} & plan again`
+        : `Save ${acceptedCount} accepted & plan again`)
+      : "Save accepted & plan again";
+    const allAccepted = gapCards.length > 0 && gapCards.every((card) => card.accepted);
+    acceptAllButton.hidden = !needs || !gapCards.length || Boolean(problem);
+    acceptAllButton.disabled = locked() || allAccepted;
+    acceptAllButton.textContent = allAccepted ? "All accepted" : "Accept all";
     regenerateButton.hidden = !ready || Boolean(problem);
     regenerateButton.disabled = locked();
+    const selected = subtasks.filter((row) => row.selected).length;
     createButton.hidden = !ready || !subtasks.length || Boolean(problem);
-    createButton.disabled = locked() || !subtasks.some((row) => row.selected);
+    createButton.disabled = locked() || !selected;
+    createButton.textContent = selected ? `Create ${selected} subtask${selected === 1 ? "" : "s"}` : "Create subtasks";
     doneButton.disabled = applying || creating;
     closeButton.disabled = applying || creating;
     if (problem) statusNode.textContent = state === "loading" ? "Loading AI settings…" : "";
     else if (state === "generating") statusNode.textContent = "Checking task definition and planning subtasks…";
-    else if (state === "improving") statusNode.textContent = "Improving selected definition fields…";
-    else if (state === "applying") statusNode.textContent = "Applying selected fields to draft and saving…";
+    else if (state === "applying") statusNode.textContent = "Saving answers to draft…";
     else if (state === "creating") statusNode.textContent = "Creating selected subtasks…";
     else statusNode.textContent = notice;
     statusNode.hidden = !statusNode.textContent;
   }
 
-  function renderQuestions() {
-    questionsHost.replaceChildren();
-    questionsHost.hidden = !questions.length;
-    if (!questions.length) return;
-    questionsHost.append(el("h4", {}, ["Questions for you"]), el("ul", {}, questions.map((question) => el("li", {}, [question]))));
+  function renderHeadline() {
+    if (!planResult) {
+      headlineNode.hidden = true;
+      noSplitNode.hidden = true;
+      return;
+    }
+    if (planResult.status === "needs_definition") {
+      const count = gapCards.length;
+      headlineNode.textContent = count
+        ? `Fill ${count} gap${count === 1 ? "" : "s"} to split`
+        : "Clarify the definition to split.";
+      noSplitNode.hidden = true;
+    } else {
+      headlineNode.textContent = planResult.summary || "";
+      noSplitNode.hidden = subtasks.length > 0;
+    }
+    headlineNode.hidden = !headlineNode.textContent;
   }
 
-  function renderSummary() {
-    summaryHost.replaceChildren();
-    if (!planResult) return;
-    if (planResult.summary) summaryHost.append(el("p", { class: "ai-main-issue" }, [planResult.summary]));
-    if (planResult.status === "ready" && !subtasks.length) {
-      summaryHost.append(el("p", { class: "ai-no-change" }, ["No subtask split suggested."]));
-    }
-    const children = (getRelated() || []).filter((item) => item.relation === "child");
+  function renderExisting() {
+    const ready = planResult?.status === "ready";
+    const children = ready ? (getRelated() || []).filter((item) => item.relation === "child") : [];
     existingNode.hidden = !children.length;
     existingNode.textContent = children.length
-      ? `Existing subtasks: ${children.map((child) => `${child.title} (${stageName(child.status)})`).join(", ")}`
+      ? `${children.length} existing subtask${children.length === 1 ? "" : "s"} kept as-is; duplicates excluded.`
       : "";
   }
 
-  function renderGaps() {
-    gapsHost.replaceChildren();
-    const gaps = planResult?.status === "needs_definition" ? planResult.gaps : [];
-    gapsHost.hidden = !gaps.length;
-    if (!gaps.length) return;
-    gapsHost.append(
-      el("strong", {}, ["Definition gaps"]),
-      el("ul", {}, gaps.map((gap) => el("li", {}, [`${labelOf(gap.field)}: ${gap.note || "Needs clarification."}`]))),
-    );
+  function syncGapAcceptance(index, card, label) {
+    const row = gapTabs.querySelector(`[data-gap-tab-row="${index}"]`);
+    const tab = gapTabs.querySelector(`[data-gap-tab="${index}"]`);
+    const checkbox = row?.querySelector("[data-gap-accept]");
+    if (checkbox) checkbox.checked = card.accepted;
+    row?.classList.toggle("is-accepted", card.accepted);
+    tab?.classList.toggle("is-accepted", card.accepted);
+    tab?.setAttribute("aria-label", `${index + 1} ${label}${card.accepted ? ", accepted" : ""}`);
   }
 
-  function renderDefinitionFields() {
+  function renderGaps() {
     const show = planResult?.status === "needs_definition";
     definitionSection.hidden = !show;
-    if (!show) return;
-    fieldGrid.replaceChildren();
-    const legend = fieldSelect.querySelector("legend");
-    if (legend) legend.textContent = `Fields to complete (${selectedDefinitionFields.size} selected)`;
-    for (const field of SUBTASK_DEFINITION_FIELDS) {
-      const checkbox = el("input", { type: "checkbox", value: field, "data-subtask-field": field, checked: selectedDefinitionFields.has(field) });
-      checkbox.disabled = locked();
-      checkbox.addEventListener("change", () => {
-        if (checkbox.checked) selectedDefinitionFields.add(field); else selectedDefinitionFields.delete(field);
-        if (legend) legend.textContent = `Fields to complete (${selectedDefinitionFields.size} selected)`;
+    gapTabs.replaceChildren();
+    gapCardsHost.replaceChildren();
+    gapRefs = new Map();
+    if (!show) {
+      gapTabs.hidden = true;
+      return;
+    }
+    activeGapIndex = Math.min(Math.max(activeGapIndex, 0), Math.max(gapCards.length - 1, 0));
+    gapTabs.hidden = !gapCards.length;
+    gapCards.forEach((card, index) => {
+      const label = labelOf(card.field);
+      const tab = el("button", {
+        type: "button", class: `subtask-gap-tab${card.accepted ? " is-accepted" : ""}`,
+        role: "tab", "data-gap-tab": String(index), "aria-selected": index === activeGapIndex ? "true" : "false",
+        "aria-label": `${index + 1} ${label}${card.accepted ? ", accepted" : ""}`,
+      }, [`${index + 1} ${label}`]);
+      tab.disabled = locked();
+      tab.addEventListener("click", () => {
+        if (locked() || index === activeGapIndex) return;
+        activeGapIndex = index;
+        errorMessage = "";
+        render();
+      });
+      const accept = el("input", {
+        type: "checkbox", "data-gap-accept": card.field,
+        "aria-label": `Mark ${label} answer OK`, checked: card.accepted,
+      });
+      accept.disabled = locked();
+      accept.addEventListener("change", () => {
+        card.accepted = accept.checked;
+        errorMessage = "";
+        syncGapAcceptance(index, card, label);
         renderFooter();
       });
-      fieldGrid.append(el("label", { class: "checkbox-field" }, [checkbox, el("span", {}, [labelOf(field)])]));
-    }
-  }
-
-  function renderSuggestions() {
-    suggestionsHost.replaceChildren();
-    suggestionRefs = new Map();
-    suggestionsHost.hidden = !suggestions.length;
-    for (const row of suggestions) {
-      const label = labelOf(row.field);
-      const checkbox = el("input", { type: "checkbox", checked: row.selected, "data-apply-field": row.field, "aria-label": `Apply ${label} suggestion` });
-      checkbox.disabled = locked() || row.applied;
-      checkbox.addEventListener("change", () => { row.selected = checkbox.checked; renderFooter(); });
-      const afterInput = el("textarea", { class: "subtask-plan-suggestion", maxlength: limitOf(row.field), "aria-label": `Suggested ${label}` }, [row.after]);
-      afterInput.disabled = locked() || row.applied;
-      afterInput.addEventListener("input", () => { row.after = afterInput.value; renderFooter(); });
-      const before = el("div", { class: "ai-before", tabindex: "0", "aria-label": `Current ${label}` }, [row.before || "Not answered"]);
-      const node = el("div", { class: `ai-change-row${row.applied ? " is-applied" : ""}`, "data-apply-field-row": row.field }, [
-        el("div", { class: "ai-change-head" }, [
-          el("label", { class: "checkbox-field subtask-plan-suggestion-head" }, [checkbox, el("strong", {}, [label])]),
-          el("span", { class: "ai-kind" }, [row.applied ? "Applied" : (KIND_LABEL[row.kind] || "Review")]),
-        ]),
-        el("div", { class: "ai-diff" }, [
-          el("div", { class: "ai-side" }, [el("span", { class: "field-hint" }, ["Current"]), before]),
-          el("div", { class: "ai-side ai-suggested-side" }, [
-            el("span", { class: "field-hint" }, ["Suggested"]),
-            afterInput,
-          ]),
-        ]),
-        el("p", { class: "field-hint" }, [row.reason || "Review this suggestion."]),
+      const checkLabel = el("label", { class: "subtask-gap-tab-check", title: `Mark ${label} answer OK` }, [
+        accept,
+        el("span", { "aria-hidden": "true" }, ["OK"]),
       ]);
-      suggestionsHost.append(node);
-      suggestionRefs.set(row.field, { checkbox, afterInput, node });
-    }
+      gapTabs.append(el("div", {
+        class: `subtask-gap-tab-row${index === activeGapIndex ? " is-selected" : ""}${card.accepted ? " is-accepted" : ""}`,
+        "data-gap-tab-row": String(index),
+      }, [tab, checkLabel]));
+    });
+    const card = gapCards[activeGapIndex];
+    if (!card) return;
+    const label = labelOf(card.field);
+    const textarea = el("textarea", {
+      rows: 3, maxlength: limitOf(card.field), "data-gap-field": card.field,
+      "aria-label": `${label} answer`, placeholder: `Write ${label.toLowerCase()}…`,
+    }, [card.draft]);
+    textarea.disabled = locked();
+    textarea.addEventListener("input", () => {
+      card.draft = textarea.value;
+      gapEdits.set(card.field, card.draft);
+      if (card.accepted) {
+        card.accepted = false;
+        syncGapAcceptance(activeGapIndex, card, label);
+      }
+      renderFooter();
+    });
+    const head = el("div", { class: "subtask-gap-head" }, [el("strong", {}, [label])]);
+    if (card.note) head.append(el("span", { class: "subtask-gap-note" }, [card.note]));
+    const children = [head];
+    if (card.question) children.push(el("p", { class: "subtask-gap-question" }, [card.question]));
+    children.push(textarea);
+    gapCardsHost.append(el("section", { class: "subtask-gap-card", "data-gap-card": card.field }, children));
+    gapRefs.set(card.field, { textarea });
   }
 
   function renderSubtasks() {
@@ -269,34 +334,41 @@ export function createSubtaskPlanPopup({
       const titleInput = el("input", { class: "subtask-plan-item-title", type: "text", maxlength: 200, value: draft.title, "aria-label": `Subtask ${index + 1} title`, placeholder: "Subtask title" });
       titleInput.disabled = locked();
       titleInput.addEventListener("input", () => { draft.title = titleInput.value; renderFooter(); });
-      const fieldLabel = (field) => {
-        const label = el("label", {}, [labelOf(field)]);
-        return label;
-      };
-      const description = el("textarea", { rows: 2, maxlength: 4000, "aria-label": `Subtask ${index + 1} notes`, placeholder: "Context, notes or next small step…" }, [draft.description]);
+      const outcome = el("p", { class: "subtask-plan-item-outcome" });
+      const outcomeText = () => String(draft.description || "").trim().split(/\r?\n/)[0].trim();
+      outcome.textContent = outcomeText();
+      outcome.hidden = !outcome.textContent;
+
+      const fieldLabel = (field) => el("label", {}, [labelOf(field)]);
+      const description = el("textarea", { rows: 2, maxlength: 4000, "aria-label": `Subtask ${index + 1} description`, placeholder: "Context, ideas, or the next small step…" }, [draft.description]);
       description.disabled = locked();
-      description.addEventListener("input", () => { draft.description = description.value; });
       const descriptionLabel = fieldLabel("description");
       descriptionLabel.append(description);
-      const detailsChildren = [el("summary", {}, ["Definition fields"]), descriptionLabel];
-      const details = el("details", { class: "subtask-plan-fields" }, detailsChildren);
+      description.addEventListener("input", () => {
+        draft.description = description.value;
+        const next = outcomeText();
+        outcome.textContent = next;
+        outcome.hidden = !next;
+      });
+      const detailsChildren = [el("summary", {}, ["Details"]), descriptionLabel];
       for (const key of SUBTASK_CHECK_KEYS) {
-        if (!(key in draft.checks)) continue;
         const field = `checks.${key}`;
-        const textarea = el("textarea", { rows: 2, maxlength: 4000, "aria-label": `Subtask ${index + 1} ${labelOf(field)}` }, [draft.checks[key]]);
+        const textarea = el("textarea", { rows: 2, maxlength: 4000, "aria-label": `Subtask ${index + 1} ${labelOf(field)}` }, [draft.checks[key] || ""]);
         textarea.disabled = locked();
         textarea.addEventListener("input", () => { draft.checks[key] = textarea.value; });
         const label = fieldLabel(field);
         label.append(textarea);
-        details.append(label);
+        detailsChildren.push(label);
       }
+      if (draft.rationale) detailsChildren.push(el("p", { class: "field-hint" }, [`Why: ${draft.rationale}`]));
+      const details = el("details", { class: "subtask-plan-fields" }, detailsChildren);
       const node = el("div", { class: "ai-change-row subtask-plan-item", "data-subtask-index": String(index) }, [
         el("div", { class: "subtask-plan-item-head" }, [checkbox, titleInput]),
-        ...(draft.rationale ? [el("p", { class: "field-hint" }, [draft.rationale])] : []),
-        ...(Object.keys(draft.checks).length || draft.description !== "" ? [details] : []),
+        outcome,
+        details,
       ]);
       subtasksHost.append(node);
-      subtaskRefs.set(String(index), { checkbox, titleInput, node });
+      subtaskRefs.set(String(index), { checkbox, titleInput, outcome, node });
     });
   }
 
@@ -307,12 +379,10 @@ export function createSubtaskPlanPopup({
     if (problem) setupText.textContent = problem;
     errorNode.textContent = errorMessage;
     errorNode.hidden = !errorMessage;
-    renderQuestions();
     preview.hidden = !planResult;
-    renderSummary();
+    renderHeadline();
+    renderExisting();
     renderGaps();
-    renderDefinitionFields();
-    renderSuggestions();
     renderSubtasks();
     warningNode.hidden = !warnings.length;
     warningNode.textContent = warnings.join(" ");
@@ -326,21 +396,18 @@ export function createSubtaskPlanPopup({
     busy = false; applying = false; creating = false; state = "idle";
     errorMessage = ""; notice = "";
     planResult = null;
-    selectedDefinitionFields = new Set();
-    suggestions = []; subtasks = []; questions = []; warnings = [];
+    gapCards = []; activeGapIndex = 0; gapEdits = new Map(); subtasks = []; warnings = [];
     plannedContextKey = null;
-    suggestionRefs = new Map(); subtaskRefs = new Map();
+    gapRefs = new Map(); subtaskRefs = new Map();
     preview.hidden = true;
-    summaryHost.replaceChildren();
-    questionsHost.replaceChildren();
-    gapsHost.replaceChildren();
-    fieldGrid.replaceChildren();
-    suggestionsHost.replaceChildren();
+    headlineNode.textContent = ""; headlineNode.hidden = true;
+    noSplitNode.hidden = true;
+    existingNode.hidden = true; existingNode.textContent = "";
+    gapCardsHost.replaceChildren();
     subtasksHost.replaceChildren();
     errorNode.textContent = "";
     errorNode.hidden = true;
     warningNode.hidden = true;
-    errorMessage = "";
   }
 
   async function runPlan() {
@@ -353,28 +420,29 @@ export function createSubtaskPlanPopup({
     requestController = new AbortController();
     const active = ++sequence;
     busy = true; state = "generating"; errorMessage = ""; notice = "";
-    planResult = null; suggestions = []; subtasks = []; questions = []; warnings = [];
-    selectedDefinitionFields = new Set();
-    plannedContextKey = null;
     render();
     try {
       const response = await generatePlan(payload, { signal: requestController.signal });
       if (disposed || active !== sequence || !isActive()) return;
       const normalized = normalizeSubtaskPlanResponse(response, { requestId, taskId });
       planResult = { status: normalized.status, summary: normalized.summary, gaps: normalized.gaps };
-      subtasks = normalized.subtasks.map((item) => ({ ...item, selected: true, checks: { ...item.checks } }));
-      questions = normalized.questions;
       warnings = normalized.warnings;
       if (normalized.status === "needs_definition") {
-        selectedDefinitionFields = new Set(normalized.gaps.map((gap) => gap.field));
+        gapCards = normalized.gaps.map((gap) => {
+          const before = fieldValue(context, gap.field);
+          const localEdit = gapEdits.get(gap.field);
+          const draft = localEdit !== undefined ? localEdit : (gap.draft || before);
+          return { ...gap, before, draft, accepted: false };
+        });
+        activeGapIndex = 0;
+        subtasks = [];
+      } else {
+        gapCards = [];
+        subtasks = normalized.subtasks.map((item) => ({ ...item, selected: true, checks: { ...item.checks } }));
       }
       plannedContextKey = contextSnapshotKey(context);
       state = "preview";
-      notice = normalized.status === "needs_definition"
-        ? "Clarify the definition first; then check and plan subtasks."
-        : subtasks.length
-          ? `Proposed ${subtasks.length} subtask${subtasks.length === 1 ? "" : "s"}. Review and create selected.`
-          : "No useful subtask split suggested.";
+      notice = "";
     } catch (error) {
       if (disposed || active !== sequence) return;
       state = "failed";
@@ -387,118 +455,75 @@ export function createSubtaskPlanPopup({
     }
   }
 
-  async function improveSelectedFields() {
+  async function applyGapsAndReplan() {
     if (busy || applying || creating || disposed) return;
     if (setupProblem()) { render(); return; }
-    const targets = SUBTASK_DEFINITION_FIELDS.filter((field) => selectedDefinitionFields.has(field));
-    if (!targets.length) {
-      errorMessage = "Select at least one definition field to improve.";
+    const accepted = gapCards.filter((card) => card.accepted);
+    if (!accepted.length) {
+      errorMessage = "Mark at least one answer OK, or use Accept all.";
       render();
       return;
     }
     const context = getContext();
-    const related = typeof getRelated === "function" ? getRelated() : [];
-    const requestId = globalThis.crypto.randomUUID();
-    const payload = buildTaskImproveRequest({
-      requestId, taskId, taskContext: context, projectTitle, related,
-      refinement: "", targets, previousChanges: [],
-    });
-    requestController = new AbortController();
-    const active = ++sequence;
-    busy = true; state = "improving"; errorMessage = ""; notice = "";
-    render();
-    try {
-      const response = await generateTask(payload, { signal: requestController.signal });
-      if (disposed || active !== sequence || !isActive()) return;
-      if (!response || response.request_id !== requestId || response.task_id !== taskId || !Array.isArray(response.changes)) {
-        throw new Error("The AI returned an unexpected field review.");
-      }
-      const seen = new Set();
-      const rows = [];
-      for (const change of response.changes) {
-        if (!change || typeof change.field !== "string") continue;
-        if (!targets.includes(change.field) || !SUBTASK_DEFINITION_FIELDS.includes(change.field) || seen.has(change.field)) continue;
-        const after = typeof change.after === "string" ? change.after.trim() : "";
-        if (!after || after.length > limitOf(change.field)) continue;
-        seen.add(change.field);
-        rows.push({
-          field: change.field,
-          before: typeof change.before === "string" ? change.before : fieldValue(context, change.field),
-          after,
-          reason: typeof change.reason === "string" ? change.reason : "",
-          kind: change.kind || "wording",
-          selected: true,
-          applied: false,
-        });
-      }
-      suggestions = rows;
-      questions = (Array.isArray(response.questions) ? response.questions : []).filter((item) => typeof item === "string" && item.trim());
-      warnings = (Array.isArray(response.warnings) ? response.warnings : []).filter((item) => typeof item === "string" && item.trim());
-      state = "preview";
-      notice = rows.length
-        ? "Select and edit suggestions to apply, then check the definition and plan subtasks again."
-        : "No useful definition changes suggested.";
-    } catch (error) {
-      if (disposed || active !== sequence) return;
-      state = "failed";
-      errorMessage = error?.message || String(error);
-    } finally {
-      if (!disposed && active === sequence) {
-        busy = false; requestController = null;
+    const updates = {}, expected = {};
+    for (const card of accepted) {
+      const label = labelOf(card.field);
+      const value = String(card.draft ?? "").trim();
+      if (!value) {
+        errorMessage = `${label} needs an answer before saving.`;
+        activeGapIndex = gapCards.indexOf(card);
         render();
+        return;
+      }
+      if (value.length > limitOf(card.field)) {
+        errorMessage = `${label} must be ${limitOf(card.field).toLocaleString()} characters or fewer.`;
+        activeGapIndex = gapCards.indexOf(card);
+        render();
+        return;
+      }
+      if (fieldValue(context, card.field) !== card.before) {
+        errorMessage = "The task changed after planning. Regenerate the plan.";
+        render();
+        return;
+      }
+      if (value !== card.before) {
+        updates[card.field] = value;
+        expected[card.field] = card.before;
       }
     }
-  }
-
-  async function applySelectedSuggestions() {
-    if (busy || applying || creating || disposed) return;
-    const rows = suggestions.filter((row) => row.selected && !row.applied);
-    if (!rows.length) return;
-    const context = getContext();
-    const updates = {}, expected = {};
-    for (const row of rows) {
-      const label = labelOf(row.field);
-      const value = String(row.after ?? "").trim();
-      if (!value) { errorMessage = `The suggestion for ${label} cannot be empty.`; render(); return; }
-      if (value.length > limitOf(row.field)) {
-        errorMessage = `${label} must be ${limitOf(row.field).toLocaleString()} characters or fewer.`;
-        render();
-        return;
-      }
-      if (fieldValue(context, row.field) !== String(row.before ?? "")) {
-        errorMessage = "A selected field changed after generation. Regenerate before applying.";
-        render();
-        return;
-      }
-      updates[row.field] = value;
-      expected[row.field] = row.before;
+    if (!Object.keys(updates).length) {
+      await runPlan();
+      return;
     }
     applying = true; busy = true; state = "applying"; errorMessage = ""; notice = "";
     render();
     try {
       await applyFields(updates, expected);
       if (disposed) return;
-      for (const row of rows) row.applied = true;
-      state = "preview";
-      notice = `Applied ${rows.length} field suggestion${rows.length === 1 ? "" : "s"} to the draft and saved. Check the definition and plan subtasks when ready.`;
+      for (const field of Object.keys(updates)) gapEdits.delete(field);
+      applying = false; busy = false;
+      await runPlan();
     } catch (error) {
       if (disposed) return;
+      applying = false; busy = false;
       if (error?.valuesApplied) {
-        for (const row of rows) row.applied = true;
         state = "save_failed";
         errorMessage = "Applied to draft, but saving failed. Your draft is still here; close this dialog and use Retry.";
       } else {
         state = "failed";
-        errorMessage = error?.message || "The selected field suggestions could not be applied.";
+        errorMessage = error?.message || "The selected field answers could not be saved.";
       }
-    } finally {
-      applying = false; busy = false;
-      if (!disposed && dialog.open) render();
+      render();
     }
   }
 
   async function createSelectedSubtasks() {
     if (busy || applying || creating || disposed) return;
+    if (plannedContextKey !== contextSnapshotKey(getContext())) {
+      errorMessage = "The task changed after planning. Regenerate the plan before creating subtasks.";
+      render();
+      return;
+    }
     const rows = subtasks.filter((row) => row.selected);
     if (!rows.length) return;
     const prepared = [];
@@ -516,7 +541,7 @@ export function createSubtaskPlanPopup({
       }
       const description = String(row.description ?? "").trim();
       if (description.length > 4000) {
-        errorMessage = `Subtask ${index + 1} notes must be 4,000 characters or fewer.`;
+        errorMessage = `Subtask ${index + 1} description must be 4,000 characters or fewer.`;
         render();
         return;
       }
@@ -533,11 +558,6 @@ export function createSubtaskPlanPopup({
         checks[key] = value;
       }
       prepared.push({ title, description, checks });
-    }
-    if (plannedContextKey !== contextSnapshotKey(getContext())) {
-      errorMessage = "The task changed after planning. Regenerate the plan before creating subtasks.";
-      render();
-      return;
     }
     creating = true; busy = true; state = "creating"; errorMessage = ""; notice = "";
     render();
@@ -587,7 +607,7 @@ export function createSubtaskPlanPopup({
       render();
       return;
     }
-    if (projection?.configured && !locked() && !planResult && !suggestions.length) await runPlan();
+    if (projection?.configured && !locked() && !planResult) await runPlan();
     else render();
   }
 
@@ -603,9 +623,13 @@ export function createSubtaskPlanPopup({
   listen(closeButton, "click", close);
   listen(doneButton, "click", close);
   listen(openSettingsButton, "click", () => openAiSettings());
-  listen(improveButton, "click", () => improveSelectedFields());
-  listen(applyButton, "click", () => applySelectedSuggestions());
-  listen(recheckButton, "click", () => runPlan());
+  listen(recheckButton, "click", () => applyGapsAndReplan());
+  listen(acceptAllButton, "click", () => {
+    if (locked() || !gapCards.length) return;
+    for (const card of gapCards) card.accepted = true;
+    errorMessage = "";
+    render();
+  });
   listen(regenerateButton, "click", () => runPlan());
   listen(createButton, "click", () => createSelectedSubtasks());
   listen(dialog, "cancel", (event) => { event.preventDefault(); close(); });

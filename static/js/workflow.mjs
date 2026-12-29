@@ -329,6 +329,6 @@ export function fieldName(key) {
   const legacy = { keep: "Value (formerly Keep)", finish: "Criteria (formerly Done)", time: "Time (legacy)", check: "Check (legacy)", sent: "Sent (legacy)", estimate_hours: "Estimated effort", bandwidth: "Bandwidth" };
   if (legacy[key]) return legacy[key];
   const question = Object.values(QUESTIONS).flat().find((item) => item.id === key);
-  const names = { stakeholders: "Stakeholders", scene_ids: "Meeting scenes", title: "Title", description: "Notes", priority: "Priority", progress: "Progress", attention_action: "Attention", attention_note: "Attention note", delivery_risk: "Delivery risk (legacy)", stress_type: "Attention (legacy)", block_reason: "Attention note (legacy)", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
+  const names = { stakeholders: "Stakeholders", scene_ids: "Meeting scenes", title: "Title", description: "Description", priority: "Priority", progress: "Progress", attention_action: "Attention", attention_note: "Attention note", delivery_risk: "Delivery risk (legacy)", stress_type: "Attention (legacy)", block_reason: "Attention note (legacy)", stress_score: "Stress", started_at: "Start date", deadline: "Due date", ticket_url: "Ticket", status: "Status", parent_id: "Parent", change: "Scope change", trade: "Trade-off", confirm: "Approval" };
   return question?.label || names[key] || key;
 }

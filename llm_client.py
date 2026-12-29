@@ -13,6 +13,8 @@ MAX_RESPONSE_BYTES = 128 * 1024
 CONNECT_TIMEOUT_SECONDS = 5.0
 GENERATION_TIMEOUT_SECONDS = 60.0
 TEST_TIMEOUT_SECONDS = 15.0
+MAX_CONCURRENT_REQUESTS = 5
+ALIAS_MAX_CONCURRENT_REQUESTS = 1
 
 
 class AiError(Exception):
@@ -227,18 +229,25 @@ def strict_json_object(text: str) -> dict:
 
 
 class LlmClient:
-    def __init__(self, transport=None):
+    def __init__(self, transport=None, max_concurrency: int = MAX_CONCURRENT_REQUESTS):
+        if not isinstance(max_concurrency, int) or max_concurrency < 1:
+            raise ValueError("max_concurrency must be a positive integer")
         self.transport = transport or HttpxTransport()
-        self._busy = False
+        self.max_concurrency = max_concurrency
+        self._active = 0
 
     @property
     def busy(self) -> bool:
-        return self._busy
+        return self._active > 0
+
+    @property
+    def active_requests(self) -> int:
+        return self._active
 
     async def complete_json_text(self, profile: dict, system_prompt: str, user_prompt: str, *, timeout: float) -> dict:
-        if self._busy:
-            raise AiError("busy", "Another AI request is still running. Wait for it to finish, then try again.", 429)
-        self._busy = True
+        if self._active >= self.max_concurrency:
+            raise AiError("busy", "Too many AI requests are still running. Wait for one to finish, then try again.", 429)
+        self._active += 1
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         prompt = user_prompt
@@ -294,4 +303,4 @@ class LlmClient:
                         + "Keep summary and reasons concise so the JSON is not truncated."
                     )
         finally:
-            self._busy = False
+            self._active -= 1

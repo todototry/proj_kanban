@@ -13,7 +13,7 @@ Saving keeps management open. Selecting an item edits it; **New stakeholder / Ne
 
 ## Task communication
 
-Open a task. **Communication** appears before Notes in the properties column:
+Open a task. **Communication** appears before Description in the properties column:
 
 1. Click the horizontal **Stakeholders** tags to select multiple existing project people.
 2. Each selected person gets one row: their name and a text area for what to discuss, request or watch for.

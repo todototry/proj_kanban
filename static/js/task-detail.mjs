@@ -91,7 +91,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, onOpenPromptSettings = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiPreviewPrompt = undefined, aiPlanSubtasks = undefined, aiGenerateAlias = generateTaskAlias }) {
+export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, onOpenPromptSettings = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiPreviewPrompt = undefined, aiPlanSubtasks = undefined, aiGenerateAlias = generateTaskAlias }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -246,12 +246,6 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       back.addEventListener("click", () => open(task.parent_id));
       tools.append(back);
     }
-    if (task.status !== "archived") {
-      const planned = (store.state.projects.find((project) => project.tasks?.some((item) => item.id === id))?.plate?.entries || []).some((entry) => entry.active && entry.task_id === id);
-      const button = el("button", { type: "button", class: "button quiet" }, [icon("sun", 14), planned ? "Remove from today" : "Add to today"]);
-      button.addEventListener("click", () => { afterClose((savedId) => onToday(savedId, !planned)); });
-      tools.append(button);
-    }
     if (linked.length) {
       const milestones = el("nav", { class: "detail-milestones", "aria-label": "Associated milestones" });
       for (const item of linked) {
@@ -329,7 +323,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     properties.append(collaborationEditor.node);
     const descriptionInput = el("textarea", { id: "detail-description", name: "description", rows: 2, maxlength: 4000, placeholder: "Context, ideas, or the next small step…" }, [initial.description]);
     properties.append(el("div", { class: "detail-wide-field detail-description-field" }, [
-      el("div", { class: "attention-note-heading" }, [el("label", { for: "detail-description" }, ["Notes"]), fieldAiButton("description", "Description")]),
+      el("div", { class: "attention-note-heading" }, [el("label", { for: "detail-description" }, ["Description"]), fieldAiButton("description", "Description")]),
       descriptionInput,
     ]));
     const definitionIds = new Set(["pain", "value", ...AGREEMENT_FIELDS]);
@@ -686,7 +680,6 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       isActive: () => dialog.open && !closing && taskId === id && detailGeneration === panelGeneration,
       openAiSettings: () => onOpenAiSettings(),
       loadSettings: aiLoadSettings,
-      generateTask: aiGenerate,
       generatePlan: aiPlanSubtasks,
     });
     openSubtaskPlan = () => {

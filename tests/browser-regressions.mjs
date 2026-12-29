@@ -12,7 +12,7 @@ import { createProjectTabSorting } from "../static/js/project-tabs.mjs";
 import { registerGanttTests } from "./gantt-browser.mjs?v=independent-subtasks-2";
 import { registerProjectSettingsTests } from "./project-settings-browser.mjs";
 import { registerTaskEnrichTests } from "./task-enrich-browser.mjs";
-import { registerSubtaskPlanTests } from "./subtask-plan-browser.mjs";
+import { registerSubtaskPlanTests, registerSubtaskPlanScrollTests } from "./subtask-plan-browser.mjs";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -1118,12 +1118,13 @@ const store = {
     return this.state;
   },
 };
-const detail = createTaskDetail({ store, onToday() {}, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => { detailCatalogs.open(projectId, "scenes"); }, onOpenAiSettings: () => { aiTest.openSettingsCalls += 1; }, onOpenPromptSettings: () => { aiTest.promptSettingsCalls += 1; }, aiLoadSettings: (...args) => aiTest.loadSettings ? aiTest.loadSettings(...args) : Promise.resolve(aiTest.projection), aiGenerate: (...args) => aiTest.generator(...args), aiPlanSubtasks: (...args) => aiTest.planGenerator(...args), aiPreviewPrompt: (...args) => aiTest.previewPrompt ? aiTest.previewPrompt(...args) : Promise.resolve({ schema_version: 1, kind: args[0], prompt_version: "task-enrich-v2", prompt_revision: "fallback", system_prompt: "SYSTEM", user_prompt: "USER", endpoint: null, content_language: "English", target_fields: [], warnings: [], prompt_path: "prompts/task-ai-enrichment.json" }), aiGenerateAlias: (...args) => aiTest.aliasGenerator ? aiTest.aliasGenerator(...args) : Promise.resolve({ alias: "" }) });
+const detail = createTaskDetail({ store, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => { detailCatalogs.open(projectId, "scenes"); }, onOpenAiSettings: () => { aiTest.openSettingsCalls += 1; }, onOpenPromptSettings: () => { aiTest.promptSettingsCalls += 1; }, aiLoadSettings: (...args) => aiTest.loadSettings ? aiTest.loadSettings(...args) : Promise.resolve(aiTest.projection), aiGenerate: (...args) => aiTest.generator(...args), aiPlanSubtasks: (...args) => aiTest.planGenerator(...args), aiPreviewPrompt: (...args) => aiTest.previewPrompt ? aiTest.previewPrompt(...args) : Promise.resolve({ schema_version: 1, kind: args[0], prompt_version: "task-enrich-v2", prompt_revision: "fallback", system_prompt: "SYSTEM", user_prompt: "USER", endpoint: null, content_language: "English", target_fields: [], warnings: [], prompt_path: "prompts/task-ai-enrichment.json" }), aiGenerateAlias: (...args) => aiTest.aliasGenerator ? aiTest.aliasGenerator(...args) : Promise.resolve({ alias: "" }) });
 const detailCatalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 aiTest.setFailSave = (value) => { failSave = value; };
 aiTest.getWrites = () => writes;
 registerTaskEnrichTests(test, assert, equal, { detail, store, initial, rules, pause, aiTest, aiWrites: writes });
 registerSubtaskPlanTests(test, assert, equal, { detail, store, initial, rules, pause, aiTest, aiWrites: writes });
+registerSubtaskPlanScrollTests(test, assert, equal, { detail, store, initial, rules, pause, aiTest, aiWrites: writes });
 
 test("Archived subtasks hide completion shortcuts on cards and in details", async () => {
   const original = structuredClone(store.state);
@@ -1212,8 +1213,9 @@ test("Task milestone links replace deletion below the title and save before navi
     await detail.open("a");
     const form = document.getElementById("detail-form"), tools = form.querySelector(".detail-tools");
     equal([...tools.querySelectorAll("[data-detail-milestone]")].map((link) => link.textContent), ["Milestone 1", "Milestone 2"]);
-    assert(tools.querySelector(".detail-milestones"), "Milestones share the Today actions row below the title");
+    assert(tools.querySelector(".detail-milestones"), "Milestones share the detail tools row below the title");
     assert(![...form.querySelectorAll("button")].some((button) => button.textContent === "Delete task"), "Deletion stays out of task details");
+    assert(![...form.querySelectorAll("button")].some((button) => /^(Add to|Remove from) today$/.test(button.textContent.trim())), "Today membership stays out of task details");
     assert(!form.textContent.includes("Milestones:"), "No duplicate milestone paragraph below effort and ticket");
     form.elements.title.value = "Saved before opening milestone";
     form.elements.title.dispatchEvent(new Event("input", { bubbles: true }));

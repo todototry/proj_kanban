@@ -192,26 +192,24 @@
         <p id="subtask-plan-status" class="field-hint" role="status" aria-live="polite"></p>
         <p id="subtask-plan-error" class="form-error" role="alert" hidden></p>
         <div id="subtask-plan-setup" class="ai-setup" hidden><p id="subtask-plan-setup-text" class="field-hint"></p></div>
-        <div id="subtask-plan-questions" class="ai-questions" hidden></div>
         <div id="subtask-plan-preview" class="ai-preview" hidden>
-          <div id="subtask-plan-summary" class="ai-summary"></div>
+          <p id="subtask-plan-headline" class="subtask-plan-headline" hidden></p>
+          <p id="subtask-plan-no-split" class="field-hint" hidden>No subtask split suggested.</p>
           <p id="subtask-plan-existing" class="field-hint" hidden></p>
           <section id="subtask-plan-definition" class="subtask-plan-definition" hidden>
-            <div id="subtask-plan-gaps" class="field-hint" hidden></div>
-            <fieldset id="subtask-plan-fields" class="ai-target-fieldset"><legend>Fields to complete</legend><div id="subtask-plan-field-grid" class="ai-target-grid"></div></fieldset>
-            <div id="subtask-plan-suggestions" class="ai-change-list" hidden></div>
+            <div id="subtask-plan-gap-tabs" class="subtask-gap-tabs" role="tablist" aria-orientation="vertical" aria-label="Definition gaps" hidden></div>
+            <div id="subtask-plan-gap-cards" class="subtask-gap-list"></div>
           </section>
           <section id="subtask-plan-subtasks" class="subtask-plan-list" hidden></section>
-          <p id="subtask-plan-warning" class="field-hint ai-previous" hidden></p>
+          <p id="subtask-plan-warning" class="field-hint ai-previous subtask-plan-warning" hidden></p>
         </div>
       </div>
       <footer class="dialog-actions">
         <button id="subtask-plan-open-settings" class="button quiet" type="button" hidden>AI settings…</button>
-        <button id="subtask-plan-improve" class="button secondary" type="button" hidden>Improve selected fields</button>
-        <button id="subtask-plan-apply" class="button primary" type="button" hidden>Apply selected to draft</button>
-        <button id="subtask-plan-recheck" class="button secondary" type="button" hidden>Check definition &amp; plan</button>
+        <button id="subtask-plan-accept-all" class="button secondary" type="button" hidden>Accept all</button>
+        <button id="subtask-plan-recheck" class="button primary" type="button" hidden>Save &amp; plan again</button>
         <button id="subtask-plan-regenerate" class="button secondary" type="button" hidden>Regenerate plan</button>
-        <button id="subtask-plan-create" class="button primary" type="button" hidden>Create selected subtasks</button>
+        <button id="subtask-plan-create" class="button primary" type="button" hidden>Create subtasks</button>
         <button id="subtask-plan-done" class="button secondary" type="button">Close</button>
       </footer>
     </div>

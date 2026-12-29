@@ -73,7 +73,7 @@ let detail;
 const aiSettings = createAiSettings({ onChange: () => detail?.refreshAi?.() });
 const aiPromptSettings = createAiPromptSettings({ onChange: () => { detail?.refreshAi?.(); } });
 const agentWorkflow = createAgentWorkflowSettings();
-detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
+detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onHistory: showTaskHistory, onMilestone: (projectId, milestoneId) => safe(() => {
   currentId = projectId; view = "gantt"; remember("proj_kanban_view", view); render(); gantt.openMilestone(milestoneId);
 }), onManageStakeholders: (projectId) => catalogs.open(projectId, "stakeholders"), onManageMeetings: (projectId) => catalogs.open(projectId, "scenes"), onOpenAiSettings: () => aiSettings.open(), onOpenPromptSettings: () => aiPromptSettings.open() });
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });

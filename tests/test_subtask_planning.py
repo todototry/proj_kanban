@@ -139,11 +139,20 @@ class SubtaskPlanContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["prompt_version"], task_enrichment.SUBTASK_PROMPT_VERSION)
         self.assertEqual(payload["core_definition_fields"], list(task_enrichment.SUBTASK_CORE_FIELDS))
         self.assertEqual(payload["max_subtasks"], task_enrichment.MAX_SUBTASKS)
+        self.assertEqual(payload["concise_target_characters"], task_enrichment.CONCISE_FIELD_TARGET)
+        self.assertEqual(payload["concise_max_characters"], task_enrichment.CONCISE_FIELD_MAX)
+        self.assertIn("at most 240 characters", llm.calls[0]["system"])
+        self.assertIn("never exceed 320", llm.calls[0]["system"])
+        self.assertIn("filling every required slot", llm.calls[0]["system"])
+        self.assertEqual(payload["limits"], {
+            "max_gaps": task_enrichment.SUBTASK_PLAN_MAX_GAPS,
+            "max_questions": task_enrichment.SUBTASK_PLAN_MAX_QUESTIONS,
+            "max_subtasks": task_enrichment.MAX_SUBTASKS,
+            "max_summary_chars": task_enrichment.SUBTASK_PLAN_SUMMARY_MAX,
+            "max_draft_chars": task_enrichment.SUBTASK_DRAFT_MAX,
+        })
+        self.assertNotIn("allowed_subtask_checks", payload)
         self.assertIn("checks.pain", [item["id"] for item in payload["definition_fields"]])
-        self.assertEqual(
-            [item["key"] for item in payload["allowed_subtask_checks"]],
-            list(task_enrichment.SUBTASK_CHECK_FIELDS),
-        )
         self.assertEqual(payload["current_values"]["checks.scope"], "Only CSV export for the summary table")
         self.assertEqual(payload["task_context"]["title"], "Add CSV export")
         self.assertEqual(payload["related"], [{"title": "Existing export work", "status": "in_progress", "relation": "child"}])
@@ -153,11 +162,16 @@ class SubtaskPlanContractTests(unittest.IsolatedAsyncioTestCase):
             "status": "needs_definition",
             "summary": "Scope is vague.",
             "gaps": [
-                {"field": "scope", "note": "Name the excluded work."},
+                {"field": "scope", "note": "Name the excluded work.", "question": "What is out of scope?", "draft": "Only CSV export"},
                 {"field": "unknown", "note": "ignored"},
                 {"field": "checks.scope", "note": "duplicate kept once"},
+                {"field": "checks.pain", "note": "Second allowed gap."},
+                {"field": "checks.value", "note": "Third allowed gap."},
+                {"field": "checks.deliverable", "note": "Fourth allowed gap."},
+                {"field": "checks.criteria", "note": "Fifth allowed gap."},
+                {"field": "checks.who", "note": "Sixth allowed gap."},
             ],
-            "questions": ["What is out of scope?"],
+            "questions": ["Q1", "Q2", "Q3", "Q4 dropped"],
             "subtasks": [{"title": "Must be dropped"}],
         })
         service = task_enrichment.EnrichmentService(client=llm)
@@ -165,9 +179,14 @@ class SubtaskPlanContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response["status"], "needs_definition")
         self.assertEqual(response["subtasks"], [])
         self.assertEqual(response["gaps"], [
-            {"field": "checks.scope", "note": "Name the excluded work."},
+            {"field": "checks.scope", "note": "Name the excluded work.", "question": "What is out of scope?", "draft": "Only CSV export"},
+            {"field": "checks.pain", "note": "Second allowed gap.", "question": "", "draft": ""},
+            {"field": "checks.value", "note": "Third allowed gap.", "question": "", "draft": ""},
+            {"field": "checks.deliverable", "note": "Fourth allowed gap.", "question": "", "draft": ""},
+            {"field": "checks.criteria", "note": "Fifth allowed gap.", "question": "", "draft": ""},
+            {"field": "checks.who", "note": "Sixth allowed gap.", "question": "", "draft": ""},
         ])
-        self.assertEqual(response["questions"], ["What is out of scope?"])
+        self.assertEqual(response["questions"], ["Q1", "Q2", "Q3"])
 
         raw = self.request()
         raw["task"]["checks"]["scope"] = "  "
@@ -184,6 +203,31 @@ class SubtaskPlanContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("checks.scope", gap_fields)
         self.assertIn("checks.value", gap_fields)
         self.assertIn("empty", response["gaps"][gap_fields.index("checks.scope")]["note"].lower())
+        self.assertLessEqual(len(response["gaps"]), task_enrichment.SUBTASK_PLAN_MAX_GAPS)
+
+    async def test_plan_truncates_gap_fields_and_questions_to_the_information_budget(self):
+        gap_fields = ["title", "description", "checks.pain", "checks.value", "checks.scope",
+                      "checks.deliverable", "checks.criteria", "checks.who"]
+        llm = FakeLlm({
+            "status": "needs_definition",
+            "summary": "First sentence. " + "S" * 300,
+            "gaps": [
+                {"field": field, "note": "N" * 400, "question": "Q" * 300, "draft": "D" * 400}
+                for field in gap_fields
+            ],
+            "questions": ["q" * 300],
+            "warnings": [],
+        })
+        response = await task_enrichment.EnrichmentService(client=llm).plan_subtasks(self.request())
+        self.assertEqual(response["summary"], "First sentence.")
+        self.assertEqual(len(response["gaps"]), len(gap_fields))
+        for gap in response["gaps"]:
+            self.assertLessEqual(len(gap["note"]), task_enrichment.SUBTASK_NOTE_MAX)
+            self.assertLessEqual(len(gap["question"]), task_enrichment.SUBTASK_QUESTION_MAX)
+            expected = min(task_enrichment.SUBTASK_DRAFT_MAX, task_enrichment.FIELDS_BY_ID[gap["field"]]["limit"])
+            self.assertEqual(len(gap["draft"]), expected)
+        self.assertEqual(len(response["questions"]), 1)
+        self.assertLessEqual(len(response["questions"][0]), task_enrichment.SUBTASK_QUESTION_MAX)
 
     async def test_plan_accepts_ready_without_split_and_uses_chinese_content_language(self):
         llm = FakeLlm({"status": "ready", "summary": "Task is already atomic.", "subtasks": []})
@@ -252,6 +296,7 @@ class SubtaskCreationTests(unittest.TestCase):
                           task("child", parent="parent")],
             }],
         }
+        self.data["projects"][0]["tasks"][1]["alias"] = "task/defining-feature"
         main.DATA_PATH.write_text(json.dumps(self.data))
 
     def tearDown(self):
@@ -268,6 +313,7 @@ class SubtaskCreationTests(unittest.TestCase):
         return main.create_subtasks(parent_id, main.SubtasksCreate(subtasks=drafts))
 
     def test_creates_direct_subtasks_atomically_and_inherits_parent_stage(self):
+        main.patch_task("parent", main.TaskPatch(alias="task/parent-export"))
         before_parent = copy.deepcopy(self.tasks()["parent"])
         result = self.create("parent", [
             main.SubtaskDraft(title="Build exporter", description="Add CSV", checks={"deliverable": "CSV file", "criteria": "Opens", "approach": "Stream rows"}),
@@ -286,6 +332,7 @@ class SubtaskCreationTests(unittest.TestCase):
         self.assertEqual(first["description"], "Add CSV")
         self.assertEqual(first["checks"], {"deliverable": "CSV file", "criteria": "Opens", "approach": "Stream rows"})
         self.assertEqual(first["parent_id"], "parent")
+        self.assertEqual(first["alias"], "task/parent-export")
         self.assertEqual(first["started_at"], main.today_iso())
         self.assertTrue(any(row["field_name"] == "status" for row in first["action_log"]))
         self.assertTrue(any(row["field_name"] == "parent_id" for row in first["action_log"]))
@@ -345,6 +392,7 @@ class SubtaskCreationTests(unittest.TestCase):
         children = [item for item in payload["projects"][0]["tasks"] if item.get("parent_id") == "defining-parent"]
         self.assertEqual([child["title"] for child in children], ["First planned task", "Second planned task"])
         self.assertTrue(all(child["status"] == "defining" for child in children))
+        self.assertTrue(all(child["alias"] == "task/defining-feature" for child in children))
 
 
 if __name__ == "__main__":

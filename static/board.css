@@ -951,11 +951,12 @@ dialog.dispatch-dialog .dialog-header .field-hint { margin: 2px 0 0; }/* Task AI
 .task-definition .definition-check > .current-check-row { grid-template-columns: 96px minmax(0, 1fr) auto; }
 .agreement-fields .current-check-row { grid-template-columns: 84px minmax(0, 1fr) auto; }
 .check-editor-ai { display: flex; justify-content: flex-end; margin: 2px 0 4px; }
-.ai-enrich-dialog { width: min(1080px, calc(100vw - 28px)); max-width: 1080px; max-height: min(86dvh, calc(100dvh - 32px)); }
-.ai-enrich-dialog .dialog-shell { max-height: min(86dvh, calc(100dvh - 32px)); }
-.ai-enrich-dialog .dialog-header { padding: 16px 20px 8px; }
-.ai-enrich-dialog .dialog-body { padding: 4px 20px 12px; gap: 6px; }
-.ai-enrich-dialog .dialog-actions { padding: 10px 20px 14px; }
+.ai-enrich-dialog { width: min(1080px, calc(100vw - 28px)); max-width: 1080px; max-height: min(86dvh, calc(100dvh - 32px)); overflow: hidden; }
+.ai-enrich-dialog > .dialog-shell { min-height: 0; max-height: calc(min(86dvh, calc(100dvh - 32px)) - 2px); overflow: hidden; }
+.ai-enrich-dialog .dialog-header { flex: none; padding: 16px 20px 8px; }
+.ai-enrich-dialog .dialog-body { flex: 1 1 auto; min-height: 0; padding: 4px 20px 12px; gap: 6px; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable; overflow-wrap: anywhere; }
+.ai-enrich-dialog .dialog-body > * { flex-shrink: 0; }
+.ai-enrich-dialog .dialog-actions { flex: none; padding: 10px 20px 14px; }
 .ai-enrich-dialog [hidden] { display: none !important; }
 .ai-enrich-dialog .dialog-actions { align-items: center; }
 .ai-enrich-dialog .dialog-actions #task-enrich-open-settings, .ai-enrich-dialog .dialog-actions #subtask-plan-open-settings { margin-right: auto; }
@@ -996,8 +997,32 @@ dialog.dispatch-dialog .dialog-header .field-hint { margin: 2px 0 0; }/* Task AI
 .ai-settings-privacy h3 { margin: 0 0 5px; font-size: 12px; color: var(--accent-dark); }
 .ai-settings-privacy p { margin: 0; }
 /* AI subtask planning */
+.ai-enrich-dialog.subtask-plan-dialog { width: min(680px, calc(100vw - 28px)); max-width: 680px; }
 .subtask-plan-button { flex: none; white-space: nowrap; width: auto; height: auto; min-height: 24px; padding: 2px 7px; font-size: 11px; }
-.subtask-plan-definition { display: flex; flex-direction: column; gap: 8px; }
+.subtask-plan-headline { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.subtask-gap-tabs { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+.subtask-gap-tab-row { box-sizing: border-box; display: flex; align-items: center; gap: 2px; min-width: 0; border: 1px solid #d6e2d0; border-radius: 7px; background: #fff; color: var(--muted); }
+.subtask-gap-tab-row.is-selected { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+.subtask-gap-tab-row.is-accepted { border-color: var(--accent); background: #edf5e7; color: var(--accent-dark); font-weight: 600; }
+.subtask-gap-tab-row.is-accepted.is-selected { box-shadow: 0 0 0 1px var(--accent) inset; }
+.subtask-gap-tab { box-sizing: border-box; flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; padding: 5px 2px 5px 8px; border: 0; border-radius: 6px 0 0 6px; background: transparent; color: inherit; font: inherit; font-size: 11px; line-height: 1.25; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.subtask-gap-tab:hover { color: var(--accent-dark); }
+.subtask-gap-tab:focus-visible { outline: 2px solid #789885; outline-offset: -2px; }
+.subtask-gap-tab:disabled { cursor: default; opacity: .65; }
+.subtask-gap-tab-check { flex: none; display: inline-flex; flex-direction: row; align-items: center; gap: 3px; padding: 4px 6px 4px 2px; font-size: 10px; line-height: 1; font-weight: 500; cursor: pointer; user-select: none; }
+.subtask-gap-tab-check input { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
+.subtask-gap-tab-check input:disabled { cursor: default; }
+.subtask-gap-list { display: flex; flex-direction: column; gap: 8px; }
+.subtask-gap-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 9px 10px; border: 1px solid #d6e2d0; border-radius: 9px; background: #fff; }
+.subtask-gap-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; font-size: 12px; }
+.subtask-gap-note { min-width: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.subtask-gap-question { margin: 0; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.subtask-gap-card textarea { box-sizing: border-box; width: 100%; height: 64px; min-height: 64px; max-height: 160px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; font: inherit; font-size: 13px; line-height: 1.5; resize: vertical; }
+.subtask-plan-warning { margin: 0; overflow: hidden; font-size: 11px; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
+.subtask-plan-item-outcome { margin: 0; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.subtask-plan-definition { display: grid; grid-template-columns: minmax(108px, 152px) minmax(0, 1fr); align-items: start; gap: 10px; }
+.subtask-gap-tabs { grid-column: 1; }
+.subtask-plan-definition > .subtask-gap-list { grid-column: 2; min-width: 0; }
 .subtask-plan-list { display: flex; flex-direction: column; gap: 10px; }
 .subtask-plan-item { display: flex; flex-direction: column; gap: 6px; }
 .subtask-plan-item-head { display: flex; align-items: center; gap: 8px; }
@@ -1007,11 +1032,10 @@ dialog.dispatch-dialog .dialog-header .field-hint { margin: 2px 0 0; }/* Task AI
 .subtask-plan-fields summary { cursor: pointer; color: var(--accent-dark); font-size: 12px; font-weight: 550; }
 .subtask-plan-fields label { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; font-size: 12px; }
 .ai-enrich-dialog .subtask-plan-fields textarea { height: 76px; min-height: 76px; max-height: 180px; }
-.ai-enrich-dialog .ai-change-row textarea.subtask-plan-suggestion { height: 110px; min-height: 110px; }
-.ai-enrich-dialog .ai-change-row .subtask-plan-suggestion-head { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 
 @media (max-width: 760px) {
   .ai-enrich-dialog { width: calc(100vw - 20px); max-height: 88dvh; }
+  .subtask-plan-definition { grid-template-columns: minmax(96px, 124px) minmax(0, 1fr); gap: 8px; }
   .ai-diff { grid-template-columns: 1fr; }
   .ai-settings-grid { grid-template-columns: 1fr; }
 }
