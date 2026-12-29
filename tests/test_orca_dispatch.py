@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import uuid
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -137,6 +138,34 @@ def valid_result(**changes):
     return result
 
 
+
+
+def v2_result(**changes):
+    result = {
+        "schema": "kanban.result.v2",
+        "summary": "Implemented retry fix and verified it",
+        "field_proposals": [
+            {"field": "approach", "content": "Use a fresh export stream per retry.", "reason": "Avoid closed stream reuse.",
+             "evidence": ["parser.py:12", "commit ccccccc"]},
+            {"field": "description", "content": "本轮摘要：修复重试、补充测试并记录基准。", "reason": "Append record.",
+             "evidence": ["tests/test_parser.py"]},
+        ],
+        "artifacts": [
+            {"kind": "commit", "subtype": "fix", "label": "Fix retry", "location": "ccccccc",
+             "summary": "Fresh stream per retry", "metrics": [], "tags": ["retry"], "attrs": {"risk": "low"}},
+            {"kind": "benchmark", "subtype": "failure_rate", "label": "Benchmark run",
+             "location": "benchmarks/retry.json", "summary": "failure_rate 0",
+             "metrics": [{"name": "failure_rate", "value": 0, "unit": "ratio"}]},
+            {"kind": "screenshot", "label": "Unexpected visual", "location": "tmp/shot.png",
+             "summary": "Unknown kind fallback", "metrics": []},
+        ],
+        "evidence": ["parser.py:12"],
+        "open_questions": ["Should 20k projects be benchmarked?"],
+    }
+    result.update(changes)
+    return result
+
+
 class DispatchTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -183,9 +212,18 @@ class DispatchTests(unittest.TestCase):
         return main.dispatch_approve(plan["id"], self.req, {"prompt_hash": plan["prompt_hash"], "input_hash": plan["input_hash"]})
 
     def completed_result(self, result=None, **changes):
-        plan = self.prepare(template_id="investigate")["plan"]
+        plan = self.prepare(template_id="investigate-task")["plan"]
         run = self.approve(plan)["run"]
         payload = valid_result(**(result or {}))
+        self.runner.live_state = "done"
+        self.runner.entries = [{"kind": "message", "role": "assistant",
+                                "text": "Final report.\n```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"}]
+        return plan, run, main.dispatch_run_detail(run["id"], self.req)
+
+    def completed_v2_result(self, result=None, template_id="start-development", **changes):
+        plan = self.prepare(template_id=template_id, name="v2-" + uuid.uuid4().hex[:6])["plan"]
+        run = self.approve(plan)["run"]
+        payload = v2_result(**(result or {}))
         self.runner.live_state = "done"
         self.runner.entries = [{"kind": "message", "role": "assistant",
                                 "text": "Final report.\n```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"}]
@@ -206,8 +244,11 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(result["prompt_footer"], agent_workflow.load_config()["footer"])
         self.assertTrue(result["default_prompt"].startswith("## Request\n"))
         self.assertIn("Task description: Literal $(do-not-execute) task", result["default_prompt"])
-        self.assertEqual(result["result_schema"], "kanban.result.v1")
-        self.assertEqual({item["id"] for item in result["templates"]}, {"develop", "investigate", "scope", "risk", "next", "verify"})
+        self.assertEqual(result["result_schema"], "kanban.result.v2")
+        self.assertEqual(result["task_status"], "in_progress")
+        self.assertEqual(result["template_recommendation"], "start-development")
+        self.assertTrue(any(template["stage"] == "in_progress" for template in result["templates"]))
+        self.assertEqual({item["id"] for item in result["templates"]}, {"clarify-value", "define-task", "start-development", "unblock-task", "verify-delivery", "investigate-task", "assess-risk"})
         for removed in ("phases", "readiness", "recommended_phase", "recommended_mode", "mapped_phase", "status_defaults", "focus_fields"):
             self.assertNotIn(removed, result)
         self.assertEqual(main.read_state(), before)
@@ -241,12 +282,12 @@ class DispatchTests(unittest.TestCase):
 
     def test_prompt_is_exact_edited_complete_prompt_and_exact_send(self):
         body = "  Custom complete prompt: check parser.\n\nCustom footer.\n"
-        plan = self.prepare(template_id="scope", prompt=body, footer="Custom footer.")["plan"]
+        plan = self.prepare(template_id="define-task", prompt=body, footer="Custom footer.")["plan"]
         self.assertEqual(plan["prompt_body"], body)
         self.assertEqual(plan["prompt"], body)
         self.assertEqual(plan["prompt_footer"], "Custom footer.")
-        self.assertEqual(plan["template_id"], "scope")
-        self.assertEqual(plan["template_label"], "Clarify scope")
+        self.assertEqual(plan["template_id"], "define-task")
+        self.assertEqual(plan["template_label"], "Define task")
         self.assertNotIn("mode", plan)
         self.assertNotIn("phase", plan)
         self.assertNotIn("workflow_hash", plan)
@@ -254,15 +295,17 @@ class DispatchTests(unittest.TestCase):
         launch = next(c for c in self.runner.commands if c[:3] == ("orca", "agent", "launch"))
         self.assertEqual(launch[launch.index("--prompt") + 1], plan["prompt"])
         self.assertEqual(run["prompt"], plan["prompt"])
-        self.assertEqual(run["template_id"], "scope")
+        self.assertEqual(run["template_id"], "define-task")
 
     def test_default_prompt_renders_template_when_prompt_omitted(self):
-        plan = self.prepare(template_id="investigate")["plan"]
-        self.assertTrue(plan["prompt"].startswith("## Request\n只读调查当前任务"))
+        plan = self.prepare(template_id="investigate-task")["plan"]
+        self.assertTrue(plan["prompt"].startswith("## Request\n只做调查不改代码"))
         self.assertIn("## Task", plan["prompt"])
         self.assertIn("Task description: Literal $(do-not-execute) task", plan["prompt"])
         self.assertIn("## Output", plan["prompt"])
-        self.assertIn('"target_field": "description"', plan["prompt"])
+        self.assertIn('"schema": "kanban.result.v2"', plan["prompt"])
+        self.assertIn("## 阶段目标", plan["prompt"])
+        self.assertIn("find, risk, description", plan["prompt"])
         self.assertEqual(plan["prompt_footer"], agent_workflow.load_config()["footer"])
         self.assertTrue(plan["prompt"].endswith(plan["prompt_footer"] + "\n"))
 
@@ -308,20 +351,20 @@ class DispatchTests(unittest.TestCase):
             config_path = config_dir / "agent-prompts.json"
             config_path.write_bytes(agent_workflow.DEFAULT_CONFIG.read_bytes())
             with patch.object(agent_workflow, "CONFIG_PATH", config_path):
-                plan = self.prepare(template_id="investigate")["plan"]
+                plan = self.prepare(template_id="investigate-task")["plan"]
                 run = self.approve(plan)["run"]
                 self.runner.live_state = "done"
                 self.runner.entries = [{"kind": "message", "role": "assistant", "text": "old report"}]
                 detail = main.dispatch_run_detail(run["id"], self.req)
                 config = agent_workflow.load_config()
                 templates = config["templates"]
-                next(item for item in templates if item["id"] == "investigate")["prompt"] = "Changed for future only."
+                next(item for item in templates if item["id"] == "investigate-task")["prompt"] = "Changed for future only."
                 agent_workflow.save_config({"templates": templates})
-                self.assertIn("只读调查当前任务", plan["prompt"])
+                self.assertIn("只做调查不改代码", plan["prompt"])
                 again = main.dispatch_run_detail(run["id"], self.req)
                 self.assertEqual(again["prompt"], detail["prompt"])
-                self.assertEqual(again["template_id"], "investigate")
-                future = self.prepare(template_id="investigate")["plan"]
+                self.assertEqual(again["template_id"], "investigate-task")
+                future = self.prepare(template_id="investigate-task")["plan"]
                 self.assertIn("Changed for future only.", future["prompt"])
         finally:
             temp.cleanup()
@@ -346,7 +389,7 @@ class DispatchTests(unittest.TestCase):
         for key in ("prompt", "worktree_path", "branch", "base_commit", "agent", "agent_model",
                     "template_id", "template_label", "created_at", "updated_at", "changes", "changed_files", "commits"):
             self.assertIn(key, detail)
-        self.assertEqual(detail["template_id"], "investigate")
+        self.assertEqual(detail["template_id"], "investigate-task")
         self.assertEqual(detail["template_label"], "Investigate task")
         self.assertEqual(detail["base_commit"], plan["base_commit"])
         self.assertEqual(detail["changed_files"][0]["path"], "parser.py")
@@ -357,10 +400,10 @@ class DispatchTests(unittest.TestCase):
     def test_result_parse_success_and_failure_are_explicit(self):
         plan, run, detail = self.completed_result()
         result = detail["structured_result"]
-        self.assertEqual(result["target_field"], "description")
+        self.assertEqual(result["field_proposals"][0]["field"], "description")
         self.assertEqual(result["summary"], "Parser behavior confirmed")
         self.assertEqual(result["before"], "Literal $(do-not-execute) task")
-        self.assertEqual(result["content"], "Parser reads the input and rejects empty values.")
+        self.assertEqual(result["field_proposals"][0]["content"], "Parser reads the input and rejects empty values.")
         self.assertEqual(detail["result_issue"], None)
         self.assertTrue(detail["result_parsed"])
         self.assertTrue(detail["result_adoptable"])
@@ -385,17 +428,19 @@ class DispatchTests(unittest.TestCase):
                                         "text": "Report.\n```json\n" + json.dumps(raw) + "\n```"}]
                 detail = main.dispatch_run_detail(run["id"], self.req)
                 self.assertIsNone(detail["structured_result"])
-                self.assertIn("Invalid kanban.result.v1", detail["result_issue"])
+                self.assertIn("Invalid", detail["result_issue"])
+                if label == "field":
+                    self.assertIn("Invalid kanban.result.v1", detail["result_issue"])
                 self.assertFalse(detail["result_adoptable"])
 
     def test_final_returned_target_field_wins_when_whitelisted(self):
-        plan = self.prepare(template_id="scope")["plan"]
+        plan = self.prepare(template_id="define-task")["plan"]
         run = self.approve(plan)["run"]
         self.runner.live_state = "done"
         result = valid_result(target_field="criteria", content="Regression suite passes.")
         self.runner.entries = [{"kind": "message", "role": "assistant", "text": "Report.\n```json\n" + json.dumps(result) + "\n```"}]
         detail = main.dispatch_run_detail(run["id"], self.req)
-        self.assertEqual(detail["structured_result"]["target_field"], "criteria")
+        self.assertEqual(detail["structured_result"]["field_proposals"][0]["field"], "criteria")
         adopted = main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(result_hash=detail["result_hash"]))
         task = adopted["projects"][0]["tasks"][0]
         self.assertEqual(task["checks"]["criteria"], "Regression suite passes.")
@@ -418,7 +463,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(event["origin_state"], "Literal $(do-not-execute) task")
         self.assertEqual(event["new_state"], description)
         self.assertEqual(event["agent_run_id"], run["id"])
-        self.assertEqual(event["agent_template_id"], "investigate")
+        self.assertEqual(event["agent_template_id"], "investigate-task")
         self.assertEqual(event["agent_template_label"], "Investigate task")
         self.assertEqual(event["human_action"], "adopt_result")
         self.assertEqual(event["source"], "agent_result")
@@ -464,18 +509,26 @@ class DispatchTests(unittest.TestCase):
         self.assertFalse(detail["result_adoptable"])
         self.assertIsNotNone(detail["structured_result"])
 
-    def test_adopt_conflict_detects_field_changed_since_launch_without_overwrite(self):
+    def test_adopt_conflict_marks_conflict_without_overwriting_and_allows_dismiss(self):
         _, run, detail = self.completed_result()
         main.patch_task("t1", main.TaskPatch(description="User edited description", title="New title"))
-        before = main.read_state()
+        adopted = main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(result_hash=detail["result_hash"]))
+        task = adopted["projects"][0]["tasks"][0]
+        self.assertEqual(task["description"], "User edited description")
+        after = main.dispatch_run_detail(run["id"], self.req)
+        self.assertEqual(after["decision_status"], "partially_adopted")
+        self.assertEqual(after["decision"]["fields"]["description"]["status"], "conflict")
+        self.assertEqual(after["decision"]["fields"]["description"]["reason"], "changed_since_launch")
+        self.assertFalse(after["result_adoptable"])
+        # Already decided: dismiss is 409, adopt same selection idempotent, different selection 409.
+        same = main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(result_hash=detail["result_hash"]))
+        self.assertEqual(same["projects"][0]["tasks"][0]["description"], "User edited description")
         with self.assertRaises(HTTPException) as caught:
-            main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(result_hash=detail["result_hash"]))
+            main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(result_hash=detail["result_hash"], fields=[], artifacts=[]))
+        self.assertEqual(caught.exception.status_code, 400)
+        with self.assertRaises(HTTPException) as caught:
+            main.dispatch_dismiss(run["id"], self.req)
         self.assertEqual(caught.exception.status_code, 409)
-        self.assertIn("changed since launch", caught.exception.detail)
-        self.assertEqual(main.read_state(), before)
-        # Dismiss still allowed and task untouched.
-        main.dispatch_dismiss(run["id"], self.req)
-        self.assertEqual(main.read_state(), before)
 
     def test_adopt_requires_matching_result_hash_and_unknown_run(self):
         _, run, detail = self.completed_result()
@@ -489,11 +542,11 @@ class DispatchTests(unittest.TestCase):
     def test_failed_board_save_does_not_publish_decision_to_ledger(self):
         _, run, detail = self.completed_result()
         before = main.DATA_PATH.read_bytes()
-        ledger = (main.dispatch_directory() / "ledger.json").read_bytes()
+        stored_before = copy.deepcopy(od.get_run_record(main.dispatch_directory(), run["id"]))
         with patch.object(main, "save_unlocked", side_effect=OSError("Synthetic disk failure")), self.assertRaises(OSError):
             main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(result_hash=detail["result_hash"]))
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
-        self.assertEqual((main.dispatch_directory() / "ledger.json").read_bytes(), ledger)
+        self.assertEqual(od.get_run_record(main.dispatch_directory(), run["id"]), stored_before)
 
     def test_split_history_keeps_adoption_source_and_no_history_arrays_in_state(self):
         import history_migration
@@ -507,7 +560,7 @@ class DispatchTests(unittest.TestCase):
         _, history = json_store.JsonStore(main.DATA_PATH).load()
         event = next(e for e in history["events"] if e["payload"].get("field") == "description")
         self.assertEqual(event["metadata"]["agent_run_id"], run["id"])
-        self.assertEqual(event["metadata"]["agent_template_id"], "investigate")
+        self.assertEqual(event["metadata"]["agent_template_id"], "investigate-task")
         self.assertEqual(event["metadata"]["agent_template_label"], "Investigate task")
         self.assertEqual(event["metadata"]["human_action"], "adopt_result")
         self.assertEqual(event["metadata"]["evidence"], ["parser.py:12", "commit ccccccc"])
@@ -533,7 +586,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(detail["adopted_fields"], ["description"])
         runs = client.get('/api/dispatch/runs?task_id=t1').json()
         self.assertEqual(runs["runs"][0]["decision_status"], "adopted")
-        self.assertEqual(runs["runs"][0]["template_id"], "investigate")
+        self.assertEqual(runs["runs"][0]["template_id"], "investigate-task")
         self.assertEqual(client.post(f'/api/dispatch/runs/{run["id"]}/dismiss', json={}).status_code, 409)
 
     def test_old_historical_runs_stay_readable_without_conversion(self):
@@ -560,6 +613,265 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught:
             main.dispatch_adopt("run-old", self.req, None)
         self.assertEqual(caught.exception.status_code, 409)
+
+    def test_plan_freezes_playbook_snapshot_and_v2_prompt(self):
+        plan = self.prepare(template_id="start-development")["plan"]
+        self.assertEqual(plan["template_stage"], "in_progress")
+        self.assertEqual(plan["template_objective"], "完成已约定的实现并验证结果")
+        self.assertEqual(plan["target_fields"], ["approach", "find", "risk", "ship", "description"])
+        self.assertEqual(plan["expected_artifacts"], ["commit", "file", "test_result", "benchmark"])
+        self.assertEqual(plan["result_schema"], "kanban.result.v2")
+        self.assertIn("## 阶段目标", plan["prompt"])
+        self.assertIn("approach, find, risk, ship, description", plan["prompt"])
+        self.assertIn("commit, file, test_result, benchmark", plan["prompt"])
+        self.assertIn('"schema": "kanban.result.v2"', plan["prompt"])
+        run = self.approve(plan)["run"]
+        self.assertEqual(run["template_stage"], "in_progress")
+        self.assertEqual(run["target_fields"], plan["target_fields"])
+        self.assertEqual(run["expected_artifacts"], plan["expected_artifacts"])
+        # Freezing a template snapshot with no template still records empty lists.
+        no_template = self.prepare(name="no-template")["plan"]
+        self.assertIsNone(no_template["template_id"])
+        self.assertIsNone(no_template["template_stage"])
+        self.assertEqual(no_template["target_fields"], [])
+        self.assertEqual(no_template["expected_artifacts"], [])
+        self.assertIn('"schema": "kanban.result.v2"', no_template["prompt"])
+
+    def test_v2_detail_read_model_list_counts_and_before_from_server_snapshot(self):
+        plan, run, detail = self.completed_v2_result()
+        result = detail["structured_result"]
+        self.assertEqual(result["schema"], "kanban.result.v2")
+        self.assertEqual([item["field"] for item in result["field_proposals"]], ["approach", "description"])
+        self.assertEqual(result["field_proposals"][0]["before"], "")
+        self.assertEqual(len(result["artifacts"]), 3)
+        self.assertEqual(result["artifacts"][0]["index"], 0)
+        self.assertEqual(result["artifacts"][0]["kind"], "commit")
+        self.assertEqual(result["artifacts"][1]["metrics"][0]["name"], "failure_rate")
+        self.assertEqual(result["artifacts"][2]["kind"], "other")
+        self.assertEqual(result["artifacts"][2]["raw_kind"], "screenshot")
+        self.assertIsNone(detail["decision"])
+        self.assertEqual(detail["decision_status"], "pending")
+        self.assertTrue(detail["result_adoptable"])
+        listed = main.dispatch_runs(self.req, task_id="t1")["runs"]
+        item = next(entry for entry in listed if entry["id"] == run["id"])
+        self.assertEqual(item["result_schema"], "kanban.result.v2")
+        self.assertTrue(item["result_parsed"])
+        self.assertEqual(item["template_stage"], "in_progress")
+        self.assertEqual(item["target_fields"], plan["target_fields"])
+        self.assertEqual(item["fields_total"], 2)
+        self.assertEqual(item["artifacts_total"], 3)
+        self.assertEqual(item["decision_status"], "pending")
+        self.assertNotIn("final_message", item)
+        self.assertEqual(item["artifact_kinds"], ["commit", "benchmark", "other"])
+
+    def test_v2_multi_field_adoption_artifacts_history_and_description_append(self):
+        import history_migration
+        import json_store
+        data, history, _ = history_migration.migrate(main.read_state())
+        json_store.JsonStore(main.DATA_PATH).commit(data, history)
+        _, run, detail = self.completed_v2_result()
+        before = main.read_state()["projects"][0]["tasks"][0]
+        body = main.DispatchAdopt(result_hash=detail["result_hash"], fields=["approach", "description"], artifacts=[0, 1])
+        saved = main.dispatch_adopt(run["id"], self.req, body)
+        task = saved["projects"][0]["tasks"][0]
+        self.assertEqual(task["checks"]["approach"], "Use a fresh export stream per retry.")
+        self.assertTrue(task["description"].startswith("### Agent result · "))
+        self.assertIn(run["id"], task["description"].splitlines()[0])
+        self.assertIn("本轮摘要", task["description"])
+        self.assertTrue(task["description"].endswith("\n\n" + before["description"]))
+        self.assertEqual(task["checks"]["criteria"], before["checks"]["criteria"])
+        self.assertNotIn("artifacts", task)
+        manifest_path = main.dispatch_directory() / "runs" / "p1" / run["id"] / "repo_one" / "artifacts.json"
+        self.assertTrue(manifest_path.is_file(), "adopted artifacts should live under .kanban-dispatch/runs/<project_id>/<run_id>/<target_key>/")
+        self.assertTrue(od.ledger_db_path(main.dispatch_directory()).is_file(), "runs ledger should be stored in SQLite")
+        self.assertFalse((main.dispatch_directory() / "ledger.json").exists(), "new runs must not write ledger.json")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], 1)
+        self.assertEqual(manifest["run_id"], run["id"])
+        self.assertEqual(manifest["task_id"], "t1")
+        self.assertEqual(manifest["project_id"], "p1")
+        self.assertEqual(manifest["target"]["key"], "repo_one")
+        self.assertEqual(len(manifest["artifacts"]), 2)
+        first = manifest["artifacts"][0]
+        self.assertEqual(first["id"], f"artifact_{run['id']}_0")
+        self.assertEqual(first["run_id"], run["id"])
+        self.assertEqual(first["task_id"], "t1")
+        self.assertEqual(first["project_id"], "p1")
+        self.assertEqual(first["target_key"], "repo_one")
+        self.assertEqual(first["template_id"], "start-development")
+        self.assertEqual(first["source"], "agent_result")
+        self.assertEqual(first["raw_kind"], None)
+        self.assertTrue(first["adopted_at"])
+        self.assertEqual(manifest["artifacts"][1]["metrics"], [{"name": "failure_rate", "value": 0, "unit": "ratio"}])
+        listed_task_artifacts = main.task_adopted_artifacts("t1", self.req)["artifacts"]
+        self.assertEqual([item["id"] for item in listed_task_artifacts], [first["id"], manifest["artifacts"][1]["id"]])
+        options_after_adopt = self.options()
+        self.assertEqual(options_after_adopt["recent_artifacts"][0]["label"], "Fix retry")
+        self.assertIn("Fix retry", options_after_adopt["task_snapshot"])
+        self.assertNotIn("action_log", task)
+        _, updated_history = json_store.JsonStore(main.DATA_PATH).load()
+        events = [event for event in updated_history["events"] if event["metadata"].get("agent_run_id") == run["id"]]
+        field_events = {event["payload"]["field"]: event for event in events if event["event_type"] == "field_changed"}
+        self.assertEqual(set(field_events), {"approach", "description"})
+        self.assertEqual(field_events["approach"]["metadata"]["agent_template_id"], "start-development")
+        self.assertEqual(field_events["approach"]["metadata"]["human_action"], "adopt_result")
+        self.assertEqual(field_events["approach"]["payload"]["before"], "")
+        self.assertEqual(field_events["approach"]["payload"]["after"], "Use a fresh export stream per retry.")
+        self.assertTrue(field_events["description"]["payload"]["after"].startswith("### Agent result · "))
+        artifact_events = [event for event in events if event["event_type"] == "artifact_adopted"]
+        self.assertEqual(len(artifact_events), 2)
+        self.assertEqual(artifact_events[0]["payload"]["label"], "Fix retry")
+        self.assertEqual(artifact_events[0]["payload"]["run_id"], run["id"])
+        self.assertEqual(artifact_events[0]["metadata"]["human_action"], "adopt_artifact")
+        self.assertEqual(artifact_events[0]["metadata"]["agent_template_id"], "start-development")
+        self.assertNotIn("metrics", artifact_events[0]["payload"])
+        self.assertNotIn("summary", artifact_events[0]["payload"])
+        after = main.dispatch_run_detail(run["id"], self.req)
+        self.assertEqual(after["decision_status"], "partially_adopted")
+        self.assertEqual(after["decision"]["fields"]["approach"]["status"], "adopted")
+        self.assertEqual(after["decision"]["fields"]["description"]["status"], "adopted")
+        self.assertEqual(after["decision"]["artifacts"]["0"]["status"], "adopted")
+        self.assertEqual(after["decision"]["artifacts"]["0"]["artifact_id"], f"artifact_{run['id']}_0")
+        self.assertEqual(after["decision"]["artifacts"]["2"]["status"], "dismissed")
+        self.assertFalse(after["result_adoptable"])
+        listed = main.dispatch_runs(self.req, task_id="t1")["runs"]
+        item = next(entry for entry in listed if entry["id"] == run["id"])
+        self.assertEqual(item["decision_status"], "partially_adopted")
+        self.assertEqual(item["fields_adopted"], 2)
+        self.assertEqual(item["artifacts_adopted"], 2)
+        # Idempotent repeat does not duplicate artifacts or history.
+        repeated = main.dispatch_adopt(run["id"], self.req, body)
+        self.assertNotIn("artifacts", repeated["projects"][0]["tasks"][0])
+        self.assertEqual(len(od.load_run_artifacts(main.dispatch_directory(), run["id"])["artifacts"]), 2)
+        _, again_history = json_store.JsonStore(main.DATA_PATH).load()
+        self.assertEqual(len([e for e in again_history["events"] if e["event_type"] == "artifact_adopted"]), 2)
+        with self.assertRaises(HTTPException) as caught:
+            main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(result_hash=detail["result_hash"], fields=["approach"], artifacts=[0]))
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("already has a recorded decision", caught.exception.detail)
+
+    def test_v2_partial_conflict_and_all_conflict_decision(self):
+        _, run, detail = self.completed_v2_result()
+        main.patch_task("t1", main.TaskPatch(checks={"scope": "Owner edited scope"}))
+        # Approach is unchanged so it adopts; alter approach through direct patch to force conflict.
+        task_before = main.read_state()["projects"][0]["tasks"][0]
+        body = main.DispatchAdopt(result_hash=detail["result_hash"], fields=["approach", "description"], artifacts=[0])
+        saved = main.dispatch_adopt(run["id"], self.req, body)
+        task = saved["projects"][0]["tasks"][0]
+        self.assertEqual(task["checks"]["approach"], "Use a fresh export stream per retry.")
+        # All selected fields conflict path
+        _, run2, detail2 = self.completed_v2_result()
+        main.patch_task("t1", main.TaskPatch(description="Owner edited description", checks={"approach": "Changed approach"}))
+        before = main.read_state()
+        before_task = copy.deepcopy(before["projects"][0]["tasks"][0])
+        saved2 = main.dispatch_adopt(run2["id"], self.req, main.DispatchAdopt(
+            result_hash=detail2["result_hash"], fields=["approach", "description"], artifacts=[]))
+        after_task = saved2["projects"][0]["tasks"][0]
+        self.assertEqual(after_task, before_task)
+        after = main.dispatch_run_detail(run2["id"], self.req)
+        self.assertEqual(after["decision_status"], "partially_adopted")
+        self.assertEqual(after["decision"]["fields"]["approach"]["status"], "conflict")
+        self.assertEqual(after["decision"]["fields"]["description"]["status"], "conflict")
+        self.assertEqual(after["decision"]["artifacts"]["0"]["status"], "dismissed")
+        task2 = saved2["projects"][0]["tasks"][0]
+        self.assertEqual(task2["description"], "Owner edited description")
+        self.assertEqual(task2["checks"]["approach"], "Changed approach")
+        self.assertEqual(len(before["projects"][0]["tasks"]), len(saved2["projects"][0]["tasks"]))
+
+    def test_run_artifacts_are_isolated_per_run_even_for_same_location_and_label(self):
+        first_artifacts = [{"kind": "file", "subtype": "source", "label": "Same key", "location": "shared/result.txt",
+                            "summary": "first result", "metrics": [{"name": "score", "value": 1, "unit": ""}]}]
+        second_artifacts = [{"kind": "file", "subtype": "source", "label": "Same key", "location": "shared/result.txt",
+                             "summary": "second result", "metrics": [{"name": "score", "value": 2, "unit": ""}]}]
+        _, run1, detail1 = self.completed_v2_result(result={"artifacts": first_artifacts})
+        main.dispatch_adopt(run1["id"], self.req, main.DispatchAdopt(
+            result_hash=detail1["result_hash"], fields=[], artifacts=[0]))
+        _, run2, detail2 = self.completed_v2_result(result={"artifacts": second_artifacts})
+        main.dispatch_adopt(run2["id"], self.req, main.DispatchAdopt(
+            result_hash=detail2["result_hash"], fields=[], artifacts=[0]))
+        task = main.read_state()["projects"][0]["tasks"][0]
+        self.assertNotIn("artifacts", task)
+        artifacts = main.task_adopted_artifacts("t1", self.req)["artifacts"]
+        self.assertEqual(len(artifacts), 2)
+        self.assertEqual({item["run_id"] for item in artifacts}, {run1["id"], run2["id"]})
+        by_run = {item["run_id"]: item for item in artifacts}
+        self.assertEqual(by_run[run1["id"]]["summary"], "first result")
+        self.assertEqual(by_run[run2["id"]]["summary"], "second result")
+        self.assertEqual(by_run[run1["id"]]["location"], by_run[run2["id"]]["location"])
+        self.assertNotEqual(by_run[run1["id"]]["id"], by_run[run2["id"]]["id"])
+        self.assertTrue((main.dispatch_directory() / "runs" / "p1" / run1["id"] / "repo_one" / "artifacts.json").is_file())
+        self.assertTrue((main.dispatch_directory() / "runs" / "p1" / run2["id"] / "repo_one" / "artifacts.json").is_file())
+
+    def test_run_artifacts_are_not_published_when_board_save_fails(self):
+        _, run, detail = self.completed_v2_result()
+        stored_before = copy.deepcopy(od.get_run_record(main.dispatch_directory(), run["id"]))
+        manifest_path = main.dispatch_directory() / "runs" / "p1" / run["id"] / "repo_one" / "artifacts.json"
+        with patch.object(main, "save_unlocked", side_effect=OSError("Synthetic disk failure")), self.assertRaises(OSError):
+            main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(
+                result_hash=detail["result_hash"], fields=[], artifacts=[0]))
+        self.assertFalse(manifest_path.exists(), "failed board save must not publish run artifacts")
+        self.assertEqual(od.get_run_record(main.dispatch_directory(), run["id"]), stored_before)
+
+    def test_legacy_embedded_task_artifacts_are_discarded(self):
+        self.data["projects"][0]["tasks"][0]["artifacts"] = [{
+            "id": "artifact_legacy_0", "kind": "note", "subtype": "", "label": "Legacy note",
+            "location": "data.json", "summary": "old", "metrics": [], "tags": [], "attrs": {},
+            "raw_kind": None, "run_id": "run-legacy", "template_id": "old", "adopted_at": "2026-01-01T00:00:00Z",
+            "source": "agent_result",
+        }]
+        self.write()
+        task = main.read_state()["projects"][0]["tasks"][0]
+        self.assertNotIn("artifacts", task)
+        self.assertEqual(main.task_adopted_artifacts("t1", self.req)["artifacts"], [])
+
+    def test_v2_adopt_validation_requires_subset_and_nonempty_selection(self):
+        _, run, detail = self.completed_v2_result()
+        for body in (
+            {"result_hash": detail["result_hash"], "fields": ["status"], "artifacts": []},
+            {"result_hash": detail["result_hash"], "fields": [], "artifacts": [9]},
+            {"result_hash": detail["result_hash"], "fields": [], "artifacts": []},
+        ):
+            with self.subTest(body=body), self.assertRaises(HTTPException) as caught:
+                main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(**body))
+            self.assertEqual(caught.exception.status_code, 400)
+        # Default body without fields/artifacts selects target_fields + expected_artifacts kinds.
+        default = main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(result_hash=detail["result_hash"]))
+        task = default["projects"][0]["tasks"][0]
+        self.assertEqual(task["checks"]["approach"], "Use a fresh export stream per retry.")
+        self.assertIn("本轮摘要", task["description"])
+        self.assertNotIn("artifacts", task)
+        manifest = od.load_run_artifacts(main.dispatch_directory(), run["id"])
+        self.assertEqual([artifact["kind"] for artifact in manifest["artifacts"]], ["commit", "benchmark"])
+        after = main.dispatch_run_detail(run["id"], self.req)
+        self.assertEqual(after["decision_status"], "partially_adopted")
+
+    def test_v2_dismiss_writes_all_dismissed_decision_and_is_idempotent(self):
+        _, run, detail = self.completed_v2_result()
+        before = main.read_state()
+        response = main.dispatch_dismiss(run["id"], self.req)
+        self.assertEqual(response["run"]["decision"]["status"], "dismissed")
+        self.assertEqual(response["run"]["decision"]["fields"]["approach"]["status"], "dismissed")
+        self.assertEqual(response["run"]["decision"]["artifacts"]["0"]["status"], "dismissed")
+        self.assertEqual(main.read_state(), before)
+        repeated = main.dispatch_dismiss(run["id"], self.req)
+        self.assertEqual(repeated["run"]["decision"]["status"], "dismissed")
+        after = main.dispatch_run_detail(run["id"], self.req)
+        self.assertEqual(after["decision_status"], "dismissed")
+        self.assertEqual(after["adopted_fields"], [])
+        self.assertFalse(after["result_adoptable"])
+
+    def test_v1_pending_run_remains_adoptable_with_unified_decision(self):
+        _, run, detail = self.completed_result()
+        self.assertEqual(detail["structured_result"]["field_proposals"][0]["field"], "description")
+        self.assertEqual(detail["structured_result"]["artifacts"], [])
+        self.assertEqual(detail["structured_result"]["field_proposals"][0]["before"], "Literal $(do-not-execute) task")
+        adopted = main.dispatch_adopt(run["id"], self.req, main.DispatchAdopt(result_hash=detail["result_hash"]))
+        self.assertTrue(adopted["projects"][0]["tasks"][0]["description"].startswith("### Agent result · "))
+        after = main.dispatch_run_detail(run["id"], self.req)
+        self.assertEqual(after["decision_status"], "adopted")
+        self.assertEqual(after["decision"]["schema"], "kanban.result.v1")
+        self.assertEqual(after["decision"]["fields"]["description"]["status"], "adopted")
+        self.assertEqual(after["decision"]["artifacts"], {})
 
     def test_worktree_reuse_base_branch_alias_and_missing_worktree(self):
         self.data["projects"][0]["execution"]["targets"][0]["base_branch"] = "cps-case-comparison"

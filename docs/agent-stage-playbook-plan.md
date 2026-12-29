@@ -193,3 +193,18 @@ python3 -m http.server 8099 -d docs/prototypes
 3. Result review 多选采纳 + 逐字段冲突 + partial decision + 历史 run 只读回放。
 4. `task.artifacts` 存储/展示 + history provenance + 下轮 snapshot 摘要。
 5. `Launch agent` 右侧的 History & runs 入口（点击展开/收起左外侧 History 栏）、Run history 列表状态化、Task detail History 回链 Result review。
+
+
+## 12. 实现记录与和原型的差异（v2 实现完成后）
+
+实现按 `docs/agent-stage-playbook-spec.md` 落地，原型仍仅作 throwaway 参考，不接入生产路由。以下几点记录实际实现与原型/早期规划的差异：
+
+- 生产 Result review 不提供原型中的「模拟冲突」勾选；冲突只来自看板字段在 launch 后被改动的真实服务端检查（200 返回 partial decision，冲突字段跳过并显示在 decision 面板）。
+- 现有前端仍保留 `#dispatch-dialog` 与 `#dispatch-run-dialog` 两个 Agent mailbox/dialog，二者共享同一份 `historyOpen` / `historyTab` / active run 状态和同名左侧 History dock；1280px 桌面展开时 dock 位于主面板左侧且不遮挡，≤1120px 才退化为覆盖层。
+- 已决策历史 run 只读回放；Task detail 的 Artifacts / Evidence 卡片读取 `task.artifacts`（不复制文件），Artifact popover 作为顶层模态小窗支持 Copy location / Open link / Open source run。
+- `agent_results.py` 统一输出 v2 读模型（v1 解析时归一化字段提案且不改历史 ledger）；模板配置保留 v1 内存兼容并在下次保存时写回 version 2。
+- `history_migration.migrate` 也会识别 legacy action_log 中带 `_history_event: artifact_adopted` 的行，迁移为 `artifact_adopted` 事件（保留 legacy_row 审计覆盖）。
+- Launch 模板 tabs 保留 `None` 的同时新增内置 `Blank` 临时查询项：Complete prompt 初始为空，不注入 template / task snapshot / v2 output contract / footer，内容按用户原文发送；launch 仍使用当前 task 的 worktree/branch，具体 Branch / Worktree 在 Prepared plan 中确认。
+- Adopted artifact 持久化从 `task.artifacts` 迁移到按 run 独立的 `.kanban-dispatch/runs/<project_id>/<run_id>/<target_key>/artifacts.json`：每个 run 目录保存该 run 被采纳的 artifact 完整元数据（含 project_id、task_id、target_key、branch/worktree、run/template provenance），因此同一 task 的多个 run、甚至相同 `location`/label 的不同结果可以并存，`data.json` 不再累积 artifact 数组。Task history 仅保留精简的 `artifact_adopted` 引用（label/kind/location/id 等），Task detail 通过 `GET /api/tasks/{task_id}/artifacts` 聚合并读取；旧版 embedded `task.artifacts` 在加载时直接丢弃（开发阶段不做兼容）。
+- Run ledger 从单文件 `ledger.json` 迁移到 SQLite `.kanban-dispatch/ledger.sqlite3`：`runs` 表按 `id/project_id/task_id/plan_id/state` 建索引，完整 run 字典作为 `payload` JSON 原样保存，因此数据结构基本不变；列表/active run/artifact 聚合按 project/task 查询，approve 各阶段只 upsert 单个 run 行，不再反复重写整份全部 runs JSON。首次打开若存在旧 `ledger.json` 会一次性导入 SQLite（开发期迁移入口）。
+- Board 备份（每日自动、手动 `/api/backup`、迁移/导入前备份）包含 `ledger.sqlite3` 的一致 SQLite 在线快照：split 目录备份写入 `ledger.sqlite3` 并在 manifest 记录 `ledger_sha256`；legacy 单文件备份写入同名 `.ledger.sqlite3` sidecar。

@@ -162,6 +162,58 @@ def log_change(task: dict, field: str, origin, new, when: str | None = None,
     return row
 
 
+def log_adopted_change(task: dict, field: str, origin, new, metadata: dict | None = None) -> dict:
+    """Every adopted proposal writes a field_changed row, even when text is unchanged."""
+    row = log_change(task, field, origin, new, metadata=metadata)
+    if row is not None:
+        return row
+    row = {
+        "field_name": field,
+        "origin_state": "" if origin is None else str(origin),
+        "new_state": "" if new is None else str(new),
+        "timestamp": human_now(),
+    }
+    row.update(copy.deepcopy(metadata or {}))
+    task.setdefault("action_log", []).insert(0, row)
+    if "history_summary" in task or task.get("_history_staging"):
+        row["_typed_values"] = copy.deepcopy([origin, new])
+        row["_occurred_at"] = now_iso()
+    if field in {"class", "who", "scope", "deliverable", "criteria"} and task.get("agreement_pending"):
+        pending = task["agreement_pending"]
+        row["agreement_cycle"] = pending.get("cycle_id", pending["id"])
+    if "history_summary" in task:
+        history_store.remember_change(task, row)
+    return row
+
+
+def log_artifact(task: dict, artifact: dict, metadata: dict | None = None, when: str | None = None) -> dict:
+    """Stage a compact artifact provenance pointer in the task transaction.
+
+    Full artifact metadata lives under ``.kanban-dispatch/runs/<run_id>/artifacts.json``.
+    The task history row keeps only stable identity/reference fields so task JSON and
+    history stay bounded while still linking Timeline/History to the source run.
+    """
+    reference = {
+        key: artifact.get(key)
+        for key in ("id", "run_id", "task_id", "project_id", "kind", "subtype", "label",
+                    "location", "template_id", "adopted_at", "source", "raw_kind")
+        if artifact.get(key) is not None
+    }
+    row = {
+        "field_name": "Artifact adopted",
+        "origin_state": "",
+        "new_state": f"{artifact.get('label', '')} ({artifact.get('kind', '')})",
+        "timestamp": when or human_now(),
+        "_history_event": "artifact_adopted",
+        "payload": reference,
+    }
+    row.update(copy.deepcopy(metadata or {}))
+    if "history_summary" in task or task.get("_history_staging"):
+        row["_occurred_at"] = now_iso()
+    task.setdefault("action_log", []).insert(0, row)
+    return row
+
+
 DEFAULT_SETTINGS = {
     "daily_bandwidth": 6.0,
     "plate_check": True,
@@ -291,6 +343,33 @@ def save_unlocked(data: dict) -> None:
         raise
 
 
+def backup_dispatch_ledger_unlocked(target: Path) -> dict:
+    """Snapshot ledger.sqlite3 into a split backup directory and return manifest fields."""
+    digest_value = orca_dispatch.backup_ledger_database(dispatch_directory(), target / "ledger.sqlite3")
+    return {"ledger_sha256": digest_value} if digest_value else {}
+
+
+def ledger_backup_sidecar(target: Path) -> Path:
+    return target.with_suffix(".ledger.sqlite3")
+
+
+def write_single_backup_unlocked(target: Path) -> None:
+    """Legacy single-file board backup plus the dispatch SQLite ledger when present."""
+    sidecar = ledger_backup_sidecar(target)
+    wrote_ledger = False
+    try:
+        digest_value = orca_dispatch.backup_ledger_database(dispatch_directory(), sidecar)
+        wrote_ledger = bool(digest_value)
+        write_backup_unlocked(target)
+    except Exception:
+        if wrote_ledger:
+            try:
+                sidecar.unlink()
+            except OSError:
+                pass
+        raise
+
+
 def write_backup_unlocked(target: Path) -> None:
     """Publish a complete byte-for-byte snapshot while holding LOCK."""
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
@@ -322,7 +401,7 @@ def ensure_daily_backup_unlocked() -> None:
                     return
             if target.exists():
                 target = BACKUP_DIR / f"daily-{today_iso()}-retry-{uuid4().hex[:8]}"
-            store.backup(target)
+            store.backup(target, extra_files=backup_dispatch_ledger_unlocked)
             return
     except (json_store.StoreError, OSError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=500, detail=f"Daily state/history backup failed. Nothing was written: {exc}") from exc
@@ -330,7 +409,7 @@ def ensure_daily_backup_unlocked() -> None:
     if target.is_file():
         return
     try:
-        write_backup_unlocked(target)
+        write_single_backup_unlocked(target)
     except OSError as exc:
         raise HTTPException(
             status_code=500,
@@ -474,6 +553,9 @@ def task_stress(task: dict) -> int:
 
 def migrate_task(task: dict) -> bool:
     changed = bool(remove_dependency_history(task))
+    if "artifacts" in task:
+        task.pop("artifacts", None)
+        changed = True
     # Rename stages without changing task identity, percentages or history dates.
     status = task.get("status")
     if status in LEGACY_TASK_STATUSES:
@@ -507,10 +589,13 @@ def migrate_task(task: dict) -> bool:
         changed = True
     checks = task.get("checks")
     if isinstance(checks, dict):
-        for old, new in (("keep", "value"), ("finish", "criteria")):
+        for old, new in (("keep", "value"), ("finish", "criteria"), ("dependency", "wait")):
             if old in checks and new not in checks:
                 checks[new] = checks[old]
                 changed = True
+        if "dependency" in checks:
+            checks.pop("dependency", None)
+            changed = True
         if "verify" not in checks and (checks.get("check") or checks.get("sent")):
             checks["verify"] = "\n".join(
                 f"{label}: {checks[key]}" for key, label in (("check", "Ready"), ("sent", "Delivery / receipt")) if checks.get(key)
@@ -1810,7 +1895,7 @@ def migrate_history() -> dict:
             # Retain the original daily bytes; add an independent immutable cutover backup.
             ensure_daily_backup_unlocked()
             target = BACKUP_DIR / f"before-history-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:8]}"
-            store.backup(target)
+            store.backup(target, extra_files=backup_dispatch_ledger_unlocked)
             store.commit(prepared, history)
             return {"migrated": True, "backup": str(target.relative_to(DATA_PATH.parent)), **report}
         except (json_store.StoreError, OSError, ValueError, TypeError) as exc:
@@ -1867,7 +1952,7 @@ def import_data(body: HistoryImport) -> dict:
             if json_store.digest(DATA_PATH.read_bytes()) != body.expected_state_sha256:
                 raise HTTPException(status_code=409, detail="The board changed since import confirmation. Export or review the latest data before retrying.")
             target = BACKUP_DIR / f"before-import-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:8]}"
-            store.backup(target)
+            store.backup(target, extra_files=backup_dispatch_ledger_unlocked)
             store.commit(copy.deepcopy(body.data), copy.deepcopy(body.history))
             return {"imported": True, "backup": str(target.relative_to(DATA_PATH.parent)), "events": len(body.history["events"])}
         except HTTPException:
@@ -2016,6 +2101,20 @@ def dispatch_options(task_id: str, request: Request) -> dict:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/tasks/{task_id}/artifacts")
+def task_adopted_artifacts(task_id: str, request: Request) -> dict:
+    require_dispatch_origin(request)
+    directory = dispatch_directory()
+    with LOCK:
+        data = load_unlocked()
+        require_task(data, task_id)
+    try:
+        artifacts = orca_dispatch.list_task_artifacts(directory, task_id)
+    except orca_dispatch.Refusal as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"task_id": task_id, "artifacts": artifacts}
+
+
 @app.post("/api/tasks/{task_id}/dispatch/prepare")
 def dispatch_prepare(task_id: str, body: DispatchPrepare, request: Request) -> dict:
     require_dispatch_origin(request)
@@ -2070,16 +2169,28 @@ def dispatch_runs(request: Request, project_id: str | None = None, task_id: str 
         for run in output["runs"]:
             run.update(orca_dispatch.frozen_run_metadata(directory, run))
             entry = index.get(run["id"]) or {}
-            decision = run.get("decision") if isinstance(run.get("decision"), dict) else {}
-            adopted = list(entry.get("adopted_fields") or [])
-            decision_field = decision.get("field") if decision.get("status") == "adopted" else None
-            if decision_field and decision_field not in adopted:
-                adopted.append(decision_field)
-            status = decision.get("status") or ("adopted" if adopted else "pending")
+            decision = agent_results.normalize_decision(run.get("decision"))
+            adopted = agent_results.decision_adopted_fields(decision)
+            if not decision and entry.get("adopted_fields"):
+                adopted = list(entry.get("adopted_fields") or [])
+                decision = {
+                    "status": "adopted",
+                    "schema": run.get("result_schema"),
+                    "result_hash": None,
+                    "at": entry.get("adopted_at"),
+                    "fields": {field: {"status": "adopted", "at": entry.get("adopted_at")} for field in adopted},
+                    "artifacts": {},
+                }
+            elif decision and not adopted and entry.get("adopted_fields") and decision.get("status") == "pending":
+                adopted = list(entry.get("adopted_fields") or [])
+                decision["status"] = "adopted"
+                decision["fields"] = {field: {"status": "adopted", "at": entry.get("adopted_at")} for field in adopted}
+            run["decision"] = decision
+            status = (decision or {}).get("status") or "pending"
             run["adopted_fields"] = adopted
             run["decision_status"] = status
             run["adoption_status"] = status
-            if entry.get("adopted_at") and not decision.get("at"):
+            if entry.get("adopted_at") and not (decision or {}).get("at"):
                 run["adopted_at"] = entry["adopted_at"]
         return output
     except orca_dispatch.Refusal as exc:
@@ -2102,7 +2213,7 @@ def dispatch_run_detail(run_id: str, request: Request) -> dict:
     directory = dispatch_directory()
     try:
         detail = orca_dispatch.get_run_detail(directory, run_id, orca_dispatch.Runner())
-        if detail.get("decision_status") == "pending":
+        if detail.get("decision_status") == "pending" and not detail.get("decision"):
             try:
                 with LOCK:
                     data = load_unlocked()
@@ -2113,7 +2224,16 @@ def dispatch_run_detail(run_id: str, request: Request) -> dict:
                     )
                 entry = index.get(run_id) or {}
                 if entry.get("adopted_fields"):
-                    detail["adopted_fields"] = list(entry["adopted_fields"])
+                    adopted = list(entry["adopted_fields"])
+                    detail["adopted_fields"] = adopted
+                    detail["decision"] = {
+                        "status": "adopted",
+                        "schema": detail.get("result_schema"),
+                        "result_hash": detail.get("result_hash"),
+                        "at": entry.get("adopted_at"),
+                        "fields": {field: {"status": "adopted", "at": entry.get("adopted_at")} for field in adopted},
+                        "artifacts": {},
+                    }
                     detail["decision_status"] = "adopted"
                     detail["adoption_status"] = "adopted"
                     detail["result_adoptable"] = False
@@ -2129,6 +2249,65 @@ def dispatch_run_detail(run_id: str, request: Request) -> dict:
 class DispatchAdopt(BaseModel):
     model_config = ConfigDict(extra="forbid")
     result_hash: str | None = Field(default=None, max_length=64)
+    fields: list[str] | None = Field(default=None, max_length=50)
+    artifacts: list[int] | None = Field(default=None, max_length=50)
+
+
+def _requested_selection(result, run, body):
+    proposals = result.get("field_proposals") or []
+    artifact_list = result.get("artifacts") or []
+    proposal_fields = [item.get("field") for item in proposals if isinstance(item, dict)]
+    if body is not None and body.fields is not None:
+        fields = body.fields
+        if any(not isinstance(field, str) for field in fields):
+            raise HTTPException(status_code=400, detail="fields must be a list of task field names")
+        invalid = [field for field in fields if field not in proposal_fields]
+        if invalid:
+            raise HTTPException(status_code=400, detail="Unknown field in fields: " + ", ".join(invalid))
+        selected_fields = list(dict.fromkeys(fields))
+    else:
+        if result.get("schema") == agent_results.LEGACY_RESULT_SCHEMA:
+            selected_fields = list(proposal_fields)
+        else:
+            target_fields = list(run.get("target_fields") or [])
+            selected_fields = [field for field in proposal_fields if field in target_fields] if target_fields else list(proposal_fields)
+    if body is not None and body.artifacts is not None:
+        raw_artifacts = body.artifacts
+        if any(isinstance(index, bool) or not isinstance(index, int) for index in raw_artifacts):
+            raise HTTPException(status_code=400, detail="artifacts must be a list of artifact indexes")
+        invalid_artifacts = [index for index in raw_artifacts if index < 0 or index >= len(artifact_list)]
+        if invalid_artifacts:
+            raise HTTPException(status_code=400, detail="Unknown artifact index: " + ", ".join(str(index) for index in invalid_artifacts))
+        selected_artifacts = list(dict.fromkeys(raw_artifacts))
+    else:
+        if result.get("schema") == agent_results.LEGACY_RESULT_SCHEMA:
+            selected_artifacts = []
+        else:
+            expected = list(run.get("expected_artifacts") or [])
+            if expected:
+                selected_artifacts = [index for index, item in enumerate(artifact_list) if item.get("kind") in expected]
+            else:
+                selected_artifacts = list(range(len(artifact_list))) if not list(run.get("target_fields") or []) else []
+    if not selected_fields and not selected_artifacts:
+        raise HTTPException(status_code=400, detail="Select at least one field proposal or artifact")
+    return set(selected_fields), set(selected_artifacts)
+
+
+def _decision_selection(decision, result):
+    fields = set()
+    artifacts = set()
+    fields_map = decision.get("fields") if isinstance(decision.get("fields"), dict) else {}
+    artifacts_map = decision.get("artifacts") if isinstance(decision.get("artifacts"), dict) else {}
+    for field, entry in fields_map.items():
+        if isinstance(entry, dict) and entry.get("status") in {"adopted", "conflict"}:
+            fields.add(field)
+    for key, entry in artifacts_map.items():
+        if isinstance(entry, dict) and entry.get("status") == "adopted":
+            try:
+                artifacts.add(int(key))
+            except (TypeError, ValueError):
+                pass
+    return fields, artifacts
 
 
 @app.post("/api/dispatch/runs/{run_id}/adopt")
@@ -2136,89 +2315,167 @@ def dispatch_adopt(run_id: str, request: Request, body: DispatchAdopt | None = B
     require_dispatch_origin(request)
     directory = dispatch_directory()
     with orca_dispatch.locked(directory):
-        ledger = orca_dispatch.load_ledger(directory)
-        run = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+        run = orca_dispatch.get_run_record(directory, run_id)
         if not run:
             raise HTTPException(status_code=404, detail="Unknown run")
         result, issue = orca_dispatch.parse_run_result(directory, run)
         if result is None:
-            raise HTTPException(status_code=409, detail=issue or "No adoptable kanban.result.v1 result")
+            raise HTTPException(status_code=409, detail=issue or "No adoptable result")
         result_hash = agent_results.result_digest(result)
         if body is not None and body.result_hash and body.result_hash != result_hash:
             raise HTTPException(status_code=409, detail="Final result changed; refresh and review again")
-        decision = run.get("decision") if isinstance(run.get("decision"), dict) else {}
-        target_field = result["target_field"]
-        template_id = run.get("template_id")
-        template_label = run.get("template_label")
-        if decision.get("status") == "adopted":
-            if decision.get("field") == target_field and decision.get("result_hash") == result_hash:
+        selected_fields, selected_artifacts = _requested_selection(result, run, body)
+        current_decision = agent_results.normalize_decision(run.get("decision"))
+        if current_decision and current_decision.get("status") in {"adopted", "partially_adopted", "dismissed"}:
+            if current_decision.get("result_hash") not in (None, result_hash):
+                raise HTTPException(status_code=409, detail="Final result changed; refresh and review again")
+            saved_fields, saved_artifacts = _decision_selection(current_decision, result)
+            if saved_fields == selected_fields and saved_artifacts == selected_artifacts:
                 with LOCK:
-                    return load_unlocked()
-            raise HTTPException(status_code=409, detail="This run was already adopted for another result")
+                    data = load_unlocked()
+                    require_task(data, run["task_id"])
+                    return data
+            raise HTTPException(status_code=409, detail="This run already has a recorded decision")
 
-    def mutate(data):
-        project, index = require_task(data, run["task_id"])
-        if project["id"] != run["project_id"]:
-            raise HTTPException(status_code=409, detail="Task moved projects; review the current task")
-        task = project["tasks"][index]
-        current = agent_results.field_value(task, target_field)
-        if current != result["before"]:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Target field {target_field} changed since launch; nothing was overwritten. Review the current value before adopting.",
-            )
-        content = result["content"]
-        new_value = content
-        if target_field == "description":
-            new_value = agent_results.agent_record(current, content, run_id, human_now())
-        change_values = {target_field: new_value} if target_field in agent_results.TEXT_CHECKS else {}
-        if any(key in change_values for key in AGREEMENT_FIELDS):
-            track_agreement(task, change_values)
-        if "scope" in change_values:
-            track_scope(task, new_value)
-        log_change(task, target_field, current, new_value, metadata={
-            "agent_run_id": run_id,
-            "agent_result_hash": result_hash,
-            "agent_template_id": template_id,
-            "agent_template_label": template_label,
-            "human_action": "adopt_result",
-            "source": "agent_result",
-            "change_kind": "agent_result",
-            "result_summary": result["summary"],
-            "evidence": result["evidence"],
-        })
-        if target_field in agent_results.TEXT_CHECKS:
-            task.setdefault("checks", {})[target_field] = new_value
-        else:
-            task[target_field] = new_value
-        if target_field == "attention_note":
-            sync_attention_aliases(task)
-        task["updated_at"] = now_iso()
+        decision_holder = {}
+        artifact_holder = {"records": [], "adopted_at": None}
+        existing_run_artifact_ids = set()
+        try:
+            existing_manifest = orca_dispatch.load_run_artifacts(directory, run)
+            if existing_manifest:
+                existing_run_artifact_ids = {item.get("id") for item in existing_manifest.get("artifacts", [])
+                                            if isinstance(item, dict)}
+        except orca_dispatch.Refusal:
+            existing_run_artifact_ids = set()
 
-    try:
-        saved = update_state(mutate)
-    except orca_dispatch.Refusal as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    try:
-        with orca_dispatch.locked(directory):
-            ledger = orca_dispatch.load_ledger(directory)
-            stored = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
-            if stored is not None:
-                stored["decision"] = {
-                    "status": "adopted",
-                    "field": target_field,
-                    "target_field": target_field,
-                    "template_id": template_id,
-                    "template_label": template_label,
-                    "result_schema": result.get("schema"),
-                    "result_hash": result_hash,
-                    "at": orca_dispatch.timestamp(),
+        def mutate(data):
+            project, index = require_task(data, run["task_id"])
+            if project["id"] != run["project_id"]:
+                raise HTTPException(status_code=409, detail="Task moved projects; review the current task")
+            task = project["tasks"][index]
+            now_ts = orca_dispatch.timestamp()
+            human = human_now()
+            fields_decision = {}
+            artifacts_decision = {}
+            adopted_changes = {}
+            adopted_records = []
+            for proposal in result.get("field_proposals") or []:
+                field = proposal["field"]
+                if field not in selected_fields:
+                    fields_decision[field] = {"status": "dismissed"}
+                    continue
+                current = agent_results.field_value(task, field)
+                if current != proposal.get("before", ""):
+                    fields_decision[field] = {"status": "conflict", "reason": "changed_since_launch"}
+                    continue
+                content = proposal["content"]
+                new_value = (
+                    agent_results.agent_record(current, content, run_id, human)
+                    if field == "description" else content
+                )
+                fields_decision[field] = {"status": "adopted", "at": now_ts, "result_hash": result_hash}
+                adopted_changes[field] = new_value
+                adopted_records.append((proposal, field, current, new_value))
+            if any(key in adopted_changes for key in AGREEMENT_FIELDS):
+                track_agreement(task, adopted_changes)
+            if "scope" in adopted_changes:
+                track_scope(task, adopted_changes["scope"])
+            for proposal, field, current, new_value in adopted_records:
+                metadata = {
+                    "agent_run_id": run_id,
+                    "agent_result_hash": result_hash,
+                    "agent_template_id": run.get("template_id"),
+                    "agent_template_label": run.get("template_label"),
+                    "human_action": "adopt_result",
+                    "source": "agent_result",
+                    "change_kind": "agent_result",
+                    "result_summary": result.get("summary"),
+                    "evidence": proposal.get("evidence") if proposal.get("evidence") else result.get("evidence", []),
                 }
-                stored["updated_at"] = orca_dispatch.timestamp()
-                orca_dispatch.atomic_json(directory / "ledger.json", ledger)
-    except orca_dispatch.Refusal:
-        pass
-    return saved
+                log_adopted_change(task, field, current, new_value, metadata=metadata)
+                if field in agent_results.TEXT_CHECKS:
+                    task.setdefault("checks", {})[field] = new_value
+                else:
+                    task[field] = new_value
+                if field == "attention_note":
+                    sync_attention_aliases(task)
+            task_changed = bool(adopted_records)
+            stored_artifacts = []
+            target = run.get("target") if isinstance(run.get("target"), dict) else {}
+            for index_artifact, artifact in enumerate(result.get("artifacts") or []):
+                key = str(index_artifact)
+                if index_artifact not in selected_artifacts:
+                    artifacts_decision[key] = {"status": "dismissed"}
+                    continue
+                artifact_id = f"artifact_{run_id}_{index_artifact}"
+                stored_artifact = {
+                    "id": artifact_id,
+                    "kind": artifact.get("kind"),
+                    "subtype": artifact.get("subtype", ""),
+                    "label": artifact.get("label"),
+                    "location": artifact.get("location", ""),
+                    "summary": artifact.get("summary", ""),
+                    "metrics": copy.deepcopy(artifact.get("metrics") or []),
+                    "tags": copy.deepcopy(artifact.get("tags") or []),
+                    "attrs": copy.deepcopy(artifact.get("attrs") or {}),
+                    "raw_kind": artifact.get("raw_kind"),
+                    "run_id": run_id,
+                    "task_id": run.get("task_id"),
+                    "project_id": run.get("project_id"),
+                    "target_key": target.get("key"),
+                    "template_id": run.get("template_id"),
+                    "adopted_at": now_ts,
+                    "source": "agent_result",
+                }
+                artifacts_decision[key] = {"status": "adopted", "artifact_id": artifact_id, "at": now_ts}
+                if artifact_id in existing_run_artifact_ids:
+                    continue
+                stored_artifacts.append(stored_artifact)
+                existing_run_artifact_ids.add(artifact_id)
+                task_changed = True
+                log_artifact(task, stored_artifact, metadata={
+                    "agent_run_id": run_id,
+                    "agent_result_hash": result_hash,
+                    "agent_template_id": run.get("template_id"),
+                    "agent_template_label": run.get("template_label"),
+                    "human_action": "adopt_artifact",
+                    "source": "agent_result",
+                })
+            artifact_holder["records"] = stored_artifacts
+            artifact_holder["adopted_at"] = now_ts
+            if task_changed:
+                task["updated_at"] = now_iso()
+            total_fields = len(result.get("field_proposals") or [])
+            total_artifacts = len(result.get("artifacts") or [])
+            adopted_fields_count = sum(1 for item in fields_decision.values() if item.get("status") == "adopted")
+            conflict_count = sum(1 for item in fields_decision.values() if item.get("status") == "conflict")
+            adopted_artifacts_count = sum(1 for item in artifacts_decision.values() if item.get("status") == "adopted")
+            if adopted_fields_count == total_fields and adopted_artifacts_count == total_artifacts and conflict_count == 0:
+                decision_status = "adopted"
+            elif adopted_fields_count == 0 and adopted_artifacts_count == 0 and conflict_count == 0:
+                decision_status = "dismissed"
+            else:
+                decision_status = "partially_adopted"
+            decision_holder["decision"] = {
+                "status": decision_status,
+                "schema": result.get("schema"),
+                "result_hash": result_hash,
+                "at": now_ts,
+                "fields": fields_decision,
+                "artifacts": artifacts_decision,
+            }
+
+        saved = update_state(mutate)
+        stored = orca_dispatch.get_run_record(directory, run_id)
+        if stored is not None:
+            if artifact_holder.get("records"):
+                orca_dispatch.write_run_artifacts(
+                    directory, stored, artifact_holder["records"], adopted_at=artifact_holder.get("adopted_at")
+                )
+            stored["decision"] = decision_holder["decision"]
+            stored["updated_at"] = orca_dispatch.timestamp()
+            orca_dispatch.save_run_record(directory, stored)
+        return saved
 
 
 @app.post("/api/dispatch/runs/{run_id}/dismiss")
@@ -2227,17 +2484,33 @@ def dispatch_dismiss(run_id: str, request: Request) -> dict:
     require_dispatch_origin(request)
     directory = dispatch_directory()
     with orca_dispatch.locked(directory):
-        ledger = orca_dispatch.load_ledger(directory)
-        run = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+        run = orca_dispatch.get_run_record(directory, run_id)
         if not run:
             raise HTTPException(status_code=404, detail="Unknown run")
-        decision = run.get("decision") if isinstance(run.get("decision"), dict) else {}
-        if decision.get("status") == "adopted":
+        decision = agent_results.normalize_decision(run.get("decision"))
+        status = (decision or {}).get("status")
+        if status in {"adopted", "partially_adopted"}:
             raise HTTPException(status_code=409, detail="This run was already adopted; it cannot be marked not adopted.")
-        if decision.get("status") != "dismissed":
-            run["decision"] = {"status": "dismissed", "at": orca_dispatch.timestamp()}
+        if status != "dismissed":
+            try:
+                result, _issue = orca_dispatch.parse_run_result(directory, run)
+            except Exception:
+                result = None
+            fields_entries = {}
+            artifact_entries = {}
+            if result:
+                fields_entries = {item["field"]: {"status": "dismissed"} for item in result.get("field_proposals") or []}
+                artifact_entries = {str(index): {"status": "dismissed"} for index in range(len(result.get("artifacts") or []))}
+            run["decision"] = {
+                "status": "dismissed",
+                "schema": result.get("schema") if result else run.get("result_schema"),
+                "result_hash": agent_results.result_digest(result) if result else None,
+                "at": orca_dispatch.timestamp(),
+                "fields": fields_entries,
+                "artifacts": artifact_entries,
+            }
             run["updated_at"] = orca_dispatch.timestamp()
-            orca_dispatch.atomic_json(directory / "ledger.json", ledger)
+            orca_dispatch.save_run_record(directory, run)
         return {"run": orca_dispatch.public_run(run)}
 
 
@@ -3223,8 +3496,12 @@ def backup() -> dict:
             _data, history = json_store.JsonStore(DATA_PATH).load()
             if history is not None:
                 name = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-                json_store.JsonStore(DATA_PATH).backup(BACKUP_DIR / name)
-                return {"file": f"backups/{name}", "paired": True}
+                target = BACKUP_DIR / name
+                manifest = json_store.JsonStore(DATA_PATH).backup(target, extra_files=backup_dispatch_ledger_unlocked)
+                result = {"file": f"backups/{name}", "paired": True}
+                if "ledger_sha256" in manifest:
+                    result["ledger"] = f"backups/{name}/ledger.sqlite3"
+                return result
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=500, detail=f"Complete backup failed: {exc}") from exc
         name = datetime.now().strftime("%Y%m%d-%H%M%S") + ".json"
@@ -3232,8 +3509,12 @@ def backup() -> dict:
         if target.exists():
             name = datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".json"
             target = BACKUP_DIR / name
-        write_backup_unlocked(target)
-    return {"file": f"backups/{name}"}
+        write_single_backup_unlocked(target)
+        result = {"file": f"backups/{name}"}
+        sidecar = ledger_backup_sidecar(target)
+        if sidecar.is_file():
+            result["ledger"] = f"backups/{sidecar.name}"
+    return result
 
 
 @app.get("/api/export")

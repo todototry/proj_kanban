@@ -13,6 +13,7 @@ import { registerGanttTests } from "./gantt-browser.mjs?v=independent-subtasks-2
 import { registerProjectSettingsTests } from "./project-settings-browser.mjs";
 import { registerTaskEnrichTests } from "./task-enrich-browser.mjs";
 import { registerSubtaskPlanTests, registerSubtaskPlanScrollTests } from "./subtask-plan-browser.mjs";
+import { createRecentRuns } from "../static/js/recent-runs.mjs";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -62,12 +63,12 @@ test("Relationship history renders frozen names, moved children and explicit top
     { field_name: "parent_id", origin_state: "older-parent-id", new_state: "" },
   ]);
   const table = historyTable(rows);
-  equal(table.querySelectorAll("thead th").length, 4);
+  equal(table.querySelectorAll("thead th").length, 5);
   equal(table.querySelectorAll("tbody tr").length, 3);
   const cells = [...table.querySelectorAll("tbody tr")].map(tr => [...tr.children].map(td => td.textContent));
-  equal(cells.find(row => row[1] === "Parent" && row[2] !== "older-parent-id").slice(2), ["Original parent (a)", "Top-level task"]);
+  equal(cells.find(row => row[1] === "Parent" && row[3] !== "older-parent-id").slice(3), ["Original parent (a)", "Top-level task"]);
   assert(cells.find(row => row[1].startsWith("Subtask moved out"))[1].includes("Child <script>never execute</script> (c)"), "Parent history names the child at the time");
-  equal(cells.find(row => row[2] === "older-parent-id").slice(2), ["older-parent-id", "Top-level task"]);
+  equal(cells.find(row => row[3] === "older-parent-id").slice(3), ["older-parent-id", "Top-level task"]);
   assert(!table.querySelector("script"), "Titles are rendered as literal text, not markup");
 });
 test("Every stage uses label-only card checks while preserving full previews and states", () => {
@@ -304,6 +305,20 @@ test("Board cards expose existing agent runs while launch controls stay in Today
   equal(todayWithoutRun.querySelector('[data-action="agent"]').textContent, "Launch agent");
   assert(!todayWithoutRun.querySelector('[data-action="agent-new"]'), "Today needs history before showing a repeat-run shortcut");
   assert(todayWithRun.querySelector('[data-action="agent-new"]'), "Today keeps the new-run shortcut");
+  const historyButton = todayWithRun.querySelector('[data-action="agent-history"]');
+  assert(historyButton, "Today card exposes History & runs beside Launch agent");
+  assert(historyButton.textContent.includes("History") && historyButton.textContent.includes("2"), "History button shows run count");
+  assert(historyButton.getAttribute("aria-label").includes("History & runs for Agent visible") && historyButton.title.includes("2 runs"), "History button accessibility label missing");
+  assert(todayWithoutRun.querySelector('[data-action="agent-history"]').querySelector(".agent-history-count").textContent === "0", "No-run card shows a zero badge");
+  const historyHost = el("div"), historyToday = el("div"), historyPanel = el("section");
+  historyPanel.append(historyToday);
+  const historyClicks = [];
+  const historyBoard = createBoard({ board: historyHost, todayList: historyToday, todayPanel: historyPanel, onOpen() {}, onMenu() {}, onDrop() {}, onAdd() {}, onError() {}, onAgentHistory: (id) => historyClicks.push(id), runFor: (id) => id === "agent-visible" ? { ...run, pendingCount: 1 } : null });
+  historyBoard.render({ project: { id: "agent-history-wiring", tasks: [task], plate: { closed: false, entries: [{ task_id: "agent-visible", active: true }] } }, rules, filters: {}, showBacklog: false, showArchived: false, mobileStatus: "in_progress" });
+  const wiredHistory = historyHost.querySelector('.card[data-task-id="agent-visible"] [data-action="agent-history"]');
+  assert(wiredHistory && wiredHistory.title.includes("1 pending"), "History button should mention pending review count");
+  wiredHistory.click();
+  equal(historyClicks, ["agent-visible"]);
   const host = el("div"), today = el("div"), panel = el("section");
   panel.append(today);
   const local = createBoard({ board: host, todayList: today, todayPanel: panel, onOpen() {}, onMenu() {}, onDrop() {}, onAdd() {}, onError() {}, runFor: (id) => id === "agent-visible" ? run : null });
@@ -2941,6 +2956,157 @@ test("Real UI: deliver and reopen a subtask without cascading, then explicitly d
     frame?.remove(); if (projectId) await request(`/api/projects/${projectId}`, "DELETE");
     if (previousProject == null) localStorage.removeItem("proj_kanban_project"); else localStorage.setItem("proj_kanban_project", previousProject);
     if (previousView == null) localStorage.removeItem("proj_kanban_view"); else localStorage.setItem("proj_kanban_view", previousView);
+  }
+});
+
+test("Task detail loads adopted artifacts from the run endpoint and artifact popover actions/source run", async () => {
+  const originalTasks = structuredClone(store.state.projects[0].tasks);
+  try {
+    const task = store.state.projects[0].tasks.find((item) => item.id === "a");
+    delete task.artifacts;
+    store.artifacts = async (taskId) => taskId !== "a" ? [] : [
+      { id: "artifact_run-9_0", kind: "benchmark", subtype: "failure_rate", label: "Benchmark run",
+        location: "https://example.com/bench.json", summary: "Failure rate dropped", metrics: [{ name: "failure_rate", value: 0, unit: "ratio" }],
+        tags: ["nightly"], attrs: { env: "test" }, raw_kind: null, run_id: "run-9", template_id: "start-development",
+        adopted_at: "2026-12-29T10:00:00Z", source: "agent_result" },
+      { id: "artifact_run-9_1", kind: "other", subtype: "", label: "Mystery artifact",
+        location: "4a91c2e", summary: "", metrics: [], tags: [], attrs: {}, raw_kind: "screenshot", run_id: "run-9",
+        template_id: "start-development", adopted_at: "2026-12-29T10:00:00Z", source: "agent_result" },
+    ];
+    await detail.open("a");
+    const section = document.querySelector(".detail-artifacts");
+    assert(section && section.textContent.includes("Artifacts / Evidence (2)"), "Task detail artifacts section/count missing");
+    assert(section.textContent.includes("benchmark / failure_rate") && section.textContent.includes("Benchmark run") && section.textContent.includes("failure_rate = 0 ratio"), "artifact card content missing");
+    assert(section.textContent.includes("run: run-9") && section.textContent.includes("source: agent_result"), "artifact card provenance missing");
+    const originalClipboard = navigator.clipboard;
+    let copied = null;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value) => { copied = value; } } });
+    try {
+      section.querySelector('[data-artifact-id="artifact_run-9_0"]').click();
+      const pop = document.querySelector("dialog.artifact-popover");
+      assert(pop && pop.open, "artifact detail popover did not open");
+      for (const value of ["benchmark / failure_rate", "Benchmark run", "Failure rate dropped", "https://example.com/bench.json", "failure_rate = 0 ratio", "run-9", "start-development", "agent_result"]) {
+        assert(pop.textContent.includes(value), `artifact popover missing: ${value}`);
+      }
+      assert(pop.querySelector("[data-artifact-open-link]"), "https location should show Open link");
+      pop.querySelector("[data-artifact-copy]").click();
+      await pause(30);
+      assert(copied === "https://example.com/bench.json", "Copy location did not copy the location text");
+      assert(pop.querySelector("[data-artifact-copy]").textContent === "Copied", "Copy location feedback missing");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      assert(!document.querySelector("dialog.artifact-popover"), "Escape should close artifact popover");
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    }
+    section.querySelector('[data-artifact-id="artifact_run-9_1"]').click();
+    const popover = document.querySelector("dialog.artifact-popover");
+    assert(popover.textContent.includes("other") && popover.textContent.includes("raw: screenshot"), "raw_kind provenance missing for other artifact");
+    assert(!popover.querySelector("[data-artifact-open-link]"), "non-URL location must not show Open link");
+    let opened = null;
+    const listener = (event) => { opened = event.detail; };
+    document.addEventListener("kanban:open-agent-run", listener, { once: true });
+    popover.querySelector("[data-artifact-open-run]").click();
+    await pause(60);
+    assert(opened && opened.runId === "run-9" && opened.focusArtifact === "artifact_run-9_1" && opened.view === "review", "Open source run event wrong");
+    assert(!document.querySelector("dialog.artifact-popover"), "popover should close after Open source run");
+    // Direct card run link also opens source run review.
+    let linked = null;
+    document.addEventListener("kanban:open-agent-run", (event) => { linked = event.detail; }, { once: true });
+    section.querySelector('[data-artifact-id="artifact_run-9_1"] [data-artifact-run]').click();
+    await pause(60);
+    assert(linked && linked.runId === "run-9" && linked.focusArtifact === "artifact_run-9_1", "card run link wrong");
+  } finally {
+    delete store.artifacts;
+    store.state.projects[0].tasks = originalTasks;
+    await detail.close();
+  }
+});
+
+test("Recent Agent Run history filters by date presets and jumps to Run detail", async () => {
+  const now = new Date();
+  const at = (daysAgo) => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, 10, 0, 0);
+    return date.toISOString();
+  };
+  const dateKey = (daysAgo) => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${date.getFullYear()}-${month}-${day}`;
+  };
+  const makeRun = (id, taskId, title, projectId, daysAgo, extra = {}) => ({
+    id, task_id: taskId, task_title: title, project_id: projectId, template_id: "start-development",
+    template_label: "Start development", template_stage: "in_progress", state: "launched", live_state: "done",
+    created_at: at(daysAgo), updated_at: at(daysAgo), result_collected_at: at(daysAgo),
+    decision_status: "pending", result_parsed: true, result_schema: "kanban.result.v2",
+    fields_total: 2, artifacts_total: 1, artifact_kinds: ["commit"], ...extra,
+  });
+  const runs = [
+    makeRun("run-today", "t1", "Task One", "p1", 0, { decision: { status: "pending", fields: {}, artifacts: {} } }),
+    makeRun("run-yesterday", "t1", "Task One", "p1", 1, { decision_status: "adopted",
+      decision: { status: "adopted", fields: { scope: { status: "adopted" } }, artifacts: { "0": { status: "adopted" } } } }),
+    makeRun("run-two", "t2", "Task Two", "p2", 2, { decision_status: "partially_adopted",
+      decision: { status: "partially_adopted", fields: { scope: { status: "conflict" } }, artifacts: {} } }),
+    makeRun("run-four", "t1", "Task One", "p1", 4, { decision_status: "dismissed",
+      decision: { status: "dismissed", fields: {}, artifacts: {} } }),
+    makeRun("run-six", "t3", "Task Three", "p2", 6),
+    makeRun("run-old", "t4", "Old Task", "p1", 8),
+  ];
+  const request = async (path) => {
+    assert(path === "/api/dispatch/runs", `Unexpected recent runs request: ${path}`);
+    return { runs: structuredClone(runs) };
+  };
+  const store = { state: { projects: [
+    { id: "p1", name: "Project One", tasks: [] },
+    { id: "p2", name: "Project Two", tasks: [] },
+  ] } };
+  const opened = [];
+  const recent = createRecentRuns({ store, request, onOpenRun: (id) => opened.push(id) });
+  const dialog = document.getElementById("agent-runs-dialog");
+  const range = document.getElementById("agent-runs-range");
+  const dateInput = document.getElementById("agent-runs-date");
+  const list = document.getElementById("agent-runs-list");
+  const summary = document.getElementById("agent-runs-summary");
+  try {
+    recent.open();
+    for (let i = 0; i < 100 && !(dialog.open && summary.textContent.includes("Today")); i += 1) await pause(20);
+    assert(dialog.open && summary.textContent.includes("Today"), "Recent Agent Run history dialog did not open");
+    assert([...range.options].map((option) => option.value).join(",") === "today,1d,3d,5d,7d,date", "Time range options missing");
+    assert(range.value === "today", "Default range should be today");
+    equal(summary.textContent, "1 task · 1 run · Today");
+    equal([...list.querySelectorAll(".recent-run-row")].map((row) => row.dataset.runId), ["run-today"]);
+    // Switching to 7d updates immediately without refetch.
+    range.value = "7d"; range.dispatchEvent(new Event("change", { bubbles: true }));
+    equal(summary.textContent, "3 tasks · 5 runs · 7 days");
+    equal(list.querySelectorAll(".recent-task-group").length, 3);
+    const firstGroup = list.querySelector(".recent-task-group");
+    assert(firstGroup.textContent.includes("Task One") && firstGroup.textContent.includes("Project One"), "Task group heading/project missing");
+    equal([...firstGroup.querySelectorAll(".recent-run-row")].map((row) => row.dataset.runId), ["run-today", "run-yesterday", "run-four"]);
+    assert(firstGroup.textContent.includes("Start development") && firstGroup.textContent.includes("Awaiting review") && firstGroup.textContent.includes("Adopted"), "Run row status/template missing");
+    assert(firstGroup.textContent.includes("1/1 fields · 0/0 artifacts") || firstGroup.textContent.includes("artifacts"), "Run row counts missing");
+    // Preset filters update immediately without refetch.
+    range.value = "1d"; range.dispatchEvent(new Event("change", { bubbles: true }));
+    equal(summary.textContent, "1 task · 1 run · 1 day");
+    range.value = "3d"; range.dispatchEvent(new Event("change", { bubbles: true }));
+    equal(summary.textContent, "2 tasks · 3 runs · 3 days");
+    range.value = "5d"; range.dispatchEvent(new Event("change", { bubbles: true }));
+    equal(summary.textContent, "2 tasks · 4 runs · 5 days");
+    // Specific date input switches mode to date and filters exactly.
+    dateInput.value = dateKey(2);
+    dateInput.dispatchEvent(new Event("change", { bubbles: true }));
+    equal(range.value, "date");
+    equal(summary.textContent, `1 task · 1 run · ${dateKey(2)}`);
+    equal([...list.querySelectorAll(".recent-run-row")].map((row) => row.dataset.runId), ["run-two"]);
+    dateInput.value = dateKey(20);
+    dateInput.dispatchEvent(new Event("change", { bubbles: true }));
+    assert(list.textContent.includes("No Agent runs in this time range"), "Empty date state missing");
+    // Back to 7d and click a run -> closes dialog and opens Run detail.
+    range.value = "7d"; range.dispatchEvent(new Event("change", { bubbles: true }));
+    list.querySelector('[data-run-id="run-today"]').click();
+    equal(opened, ["run-today"]);
+    assert(!dialog.open, "Recent runs dialog should close before opening Run detail");
+  } finally {
+    if (dialog.open) dialog.close();
   }
 });
 

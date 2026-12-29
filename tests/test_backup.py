@@ -102,3 +102,87 @@ class DailyBackupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LedgerBackupTests(unittest.TestCase):
+    def setUp(self):
+        import orca_dispatch
+        self.od = orca_dispatch
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        for key, value in (("DATA_PATH", root / "data.json"),
+                           ("BACKUP_DIR", root / "backups")):
+            mock = patch.object(main, key, value)
+            mock.start()
+            self.addCleanup(mock.stop)
+        day_patch = patch.object(main, "today_iso", return_value="2026-12-11")
+        day_patch.start()
+        self.addCleanup(day_patch.stop)
+        self.raw = b'{"projects": []}\n'
+        main.DATA_PATH.write_bytes(self.raw)
+
+    def seed_run(self, run_id="run-backup-1", message="saved run"):
+        self.od.save_run_record(main.dispatch_directory(), {
+            "id": run_id, "project_id": "p1", "task_id": "t1", "plan_id": "plan-x",
+            "state": "launched", "created_at": "2026-12-11T10:00:00Z", "updated_at": "2026-12-11T10:01:00Z",
+            "final_state": "done", "final_message": message,
+        })
+
+    def read_backup_ledger(self, path):
+        import sqlite3
+        conn = sqlite3.connect(str(path))
+        try:
+            rows = conn.execute("SELECT id, payload FROM runs ORDER BY seq").fetchall()
+        finally:
+            conn.close()
+        return rows
+
+    def test_legacy_daily_and_manual_backup_include_sqlite_ledger_sidecar(self):
+        self.seed_run()
+        main.index()
+        daily = main.BACKUP_DIR / "daily-2026-12-11.json"
+        sidecar = main.BACKUP_DIR / "daily-2026-12-11.ledger.sqlite3"
+        self.assertEqual(daily.read_bytes(), self.raw)
+        self.assertTrue(sidecar.is_file())
+        rows = self.read_backup_ledger(sidecar)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], "run-backup-1")
+        self.assertIn("saved run", rows[0][1])
+        manual = main.backup()
+        self.assertIn("ledger", manual)
+        manual_ledger = main.DATA_PATH.parent / manual["ledger"]
+        self.assertTrue(manual_ledger.is_file())
+        self.assertEqual(self.read_backup_ledger(manual_ledger)[0][0], "run-backup-1")
+
+    def test_daily_backup_fails_atomically_if_ledger_snapshot_fails(self):
+        self.seed_run()
+        with patch.object(self.od, "backup_ledger_database", side_effect=OSError("ledger disk full")):
+            with self.assertRaises(HTTPException) as caught:
+                main.index()
+        self.assertEqual(caught.exception.status_code, 500)
+        self.assertFalse((main.BACKUP_DIR / "daily-2026-12-11.json").exists())
+        self.assertFalse((main.BACKUP_DIR / "daily-2026-12-11.ledger.sqlite3").exists())
+
+    def test_split_backup_directory_contains_sqlite_ledger_and_checksum(self):
+        import history_store
+        import json_store
+        self.raw = json_store.encode({"projects": []})
+        main.DATA_PATH.write_bytes(self.raw)
+        # Create a paired split store so daily backups use the directory format.
+        history = history_store.empty_history("board_backup_test")
+        data = {"settings": dict(main.DEFAULT_SETTINGS), "projects": [],
+                "history_ref": json_store.history_reference(history)}
+        json_store.JsonStore(main.DATA_PATH).commit(data, history)
+        self.seed_run()
+        main.index()
+        target = main.BACKUP_DIR / "daily-2026-12-11"
+        self.assertTrue((target / "manifest.json").is_file())
+        self.assertTrue((target / "ledger.sqlite3").is_file())
+        manifest = json_store.validate_backup(target)
+        self.assertIn("ledger_sha256", manifest)
+        self.assertEqual(self.read_backup_ledger(target / "ledger.sqlite3")[0][0], "run-backup-1")
+        # Tampering with the backed-up ledger is detected.
+        (target / "ledger.sqlite3").write_bytes(b"corrupt")
+        with self.assertRaises(json_store.StoreError):
+            json_store.validate_backup(target)

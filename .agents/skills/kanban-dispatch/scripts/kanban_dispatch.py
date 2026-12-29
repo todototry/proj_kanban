@@ -523,11 +523,7 @@ def prepare(state, config, project_id, task_id, key=None, source="file", runner=
 
 
 def load_ledger(directory):
-    path = Path(directory) / "ledger.json"
-    ledger = read_json(path) if path.exists() else {"version": 1, "runs": []}
-    if not isinstance(ledger, dict) or ledger.get("version") != 1 or not isinstance(ledger.get("runs"), list):
-        raise Refusal("Invalid ledger; do not replace it")
-    return ledger
+    return dispatch_core.load_ledger(directory)
 
 
 def private_receipt(value):
@@ -571,15 +567,14 @@ def record_result(directory, run_id, result, confirmed):
             or not isinstance(result.get("evidence"), str) or not result["evidence"].strip()):
         raise Refusal("Result requires outcome, nonempty summary and end-of-worker evidence")
     with locked(directory):
-        ledger = load_ledger(directory)
-        run = next((r for r in ledger["runs"] if r["id"] == run_id), None)
+        run = dispatch_core.get_run_record(directory, run_id)
         if not run:
             raise Refusal("Unknown ledger run")
         if run.get("state") == "reported":
             raise Refusal("Result already recorded; preserve the existing record")
         run.update(state="reported", result={key: result[key] for key in ("outcome", "summary", "tests", "blockers", "evidence") if key in result},
                    ended_attested=True, updated_at=timestamp())
-        atomic_json(Path(directory) / "ledger.json", ledger)
+        dispatch_core.save_run_record(directory, run)
         return run
 
 

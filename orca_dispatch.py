@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,152 @@ def atomic_json(path, value):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+ARTIFACT_STORE_VERSION = 1
+RUN_ARTIFACTS_DIR = "runs"
+RUN_ARTIFACTS_FILE = "artifacts.json"
+
+
+def _run_storage_segment(value, label="run"):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value):
+        raise Refusal(f"Invalid {label} for artifact storage")
+    if value in {".", ".."} or "/" in value or "\\" in value:
+        raise Refusal(f"Invalid {label} for artifact storage")
+    return value
+
+
+def _artifact_identity(directory, run_or_id, project_id=None, target_key=None):
+    if isinstance(run_or_id, dict):
+        run = run_or_id
+    else:
+        run_id = run_or_id
+        run = get_run_record(directory, run_id)
+        if run is None:
+            raise Refusal("Unknown run for artifact storage")
+    run_id = _run_storage_segment(run.get("id"), "run ID")
+    project_segment = _run_storage_segment(run.get("project_id") or project_id or "unassigned", "project ID")
+    target = run.get("target") if isinstance(run.get("target"), dict) else {}
+    target_value = target.get("key") if target.get("key") is not None else (target_key or "unassigned")
+    target_segment = _run_storage_segment(target_value, "target key")
+    return run, run_id, project_segment, target_segment
+
+
+def run_artifacts_path(directory, run_or_id, project_id=None, target_key=None):
+    """Path: ``runs/<project_id>/<run_id>/<target_key>/artifacts.json``.
+
+    Run-scoped isolation keeps same file keys/labels from different runs apart;
+    project and target directories keep browsing grouped while each run freezes
+    the target identity that actually launched it.
+    """
+    _run, run_id, project_segment, target_segment = _artifact_identity(
+        directory, run_or_id, project_id=project_id, target_key=target_key
+    )
+    return (Path(directory) / RUN_ARTIFACTS_DIR / project_segment / run_id
+            / target_segment / RUN_ARTIFACTS_FILE)
+
+
+def load_run_artifacts(directory, run_or_id, required=False, project_id=None, target_key=None):
+    """Load one run's adopted-artifact manifest from the run-scoped directory."""
+    path = run_artifacts_path(directory, run_or_id, project_id=project_id, target_key=target_key)
+    if not path.is_file():
+        if required:
+            raise Refusal("Run artifact record is missing")
+        return None
+    try:
+        manifest = read_json(path)
+    except Refusal:
+        raise
+    if (not isinstance(manifest, dict) or manifest.get("version") != ARTIFACT_STORE_VERSION
+            or not isinstance(manifest.get("artifacts"), list)):
+        raise Refusal("Invalid run artifact record")
+    return manifest
+
+
+def write_run_artifacts(directory, run, artifacts, adopted_at=None):
+    """Persist adopted artifacts for one run under ``runs/<project_id>/<run_id>/<target_key>/``.
+
+    Existing records for the same run are retained and merged by artifact id, so
+    re-running or updating a run cannot drop earlier adopted outputs. Other runs
+    keep separate directories, including when they use identical file keys/labels.
+    """
+    _run, run_id, _project_segment, _target_segment = _artifact_identity(directory, run)
+    path = run_artifacts_path(directory, run)
+    existing = load_run_artifacts(directory, run) or {
+        "version": ARTIFACT_STORE_VERSION,
+        "run_id": run_id,
+        "project_id": run.get("project_id"),
+        "task_id": run.get("task_id"),
+        "artifacts": [],
+    }
+    target = run.get("target") if isinstance(run.get("target"), dict) else {}
+    records = []
+    known = {item.get("id"): item for item in existing.get("artifacts", []) if isinstance(item, dict)}
+    ordered = list(existing.get("artifacts", []))
+    for artifact in artifacts or []:
+        if not isinstance(artifact, dict):
+            continue
+        record = copy.deepcopy(artifact)
+        record.setdefault("run_id", run_id)
+        record.setdefault("task_id", run.get("task_id"))
+        record.setdefault("project_id", run.get("project_id"))
+        record.setdefault("target_key", target.get("key"))
+        record.setdefault("template_id", run.get("template_id"))
+        artifact_id = record.get("id")
+        if artifact_id and artifact_id in known:
+            idx = next((i for i, item in enumerate(ordered) if isinstance(item, dict) and item.get("id") == artifact_id), None)
+            if idx is not None:
+                ordered[idx] = record
+            known[artifact_id] = record
+        else:
+            ordered.append(record)
+            if artifact_id:
+                known[artifact_id] = record
+        records.append(record)
+    manifest = {
+        "version": ARTIFACT_STORE_VERSION,
+        "run_id": run_id,
+        "plan_id": run.get("plan_id"),
+        "project_id": run.get("project_id"),
+        "task_id": run.get("task_id"),
+        "task_title": run.get("task_title"),
+        "template_id": run.get("template_id"),
+        "template_label": run.get("template_label"),
+        "target": {"key": target.get("key"), "path": target.get("path")},
+        "branch": run.get("branch"),
+        "worktree_path": run.get("worktree_path"),
+        "updated_at": adopted_at or timestamp(),
+        "artifacts": ordered,
+    }
+    atomic_json(path, manifest)
+    return manifest
+
+
+def list_task_artifacts(directory, task_id):
+    """Aggregate adopted artifacts for a task from every run manifest."""
+    collected = []
+    seen = set()
+    for run in list_run_records(directory, task_id=task_id):
+        manifest = load_run_artifacts(directory, run) if isinstance(run, dict) and run.get("id") else None
+        if not manifest:
+            continue
+        for artifact in manifest.get("artifacts", []):
+            if not isinstance(artifact, dict):
+                continue
+            artifact_id = artifact.get("id")
+            key = artifact_id or f"{manifest.get('run_id')}:{len(collected)}"
+            if key in seen:
+                continue
+            seen.add(key)
+            item = copy.deepcopy(artifact)
+            item.setdefault("run_id", manifest.get("run_id"))
+            item.setdefault("task_id", task_id)
+            item.setdefault("project_id", manifest.get("project_id"))
+            item.setdefault("template_id", manifest.get("template_id"))
+            if manifest.get("target", {}).get("key") and not item.get("target_key"):
+                item["target_key"] = manifest["target"].get("key")
+            collected.append(item)
+    return collected
 
 
 @contextmanager
@@ -232,7 +379,7 @@ def task_hints(task):
     return hints
 
 
-def task_context(state, project_id, task_id):
+def task_context(state, project_id, task_id, artifacts=None):
     project = next((p for p in state.get("projects", []) if p.get("id") == project_id), None)
     if not project:
         raise Refusal("Project no longer exists")
@@ -241,11 +388,23 @@ def task_context(state, project_id, task_id):
         raise Refusal("Task no longer exists in the selected project")
     fields = ("id", "title", "description", "alias", "status", "priority", "parent_id", "checks", "attention_action",
               "attention_note", "deadline", "started_at", "estimate_hours", "ticket_url", "progress")
-    snapshot = {key: task.get(key) for key in fields}
+    snapshot = {key: copy.deepcopy(task.get(key)) for key in fields}
+    snapshot["artifacts"] = copy.deepcopy(list(artifacts or [])[-5:])
     relatives = [t for t in project.get("tasks", []) if t.get("id") == task.get("parent_id") or t.get("parent_id") == task_id]
     family = [{key: t.get(key) for key in ("id", "title", "status", "parent_id", "checks")} for t in relatives]
     return {"project_id": project_id, "project": project.get("name", project_id), "task": snapshot,
             "family": family, "today": today_entries(project).get(task_id)}
+
+
+def task_recent_artifacts(directory, task, limit=5):
+    if directory is not None:
+        try:
+            all_artifacts = list_task_artifacts(directory, task.get("id"))
+        except Refusal:
+            all_artifacts = []
+    else:
+        all_artifacts = []
+    return agent_workflow.recent_artifacts({"artifacts": all_artifacts}, limit=limit)
 
 
 def resolve_orca():
@@ -432,14 +591,13 @@ def task_alias_branch(task):
 
 def previous_task_worktree(directory, project_id, task_id):
     try:
-        ledger = load_ledger(directory)
+        runs = list_run_records(directory, project_id=project_id, task_id=task_id)
     except Refusal:
         return None
-    for run in reversed(ledger.get("runs", [])):
-        if run.get("project_id") == project_id and run.get("task_id") == task_id:
-            path, branch = run.get("worktree_path"), run.get("branch")
-            if isinstance(path, str) and path and isinstance(branch, str) and branch:
-                return branch, path
+    for run in reversed(runs):
+        path, branch = run.get("worktree_path"), run.get("branch")
+        if isinstance(path, str) and path and isinstance(branch, str) and branch:
+            return branch, path
     return None
 
 
@@ -471,11 +629,11 @@ def task_worktree_plan(directory, target, project_id, task_id, description, runn
                                 and (other.get("project_id") != project_id or other.get("task_id") != task_id)):
                             return True
                 try:
-                    ledger = load_ledger(directory)
+                    runs = list_run_records(directory)
                 except Refusal:
-                    ledger = {"runs": []}
+                    runs = []
                 return any(run.get("branch") == candidate and (run.get("project_id") != project_id or run.get("task_id") != task_id)
-                           for run in ledger.get("runs", []))
+                           for run in runs)
 
             branch = alias_branch
             if alias_taken(branch):
@@ -590,7 +748,8 @@ def options_for_task(state, local_config, directory, task_id, runner):
             suggested_name = plan_name(task.get("title", ""))
         except Refusal:
             suggested_name = "task"
-    context = task_context(state, project["id"], task_id)
+    recent_artifacts = task_recent_artifacts(directory, task, limit=5)
+    context = task_context(state, project["id"], task_id, artifacts=recent_artifacts)
     try:
         template_config = agent_workflow.load_config()
         templates = [dict(item) for item in template_config["templates"]]
@@ -601,6 +760,7 @@ def options_for_task(state, local_config, directory, task_id, runner):
         templates_error = str(exc)
         footer = agent_workflow.DEFAULT_FOOTER
     default_prompt = agent_workflow.compose_prompt(agent_workflow.render_launch_prompt(context, None), footer)
+    recommended_template = next((item["id"] for item in templates if item.get("stage") == task.get("status")), None)
     agents, orca_error = [], None
     try:
         agents = installed_agents(runner)
@@ -614,11 +774,9 @@ def options_for_task(state, local_config, directory, task_id, runner):
             default_agent = matches[0]["id"]
     active_runs = []
     try:
-        ledger = load_ledger(directory)
-        active_runs = [public_run(run) for run in ledger.get("runs", [])
-                       if run.get("task_id") == task_id
-                       and (run.get("state") in {"reserved", "worktree_created", "unknown"}
-                            or (run.get("state") == "launched" and run.get("final_state") == "working"))]
+        active_runs = [public_run(run) for run in list_run_records(directory, task_id=task_id)
+                       if (run.get("state") in {"reserved", "worktree_created", "unknown"}
+                           or (run.get("state") == "launched" and run.get("final_state") == "working"))]
     except Refusal:
         pass
     return {
@@ -629,11 +787,16 @@ def options_for_task(state, local_config, directory, task_id, runner):
         "templates": templates,
         "templates_error": templates_error,
         "task_snapshot": agent_workflow.render_task_snapshot(context),
+        "task_status": task.get("status"),
+        "template_recommendation": recommended_template,
+        "recent_artifacts": recent_artifacts,
         "prompt_footer": footer,
         "default_prompt": default_prompt,
         "result_schema": agent_workflow.RESULT_SCHEMA,
         "fields": list(agent_workflow.TARGET_FIELDS),
         "field_guidance": dict(agent_results.FIELD_GUIDANCE),
+        "artifact_kinds": list(agent_workflow.ARTIFACT_KINDS),
+        "stages": list(agent_workflow.STAGES),
         "targets": targets,
         "selected_target": selected_target,
         "target_selection": target_selection,
@@ -654,7 +817,8 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
     if task_id not in today_entries(project):
         raise Refusal("Move this task to Today Focus before launching an agent")
     config = effective_config(state, local_config)
-    context = task_context(state, project["id"], task_id)
+    recent_artifacts = task_recent_artifacts(directory, task, limit=5)
+    context = task_context(state, project["id"], task_id, artifacts=recent_artifacts)
 
     template = None
     template_id = request.get("template_id")
@@ -724,7 +888,11 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
             "context": context, "context_hash": digest(context), "config_hash": digest(config),
             "source": "board", "target": target, "agent": agent,
             "template_id": template_id, "template_label": template_label,
-            "template_target_field": template.get("target_field") if template else None,
+            "template_stage": template.get("stage") if template else None,
+            "template_objective": template.get("objective") if template else None,
+            "template_target_field": (template.get("target_fields") or [None])[0] if template else None,
+            "target_fields": list(template.get("target_fields") or []) if template else [],
+            "expected_artifacts": list(template.get("expected_artifacts") or []) if template else [],
             "branch": branch, "worktree_name": worktree_name, "worktree_state": worktree_state,
             "worktree_path": worktree_path, "worktree_backend": "git",
             "base_ref": base_ref, "base_commit": base_commit, "language": "zh-CN",
@@ -741,12 +909,205 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
     return plan
 
 
-def load_ledger(directory):
-    path = Path(directory) / "ledger.json"
-    ledger = read_json(path) if path.exists() else {"version": 1, "runs": []}
-    if not isinstance(ledger, dict) or ledger.get("version") != 1 or not isinstance(ledger.get("runs"), list):
-        raise Refusal("Invalid ledger; do not replace it")
-    return ledger
+LEDGER_DB_FILE = "ledger.sqlite3"
+LEDGER_SCHEMA_VERSION = 1
+
+
+def ledger_db_path(directory):
+    return Path(directory) / LEDGER_DB_FILE
+
+
+def _run_store_columns(run):
+    decision = run.get("decision") if isinstance(run.get("decision"), dict) else None
+    return {
+        "id": run.get("id"),
+        "project_id": str(run.get("project_id") or ""),
+        "task_id": str(run.get("task_id") or ""),
+        "plan_id": run.get("plan_id"),
+        "state": str(run.get("state") or "unknown"),
+        "created_at": run.get("created_at"),
+        "updated_at": run.get("updated_at"),
+        "decision_status": (decision or {}).get("status"),
+        "payload": json.dumps(run, ensure_ascii=False, allow_nan=False),
+    }
+
+
+def _validate_run_record(run):
+    if not isinstance(run, dict) or not isinstance(run.get("id"), str) or not run["id"]:
+        raise Refusal("Invalid ledger run record")
+    if not isinstance(run.get("state", "unknown"), str):
+        raise Refusal("Invalid ledger run state")
+    return run
+
+
+def _upsert_run_conn(conn, run):
+    _validate_run_record(run)
+    values = _run_store_columns(run)
+    conn.execute(
+        """INSERT INTO runs (id, project_id, task_id, plan_id, state, created_at, updated_at, decision_status, payload)
+           VALUES (:id, :project_id, :task_id, :plan_id, :state, :created_at, :updated_at, :decision_status, :payload)
+           ON CONFLICT(id) DO UPDATE SET
+             project_id=excluded.project_id, task_id=excluded.task_id, plan_id=excluded.plan_id,
+             state=excluded.state, created_at=excluded.created_at, updated_at=excluded.updated_at,
+             decision_status=excluded.decision_status, payload=excluded.payload""",
+        values,
+    )
+
+
+def _import_legacy_ledger(directory, conn):
+    imported = conn.execute("SELECT value FROM dispatch_meta WHERE key='legacy_ledger_imported'").fetchone()
+    if imported:
+        return
+    legacy = Path(directory) / "ledger.json"
+    if not legacy.is_file():
+        return
+    try:
+        raw = json.loads(legacy.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Refusal(f"Cannot read legacy ledger.json: {exc}") from exc
+    if not isinstance(raw, dict) or raw.get("version") != 1 or not isinstance(raw.get("runs"), list):
+        raise Refusal("Invalid legacy ledger; do not replace it")
+    count = conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+    if count == 0:
+        for run in raw["runs"]:
+            _upsert_run_conn(conn, run)
+    conn.execute("INSERT OR REPLACE INTO dispatch_meta (key, value) VALUES ('legacy_ledger_imported', '1')")
+
+
+def backup_ledger_database(directory, target_path):
+    """Create a consistent SQLite snapshot of ledger.sqlite3 at ``target_path``.
+
+    Uses SQLite's online backup API so WAL/uncheckpointed transactions are included.
+    Returns the snapshot sha256, or ``None`` when the board has never created a ledger DB.
+    """
+    source_path = ledger_db_path(directory)
+    if not source_path.is_file():
+        return None
+    target_path = Path(target_path)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".ledger-backup-", suffix=".sqlite3", dir=target_path.parent)
+    os.close(fd)
+    try:
+        source = sqlite3.connect(str(source_path), timeout=30.0)
+        destination = sqlite3.connect(temporary)
+        try:
+            source.execute("PRAGMA busy_timeout=30000")
+            source.backup(destination)
+        finally:
+            destination.close()
+            source.close()
+        os.replace(temporary, target_path)
+        return hashlib.sha256(target_path.read_bytes()).hexdigest()
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+_INITIALIZED_DATABASES = set()
+
+
+@contextmanager
+def _ledger_db(directory):
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = ledger_db_path(directory).resolve()
+    key = str(path)
+    first_open = key not in _INITIALIZED_DATABASES or not path.exists()
+    conn = sqlite3.connect(str(path), timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA busy_timeout=30000")
+        if first_open:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=FULL")
+            with conn:
+                conn.execute("CREATE TABLE IF NOT EXISTS dispatch_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS runs (
+                         seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                         id TEXT NOT NULL UNIQUE,
+                         project_id TEXT NOT NULL DEFAULT '',
+                         task_id TEXT NOT NULL DEFAULT '',
+                         plan_id TEXT,
+                         state TEXT NOT NULL DEFAULT 'unknown',
+                         created_at TEXT,
+                         updated_at TEXT,
+                         decision_status TEXT,
+                         payload TEXT NOT NULL
+                       )"""
+                )
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_runs_project_task ON runs(project_id, task_id)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_runs_task ON runs(task_id)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_runs_plan ON runs(plan_id)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_runs_state ON runs(state)")
+                _import_legacy_ledger(directory, conn)
+            _INITIALIZED_DATABASES.add(key)
+        yield conn
+    finally:
+        conn.close()
+
+
+def _row_to_run(row):
+    try:
+        run = json.loads(row["payload"])
+    except ValueError as exc:
+        raise Refusal(f"Invalid stored run payload for {row['id']}: {exc}") from exc
+    if not isinstance(run, dict):
+        raise Refusal("Invalid stored run payload")
+    return run
+
+
+def list_run_records(directory, *, project_id=None, task_id=None, task_ids=None, plan_id=None, state_in=None, id=None):
+    """Query runs from SQLite. Returns exact stored run dictionaries in insertion order."""
+    clauses, params = [], []
+    if id is not None:
+        clauses.append("id = ?")
+        params.append(id)
+    if project_id is not None:
+        clauses.append("project_id = ?")
+        params.append(str(project_id))
+    if task_id is not None:
+        clauses.append("task_id = ?")
+        params.append(str(task_id))
+    if task_ids is not None:
+        ids = [str(item) for item in task_ids]
+        if not ids:
+            return []
+        clauses.append("task_id IN (" + ",".join("?" for _ in ids) + ")")
+        params.extend(ids)
+    if plan_id is not None:
+        clauses.append("plan_id = ?")
+        params.append(plan_id)
+    if state_in is not None:
+        states = [str(item) for item in state_in]
+        if not states:
+            return []
+        clauses.append("state IN (" + ",".join("?" for _ in states) + ")")
+        params.extend(states)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    with _ledger_db(directory) as conn:
+        rows = conn.execute("SELECT payload FROM runs" + where + " ORDER BY seq ASC", params).fetchall()
+    return [_row_to_run(row) for row in rows]
+
+
+def get_run_record(directory, run_id):
+    if not isinstance(run_id, str) or not run_id:
+        return None
+    matches = list_run_records(directory, id=run_id)
+    return matches[0] if matches else None
+
+
+def save_run_record(directory, run):
+    _validate_run_record(run)
+    with _ledger_db(directory) as conn:
+        with conn:
+            _upsert_run_conn(conn, run)
+    return run
+
+
+def load_ledger(directory, **filters):
+    """SQLite-backed compatibility accessor returning the previous ledger shape."""
+    return {"version": 1, "runs": list_run_records(directory, **filters)}
 
 
 def private_receipt(value):
@@ -783,7 +1144,9 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
     if not isinstance(plan, dict) or envelope.get("hash") != digest(plan) or plan.get("id") != plan_id:
         raise Refusal("Prepared plan was modified; prepare again")
     config = effective_config(state, local_config)
-    current_context = task_context(state, plan["project_id"], plan["task_id"])
+    _, current_task = find_task(state, plan["task_id"])
+    recent_artifacts = task_recent_artifacts(directory, current_task, limit=5)
+    current_context = task_context(state, plan["project_id"], plan["task_id"], artifacts=recent_artifacts)
     if plan.get("source") == "board" and not current_context.get("today"):
         raise Refusal("Move this task to Today Focus before launching an agent")
     if plan.get("config_hash") != digest(config) or plan.get("context_hash") != digest(current_context):
@@ -826,9 +1189,11 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
             if code or resolved != commit:
                 raise Refusal("Approved base commit is unavailable; prepare again")
     with locked(directory):
-        ledger = load_ledger(directory)
+        if list_run_records(directory, plan_id=plan["id"]):
+            raise Refusal("This plan was already attempted; inspect its ledger receipt, never launch it again")
+        previous_runs = list_run_records(directory, project_id=plan["project_id"], task_ids=family_ids)
         live_index, live_checked = {}, False
-        for previous in ledger["runs"]:
+        for previous in previous_runs:
             if previous.get("plan_id") == plan["id"]:
                 raise Refusal("This plan was already attempted; inspect its ledger receipt, never launch it again")
             if previous.get("project_id") != plan["project_id"] or previous.get("task_id") not in family_ids:
@@ -855,15 +1220,16 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
                "state": "reserved", "created_at": timestamp(), "updated_at": timestamp(), "target": target,
                "context_hash": plan["context_hash"], "receipts": []}
         for key in ("prompt", "prompt_body", "prompt_footer", "prompt_hash", "input_hash", "template_id", "template_label",
-                    "template_target_field", "base_ref", "base_commit", "result_schema"):
+                    "template_stage", "template_objective", "template_target_field", "target_fields", "expected_artifacts",
+                    "base_ref", "base_commit", "result_schema"):
             if plan.get(key) is not None:
                 run[key] = plan[key]
         run["dispatch_core"] = plan.get("dispatch_core")
-        ledger["runs"].append(run)
+        save_run_record(directory, run)
 
         def save():
             run["updated_at"] = timestamp()
-            atomic_json(Path(directory) / "ledger.json", ledger)
+            save_run_record(directory, run)
 
         save()
         try:
@@ -954,13 +1320,21 @@ def public_run(run):
             "agent_handle", "agent_kind", "prompt_outcome", "error", "final_message",
             "final_state", "result_collected_at", "phase", "prompt", "prompt_body", "prompt_footer", "prompt_mode", "prompt_hash", "input_hash",
             "operation_type", "source_run_id", "round_goal", "focus_fields", "task_stage",
-            "template_id", "template_label", "template_target_field", "agent_model", "agent_effort",
+            "template_id", "template_label", "template_stage", "template_objective", "template_target_field",
+            "target_fields", "expected_artifacts", "agent_model", "agent_effort",
             "base_ref", "base_commit", "decision", "result_schema", "dispatch_core")
     result = {key: run.get(key) for key in keys if run.get(key) is not None}
     result["state"] = run.get("state", "unknown")
     for key in ("agent_model", "agent_effort", "template_id", "template_label",
-                "template_target_field", "base_ref", "base_commit", "prompt_footer"):
+                "template_stage", "template_objective", "template_target_field", "base_ref", "base_commit", "prompt_footer"):
         result.setdefault(key, run.get(key))
+    result["target_fields"] = list(run.get("target_fields") or run.get("focus_fields") or [])
+    result["expected_artifacts"] = list(run.get("expected_artifacts") or [])
+    result["result_schema"] = run.get("result_schema") if run.get("result_schema") is not None else None
+    decision = agent_results.normalize_decision(run.get("decision"))
+    result["decision"] = decision
+    result["decision_status"] = decision.get("status") if decision else "pending"
+    result["adopted_fields"] = agent_results.decision_adopted_fields(decision)
     return result
 
 
@@ -1011,10 +1385,7 @@ def live_agent_index(runner):
 
 
 def list_runs(directory, runner=None, project_id=None, task_id=None, include_live=True):
-    ledger = load_ledger(directory)
-    runs = [run for run in ledger.get("runs", [])
-            if (project_id is None or run.get("project_id") == project_id)
-            and (task_id is None or run.get("task_id") == task_id)]
+    runs = list_run_records(directory, project_id=project_id, task_id=task_id)
     runs.sort(key=lambda item: item.get("created_at") or "", reverse=True)
     live_index, orca_error = {}, None
     if include_live and runner is not None and any(run.get("agent_handle") for run in runs):
@@ -1028,19 +1399,55 @@ def list_runs(directory, runner=None, project_id=None, task_id=None, include_liv
         item = public_run(run)
         sid = _session_id(run.get("agent_handle"))
         agent = live_index.get(sid) if sid else None
+        candidate_message = None
         if agent:
             item.update({
                 "live_state": agent.get("state"),
                 "live_title": agent.get("title"),
                 "live_updated_at": agent.get("updatedAt"),
-                "last_message": agent.get("lastAssistantMessage"),
             })
             if (agent.get("state") in {"done", "failed"} and isinstance(agent.get("lastAssistantMessage"), str)
                     and agent["lastAssistantMessage"].strip() and not run.get("final_message")):
                 remembered.append((run.get("id"), agent["lastAssistantMessage"], agent.get("state")))
+                candidate_message = agent["lastAssistantMessage"]
         elif run.get("final_message"):
-            item["last_message"] = run.get("final_message")
             item["live_state"] = run.get("final_state")
+        if not candidate_message and isinstance(run.get("final_message"), str):
+            candidate_message = run.get("final_message")
+        parsed = None
+        state_for_parse = (agent.get("state") if agent else None) or (run.get("final_state") if run.get("final_state") == "done" else None)
+        if state_for_parse == "done" and candidate_message:
+            parsed, _issue = agent_results.parse_result(candidate_message, "done")
+        item["result_parsed"] = parsed is not None
+        item["result_schema"] = (parsed.get("schema") if parsed else None) or run.get("result_schema") or (item.get("decision") or {}).get("schema")
+        decision = item.get("decision") or {}
+        fields_map = decision.get("fields") if isinstance(decision.get("fields"), dict) else {}
+        artifacts_map = decision.get("artifacts") if isinstance(decision.get("artifacts"), dict) else {}
+        if parsed:
+            fallback_fields = len(parsed.get("field_proposals") or [])
+            fallback_artifacts = len(parsed.get("artifacts") or [])
+        else:
+            fallback_fields = 0
+            fallback_artifacts = 0
+        item["fields_total"] = len(fields_map) if fields_map else fallback_fields
+        item["artifacts_total"] = len(artifacts_map) if artifacts_map else fallback_artifacts
+        item["fields_adopted"] = sum(1 for entry in fields_map.values() if isinstance(entry, dict) and entry.get("status") == "adopted")
+        item["fields_conflict"] = sum(1 for entry in fields_map.values() if isinstance(entry, dict) and entry.get("status") == "conflict")
+        item["artifacts_adopted"] = sum(1 for entry in artifacts_map.values() if isinstance(entry, dict) and entry.get("status") == "adopted")
+        item["fieldsAdopted"] = item["fields_adopted"]
+        item["fieldsTotal"] = item["fields_total"]
+        item["artifactsAdopted"] = item["artifacts_adopted"]
+        item["artifactsTotal"] = item["artifacts_total"]
+        kinds = []
+        if parsed:
+            for artifact in parsed.get("artifacts") or []:
+                if artifact.get("kind") and artifact["kind"] not in kinds:
+                    kinds.append(artifact["kind"])
+        item["artifact_kinds"] = kinds
+        item.pop("final_message", None)
+        item.pop("last_message", None)
+        item.pop("prompt", None)
+        item.pop("prompt_body", None)
         item["active"] = (run.get("state") in {"reserved", "worktree_created", "unknown"}
                           or (run.get("state") == "launched" and item.get("live_state") == "working"))
         if orca_error and run.get("state") == "launched" and not agent:
@@ -1049,17 +1456,13 @@ def list_runs(directory, runner=None, project_id=None, task_id=None, include_liv
     if remembered:
         try:
             with locked(directory):
-                stored = load_ledger(directory)
-                changed = False
                 for run_id, message, state in remembered:
-                    target = next((entry for entry in stored.get("runs", []) if entry.get("id") == run_id), None)
+                    target = get_run_record(directory, run_id)
                     if target is not None and not target.get("final_message"):
                         target["final_message"] = message
                         target["final_state"] = state
                         target["result_collected_at"] = timestamp()
-                        changed = True
-                if changed:
-                    atomic_json(Path(directory) / "ledger.json", stored)
+                        save_run_record(directory, target)
         except Refusal:
             pass
     return {"runs": output, "orca_error": orca_error} if orca_error else {"runs": output}
@@ -1074,21 +1477,19 @@ def _snapshot_result(directory, run, live_state, entries):
     snapshot = {"run_id": run.get("id"), "collected_at": collected_at, "state": live_state, "entries": entries}
     atomic_json(Path(directory) / "results" / (run.get("id") + ".json"), snapshot)
     with locked(directory):
-        ledger = load_ledger(directory)
-        target = next((item for item in ledger.get("runs", []) if item.get("id") == run.get("id")), None)
+        target = get_run_record(directory, run.get("id"))
         if target is not None:
             if final_message:
                 target["final_message"] = final_message
             if live_state:
                 target["final_state"] = live_state
             target["result_collected_at"] = collected_at
-            atomic_json(Path(directory) / "ledger.json", ledger)
+            save_run_record(directory, target)
     return final_message, collected_at
 
 
 def get_run_detail(directory, run_id, runner):
-    ledger = load_ledger(directory)
-    run = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+    run = get_run_record(directory, run_id)
     if not run:
         raise Refusal("Unknown dispatch run")
     detail = public_run(run)
@@ -1127,16 +1528,27 @@ def get_run_detail(directory, run_id, runner):
                         or (run.get("state") == "launched" and live.get("state") == "working"))
     state = live.get("state") if live["available"] and live.get("state") is not None else run.get("final_state")
     result, issue = parse_run_result(directory, run, detail.get("final_message"), state)
-    detail["structured_result"] = result
+    structured = copy.deepcopy(result) if result else None
+    if structured:
+        for index, artifact in enumerate(structured.get("artifacts") or []):
+            if isinstance(artifact, dict):
+                artifact["index"] = index
+    detail["structured_result"] = structured
     detail["result_issue"] = issue
     detail["result_hash"] = agent_results.result_digest(result) if result else None
     detail["result_parsed"] = result is not None
-    decision = run.get("decision") if isinstance(run.get("decision"), dict) else None
+    detail["result_schema"] = (result.get("schema") if result else None) or detail.get("result_schema")
+    decision = agent_results.normalize_decision(run.get("decision"))
     detail["decision"] = decision
     detail["decision_status"] = (decision or {}).get("status") or "pending"
-    detail["adopted_fields"] = [(decision or {}).get("field")] if detail["decision_status"] == "adopted" and (decision or {}).get("field") else []
+    detail["adopted_fields"] = agent_results.decision_adopted_fields(decision)
     detail["result_adoptable"] = result is not None and detail["decision_status"] == "pending"
     detail["legacy"] = run.get("dispatch_core") != 3
+    try:
+        manifest = load_run_artifacts(directory, run) if run.get("id") else None
+        detail["adopted_artifacts"] = copy.deepcopy(manifest.get("artifacts", [])) if manifest else []
+    except Refusal:
+        detail["adopted_artifacts"] = []
     changes = run_changes(directory, run, runner)
     detail["changes"] = changes
     detail["changed_files"] = changes.get("files", [])
@@ -1157,7 +1569,8 @@ def frozen_run_metadata(directory, run):
         if not isinstance(plan, dict) or envelope.get("hash") != digest(plan):
             return {}
         values = {"task_stage": plan.get("context", {}).get("task", {}).get("status")}
-        for key in ("template_id", "template_label", "template_target_field", "base_ref", "base_commit", "result_schema", "prompt_footer"):
+        for key in ("template_id", "template_label", "template_stage", "template_objective", "template_target_field",
+                    "target_fields", "expected_artifacts", "base_ref", "base_commit", "result_schema", "prompt_footer"):
             if plan.get(key) is not None:
                 values[key] = plan.get(key)
         agent = plan.get("agent") if isinstance(plan.get("agent"), dict) else {}
@@ -1190,9 +1603,9 @@ def _load_plan(directory, run):
 
 
 def parse_run_result(directory, run, message=None, state=None):
-    """Parse the run's final kanban.result.v1 and add launch-time before text."""
+    """Parse the run's final kanban.result.v2/v1 and add launch-time before text."""
     if run.get("dispatch_core", 0) != 3:
-        return None, "Legacy run output is read-only and not adoptable. Start a new run for kanban.result.v1 adoption."
+        return None, "Legacy run output is read-only and not adoptable. Start a new run for result adoption."
     plan, plan_issue = _load_plan(directory, run)
     if plan_issue:
         return None, plan_issue
@@ -1202,7 +1615,14 @@ def parse_run_result(directory, run, message=None, state=None):
     if result is None:
         return None, issue
     launch_task = (plan or {}).get("context", {}).get("task") or {}
-    result = {**result, "before": agent_results.field_value(launch_task, result["target_field"])}
+    proposals = []
+    for proposal in result.get("field_proposals", []):
+        enriched = copy.deepcopy(proposal)
+        enriched["before"] = agent_results.field_value(launch_task, enriched["field"])
+        proposals.append(enriched)
+    result = {**result, "field_proposals": proposals}
+    if result.get("schema") == agent_results.LEGACY_RESULT_SCHEMA and proposals:
+        result["before"] = proposals[0]["before"]
     return result, None
 
 
@@ -1256,8 +1676,7 @@ def activate_run(directory, run_id, runner):
     before falling back to the original worktree id. Saved output remains available in
     this run's local result snapshot even when no live Orca window can be opened.
     """
-    ledger = load_ledger(directory)
-    run = next((item for item in ledger.get("runs", []) if item.get("id") == run_id), None)
+    run = get_run_record(directory, run_id)
     if not run:
         raise Refusal("Unknown dispatch run")
     attempts, errors, seen = [], [], set()

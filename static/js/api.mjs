@@ -77,6 +77,11 @@ export function createStore(request = api) {
       return null;
     },
     project(id) { return state.projects.find((project) => project.id === id) || null; },
+    async artifacts(taskId) {
+      await chain;
+      const result = await request(`/api/tasks/${encodeURIComponent(taskId)}/artifacts`);
+      return Array.isArray(result?.artifacts) ? result.artifacts : [];
+    },
     async history(filters = {}) {
       // History reads never publish a state snapshot or bypass the mutation queue.
       await chain;

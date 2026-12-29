@@ -42,6 +42,7 @@
           <button id="toggle-archive" class="button quiet column-switch" type="button" aria-label="Show or hide Archive" title="Show or hide Archive" aria-pressed="false"><span id="archive-icon" aria-hidden="true"></span><span id="archive-count" class="small-count">0</span></button>
         </div>
         <div class="board-filters">
+          <button id="open-agent-runs" class="button quiet recent-runs-entry" type="button" title="Recent Agent Runs" aria-label="Open recent Agent Runs" aria-haspopup="dialog" aria-controls="agent-runs-dialog"><span id="agent-runs-icon" aria-hidden="true"></span> Recent Agent Runs</button>
           <label class="search-box"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="Find a task…" aria-label="Find a task" autocomplete="off"></label>
           <div id="active-filters" class="collaboration-tags" aria-label="Selected filters"></div>
           <button id="toggle-filters" class="button quiet" type="button" aria-expanded="false" aria-controls="filter-panel">Filter</button>
@@ -367,7 +368,7 @@
 
   <dialog id="agent-templates-dialog" class="agent-templates-dialog" aria-labelledby="agent-templates-title">
     <form id="agent-template-form" class="dialog-shell">
-      <header class="dialog-header"><div><span class="eyebrow">TEMPLATES</span><h2 id="agent-templates-title">Investigation templates</h2><p class="field-hint">Prompt starters with a fixed target field and result shape. Not a mode or gate.</p></div><button class="icon-button" type="button" data-agent-templates-close aria-label="Cancel editing Agent templates">×</button></header>
+      <header class="dialog-header"><div><span class="eyebrow">TEMPLATES</span><h2 id="agent-templates-title">Stage playbook templates</h2><p class="field-hint">Stage objectives, suggested fields and expected artifacts. Not a mode or gate.</p></div><button class="icon-button" type="button" data-agent-templates-close aria-label="Cancel editing Agent templates">×</button></header>
       <nav class="agent-flow-tabs" role="tablist" aria-label="Agent flow">
         <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="launch" aria-selected="false">Launch agent</button>
         <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="run" aria-selected="false">Run detail</button>
@@ -384,16 +385,26 @@
           <section class="agent-template-editor" aria-label="Template editor">
             <label>Label<input id="agent-template-label" maxlength="80" required></label>
             <div class="agent-template-grid">
-              <label>Target field<select id="agent-template-target" required></select></label>
+              <label>Stage<select id="agent-template-stage" required>
+                <option value="backlog">Backlog</option>
+                <option value="defining">Defining</option>
+                <option value="in_progress">In progress</option>
+                <option value="blocked">Blocked</option>
+                <option value="delivering">Delivering</option>
+                <option value="specialist">Specialist</option>
+              </select></label>
               <label>Hint<input id="agent-template-hint" maxlength="500" required></label>
             </div>
+            <label>Objective<input id="agent-template-objective" maxlength="500" required></label>
             <p id="agent-template-id" class="field-hint"></p>
+            <fieldset class="template-option-fieldset"><legend>Target fields</legend><div id="agent-template-target-fields" class="template-options"></div></fieldset>
+            <fieldset class="template-option-fieldset"><legend>Expected artifacts</legend><div id="agent-template-expected-artifacts" class="template-options"></div></fieldset>
             <label>Prompt body<textarea id="agent-template-prompt" rows="10" maxlength="32000" required></textarea></label>
             <button id="agent-template-delete" class="button quiet danger-link" type="button" hidden>Delete template</button>
           </section>
         </div>
         <label>Default prompt footer (future launches)<textarea id="agent-templates-footer" rows="2" maxlength="4000" required></textarea><span class="field-hint">Initial footer text inserted at the end of each new Complete prompt. Each launch can still edit its own Complete prompt independently.</span></label>
-        <div class="agent-template-schema"><span>Shared output contract: <strong>kanban.result.v1</strong> · summary · content · evidence · open_questions</span></div>
+        <div class="agent-template-schema"><span>Shared output contract: <strong>kanban.result.v2</strong> · summary · field_proposals · artifacts · evidence · open_questions</span></div>
         <p class="field-hint">Request, task context and the output example are rendered into the prompt as plain text when a template is applied. Everything stays editable before launch.</p>
         <p id="agent-templates-status" class="field-hint" role="status"></p>
         <p id="agent-templates-error" class="form-error" role="alert" hidden></p>
@@ -403,8 +414,27 @@
   </dialog>
 
   <dialog id="dispatch-dialog" class="dispatch-dialog" aria-labelledby="dispatch-title">
-    <form id="dispatch-form" class="dialog-shell">
-      <header class="dialog-header"><div><span class="eyebrow">START AN AGENT</span><h2 id="dispatch-title">Launch agent</h2><p id="dispatch-task" class="field-hint"></p></div><button class="icon-button" type="button" data-dismiss="dispatch-dialog" aria-label="Cancel launching agent">×</button></header>
+    <div class="agent-panel-layout">
+      <aside class="history-dock" data-history-dock hidden aria-label="Task history and agent runs">
+        <div class="history-panel">
+          <header class="history-panel-header">
+            <div class="history-panel-title">
+              <div class="eyebrow">Task history · agent runs</div>
+              <h2 data-history-title></h2>
+              <div class="history-panel-meta"><span class="badge green" data-history-status></span><span class="badge mono" data-history-task-id></span></div>
+            </div>
+            <button type="button" class="icon-button" data-history-close aria-label="Collapse history column" title="Collapse history column">×</button>
+          </header>
+          <div class="drawer-tabs" role="tablist" aria-label="History views">
+            <button type="button" role="tab" data-history-tab="runs" aria-selected="true">Agent runs (0)</button>
+            <button type="button" role="tab" data-history-tab="timeline" aria-selected="false">Timeline</button>
+          </div>
+          <div class="drawer-body" data-history-body></div>
+          <div class="drawer-hint"><span>Inside agent panel</span><span>Click a run to replay review</span></div>
+        </div>
+      </aside>
+      <form id="dispatch-form" class="dialog-shell">
+      <header class="dialog-header"><div><span class="eyebrow">START AN AGENT</span><h2 id="dispatch-title">Launch agent</h2><p id="dispatch-task" class="field-hint"></p></div><div class="dialog-header-actions"><button type="button" class="button secondary history-toggle" data-history-toggle aria-expanded="false">History &amp; runs <span class="history-count" data-history-count>0</span></button><button class="icon-button" type="button" data-dismiss="dispatch-dialog" aria-label="Cancel launching agent">×</button></div></header>
       <nav class="agent-flow-tabs" role="tablist" aria-label="Agent flow">
         <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="launch" aria-selected="true">Launch agent</button>
         <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="run" aria-selected="false">Run detail</button>
@@ -424,6 +454,7 @@
         <div class="dispatch-template-block">
           <div class="dispatch-template-heading"><span class="field-label">Start from template</span><button id="dispatch-manage-templates" class="button quiet" type="button">Manage templates…</button></div>
           <div id="dispatch-template-tabs" class="template-tabs" role="tablist" aria-label="Start from template"></div>
+          <div id="dispatch-template-info" class="template-info"></div>
           <p id="dispatch-template-hint" class="field-hint"></p>
         </div>
         <label>Complete prompt — edit anything<textarea id="dispatch-prompt-body" name="prompt" rows="16" maxlength="100000" data-dispatch-field spellcheck="false"></textarea><span class="field-hint">The default Prompt footer from Agent templates is included at the end of this Complete prompt. Edit it directly here to change this launch only; change the global default in Templates.</span></label>
@@ -432,12 +463,32 @@
         <p id="dispatch-error" class="form-error" role="alert" hidden></p>
       </div>
       <footer class="dialog-actions"><span class="dialog-footnote">Exact text shown above is what gets sent.</span><button class="button secondary" type="button" data-dismiss="dispatch-dialog">Cancel</button><button id="dispatch-approve" class="button primary" type="submit" disabled>Launch agent</button></footer>
-    </form>
+      </form>
+    </div>
   </dialog>
 
   <dialog id="dispatch-run-dialog" class="dispatch-dialog" aria-labelledby="dispatch-run-title">
-    <div class="dialog-shell">
-      <header class="dialog-header"><div><span class="eyebrow">AGENT RUN</span><h2 id="dispatch-run-title">Agent run</h2></div><button class="icon-button" type="button" data-dismiss="dispatch-run-dialog" aria-label="Close agent run">×</button></header>
+    <div class="agent-panel-layout">
+      <aside class="history-dock" data-history-dock hidden aria-label="Task history and agent runs">
+        <div class="history-panel">
+          <header class="history-panel-header">
+            <div class="history-panel-title">
+              <div class="eyebrow">Task history · agent runs</div>
+              <h2 data-history-title></h2>
+              <div class="history-panel-meta"><span class="badge green" data-history-status></span><span class="badge mono" data-history-task-id></span></div>
+            </div>
+            <button type="button" class="icon-button" data-history-close aria-label="Collapse history column" title="Collapse history column">×</button>
+          </header>
+          <div class="drawer-tabs" role="tablist" aria-label="History views">
+            <button type="button" role="tab" data-history-tab="runs" aria-selected="true">Agent runs (0)</button>
+            <button type="button" role="tab" data-history-tab="timeline" aria-selected="false">Timeline</button>
+          </div>
+          <div class="drawer-body" data-history-body></div>
+          <div class="drawer-hint"><span>Inside agent panel</span><span>Click a run to replay review</span></div>
+        </div>
+      </aside>
+      <div class="dialog-shell">
+      <header class="dialog-header"><div><span class="eyebrow">AGENT RUN</span><h2 id="dispatch-run-title">Agent run</h2></div><div class="dialog-header-actions"><button type="button" class="button secondary history-toggle" data-history-toggle aria-expanded="false">History &amp; runs <span class="history-count" data-history-count>0</span></button><button class="icon-button" type="button" data-dismiss="dispatch-run-dialog" aria-label="Close agent run">×</button></div></header>
       <nav class="agent-flow-tabs" role="tablist" aria-label="Agent flow">
         <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="launch" aria-selected="false">Launch agent</button>
         <button type="button" class="agent-flow-tab" role="tab" data-agent-tab="run" aria-selected="true">Run detail</button>
@@ -447,6 +498,33 @@
       <div id="dispatch-run-content" class="dialog-body dispatch-run-content"></div>
       <p id="dispatch-run-error" class="form-error dispatch-run-error" role="alert" hidden></p>
       <footer class="dialog-actions"><button id="dispatch-run-refresh" class="button secondary" type="button">Refresh</button><button id="dispatch-run-new" class="button secondary" type="button">New run</button><button id="dispatch-run-open" class="button primary" type="button">Open in Orca</button><button class="button secondary" type="button" data-dismiss="dispatch-run-dialog">Close</button></footer>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="agent-runs-dialog" class="agent-runs-dialog" aria-labelledby="agent-runs-title">
+    <div class="dialog-shell">
+      <header class="dialog-header">
+        <h2 id="agent-runs-title">Recent Agent Runs</h2>
+        <button class="icon-button" type="button" data-dismiss="agent-runs-dialog" aria-label="Close recent Agent Runs">×</button>
+      </header>
+      <div class="dialog-body agent-runs-body">
+        <div class="agent-runs-toolbar">
+          <select id="agent-runs-range" aria-label="Time range">
+            <option value="today" selected>Today</option>
+            <option value="1d">1 day</option>
+            <option value="3d">3 days</option>
+            <option value="5d">5 days</option>
+            <option value="7d">7 days</option>
+            <option value="date">Date</option>
+          </select>
+          <input id="agent-runs-date" type="date" aria-label="Specific date">
+          <button id="agent-runs-refresh" class="button secondary" type="button">Refresh</button>
+          <span id="agent-runs-summary" class="agent-runs-summary field-hint" role="status"></span>
+        </div>
+        <p id="agent-runs-error" class="form-error" role="alert" hidden></p>
+        <div id="agent-runs-list" class="agent-runs-list"></div>
+      </div>
     </div>
   </dialog>
 

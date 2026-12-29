@@ -17,6 +17,11 @@ export function historyValue(field, value, row = null) {
     const summary = typeof value === "object" && value ? value : value === row?.new_state ? row?.agent_review : null;
     return summary ? reviewText(summary) : value == null || value === "" ? "" : "Previous review record";
   }
+  if (field === "Artifact adopted" || row?.event_type === "artifact_adopted") {
+    if (value == null || value === "") return "";
+    const artifact = row?.artifact || (typeof value === "object" ? value.artifact || value : null);
+    return artifact ? `Adopted artifact ${artifact.label || "(untitled)"} (${artifact.kind || "other"})` : String(value);
+  }
   if (PARENT_FIELDS.has(field)) {
     if (value == null || value === "") return "Top-level task";
     const change = row?.parent_change;
@@ -46,6 +51,33 @@ export function eventRow(item) {
   const names = { today_entered: "Today entry", today_left: "Today exit", today_transferred: "Today transfer",
     bandwidth_changed: "Bandwidth", today_reviewed: "Today review", entity_deleted: "Deleted" };
   const legacy = metadata.legacy_row;
+  if (item.event_type === "artifact_adopted") {
+    const artifact = payload || {};
+    return {
+      event_type: "artifact_adopted",
+      field_name: "Artifact adopted",
+      origin_state: "",
+      new_state: artifact,
+      artifact,
+      timestamp: item.time_text || item.occurred_at || "Unknown date",
+      sequence: item.sequence,
+      entity_id: item.entity_id,
+      project_id: item.project_id,
+      agent_run_id: metadata.agent_run_id || artifact.run_id || legacy?.agent_run_id,
+      agent_result_hash: metadata.agent_result_hash || legacy?.agent_result_hash,
+      agent_template_id: metadata.agent_template_id || artifact.template_id || legacy?.agent_template_id,
+      agent_template_label: metadata.agent_template_label || legacy?.agent_template_label,
+      result_summary: metadata.result_summary || legacy?.result_summary,
+      human_action: metadata.human_action || "adopt_artifact",
+      source: metadata.source || artifact.source || legacy?.source,
+      change_kind: metadata.change_kind || legacy?.change_kind,
+      evidence: metadata.evidence || legacy?.evidence,
+      reason: metadata.reason || legacy?.reason,
+      followed_parent_id: metadata.followed_parent_id,
+      followed_parent_title: metadata.followed_parent_title,
+      parent_change: metadata.parent_change || legacy?.parent_change,
+    };
+  }
   return { ...(legacy?.field_name ? legacy : {}), field_name: payload.field || names[item.event_type] || item.event_type,
     origin_state: Object.hasOwn(payload, "before") ? payload.before : "",
     new_state: Object.hasOwn(payload, "after") ? payload.after : payload,
@@ -76,7 +108,10 @@ export function agreementHistoryRows(log = []) {
 export function historyTable(rows, label = "Change history") {
   const actionLabel = (row) => row.human_action === "adopt_result" ? "Adopted agent result"
     : row.human_action === "adopt_fields" ? "Adopted Agent result"
+    : row.human_action === "adopt_artifact" ? "Adopted artifact"
     : row.human_action === "review_result" || row.field_name === "Agent result review" ? "Reviewed agent result" : "Agent result";
+  const showRun = true;
+  const headers = ["Timestamp", "Field name", "Agent run", "Original state", "New state"];
   const bodyRows = rows.map((row) => {
     const field = el("td", {}, [historyFieldName(row)]);
     const runCell = el("td", { class: "history-agent-run-cell" });
@@ -96,15 +131,15 @@ export function historyTable(rows, label = "Change history") {
     } else {
       runCell.textContent = "—";
     }
-    return el("tr", {}, [el("td", {}, [row.timestamp ?? "—"]), field, runCell,
+    return el("tr", {}, [el("td", {}, [row.timestamp ?? "—"]), field, ...(showRun ? [runCell] : []),
       ...[row.origin_state, row.new_state].map((value) => {
         const rendered = historyValue(row.field_name, value, row);
         return el("td", {}, [rendered === "" ? "—" : rendered]);
       })]);
   });
   return el("div", { class: "history-table-wrap" }, [el("table", { class: "history-table", "aria-label": label }, [
-    el("thead", {}, [el("tr", {}, ["Timestamp", "Field name", "Agent run", "Original state", "New state"].map((text) => el("th", { scope: "col" }, [text])))]),
+    el("thead", {}, [el("tr", {}, headers.map((text) => el("th", { scope: "col" }, [text])))]),
     el("tbody", {}, rows.length ? bodyRows
-      : [el("tr", {}, [el("td", { colspan: 5, class: "history-empty" }, ["No saved changes yet."])])]),
+      : [el("tr", {}, [el("td", { colspan: headers.length, class: "history-empty" }, ["No saved changes yet."])])]),
   ])]);
 }
