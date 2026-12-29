@@ -3069,10 +3069,14 @@ test("Recent Agent Run history filters by date presets and jumps to Run detail",
   const summary = document.getElementById("agent-runs-summary");
   try {
     recent.open();
-    for (let i = 0; i < 100 && !(dialog.open && summary.textContent.includes("Within 7 days")); i += 1) await pause(20);
-    assert(dialog.open && summary.textContent.includes("Within 7 days"), "Recent Agent Run history dialog did not open");
+    for (let i = 0; i < 100 && !(dialog.open && summary.textContent.includes("Today")); i += 1) await pause(20);
+    assert(dialog.open && summary.textContent.includes("Today"), "Recent Agent Run history dialog did not open");
     assert([...range.options].map((option) => option.value).join(",") === "today,1d,3d,5d,7d,date", "Time range options missing");
-    assert(range.value === "7d", "Default range should be within 7 days");
+    assert(range.value === "today", "Default range should be today");
+    equal(summary.textContent, "1 task · 1 run · Today");
+    equal([...list.querySelectorAll(".recent-run-row")].map((row) => row.dataset.runId), ["run-today"]);
+    // Switching to 7d updates immediately without refetch.
+    range.value = "7d"; range.dispatchEvent(new Event("change", { bubbles: true }));
     equal(summary.textContent, "3 tasks · 5 runs · Within 7 days");
     equal(list.querySelectorAll(".recent-task-group").length, 3);
     const firstGroup = list.querySelector(".recent-task-group");
@@ -3081,9 +3085,6 @@ test("Recent Agent Run history filters by date presets and jumps to Run detail",
     assert(firstGroup.textContent.includes("Start development") && firstGroup.textContent.includes("Awaiting review") && firstGroup.textContent.includes("Adopted"), "Run row status/template missing");
     assert(firstGroup.textContent.includes("1/1 fields · 0/0 artifacts") || firstGroup.textContent.includes("artifacts"), "Run row counts missing");
     // Preset filters update immediately without refetch.
-    range.value = "today"; range.dispatchEvent(new Event("change", { bubbles: true }));
-    equal(summary.textContent, "1 task · 1 run · Today");
-    equal([...list.querySelectorAll(".recent-run-row")].map((row) => row.dataset.runId), ["run-today"]);
     range.value = "1d"; range.dispatchEvent(new Event("change", { bubbles: true }));
     equal(summary.textContent, "1 task · 1 run · Within 1 day");
     range.value = "3d"; range.dispatchEvent(new Event("change", { bubbles: true }));

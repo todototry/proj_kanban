@@ -131,7 +131,8 @@ export function createRecentRuns({ store, request = api, onOpenRun = () => {} } 
 
   function open() {
     if (!dialog) return;
-    if (!dateInput.value) dateInput.value = localDateKey(new Date());
+    rangeSelect.value = "today";
+    dateInput.value = localDateKey(new Date());
     showError("agent-runs-error");
     openDialog("agent-runs-dialog");
     load();
