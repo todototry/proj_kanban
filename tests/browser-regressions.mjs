@@ -12,6 +12,7 @@ import { createProjectTabSorting } from "../static/js/project-tabs.mjs";
 import { registerGanttTests } from "./gantt-browser.mjs?v=independent-subtasks-2";
 import { registerProjectSettingsTests } from "./project-settings-browser.mjs";
 import { registerTaskEnrichTests } from "./task-enrich-browser.mjs";
+import { registerSubtaskPlanTests } from "./subtask-plan-browser.mjs";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -1062,13 +1063,24 @@ test("Decide has exactly three choices, even when saving a draft", () => {
 });
 
 let writes = [], failSave = false, histories = [], attentionHistoryRequests = [], milestoneActions = [], stakeholderActions = [];
-const aiTest = { projection: null, generator: null, aliasGenerator: null, previewPrompt: null, promptSettingsCalls: 0, openSettingsCalls: 0, loadSettings: null };
+const aiTest = { projection: null, generator: null, planGenerator: null, aliasGenerator: null, previewPrompt: null, promptSettingsCalls: 0, openSettingsCalls: 0, loadSettings: null };
 const store = {
   state: { projects: [structuredClone(initial)] }, workflow: rules,
   task(id) { return this.state.projects[0].tasks.find((task) => task.id === id); },
   async mutate(path, { body }) {
     if (failSave) throw new Error("Simulated offline save");
     writes.push(structuredClone(body));
+    if (path.endsWith("/subtasks")) {
+      const parent = this.task(path.split("/").slice(-2)[0]);
+      for (const [index, draft] of (body.subtasks || []).entries()) {
+        this.state.projects[0].tasks.push({
+          id: `planned-${parent.id}-${index + 1}`, title: draft.title, description: draft.description || "",
+          checks: structuredClone(draft.checks || {}), status: parent.status, parent_id: parent.id,
+          priority: 2, stress_score: 5, progress: parent.status === "delivering" ? 100 : 0, action_log: [],
+        });
+      }
+      return this.state;
+    }
     const { record_log, log_origin, ...fields } = body;
     const task = this.task(path.split("/").at(-1));
     if (record_log) {
@@ -1082,11 +1094,12 @@ const store = {
     return this.state;
   },
 };
-const detail = createTaskDetail({ store, onToday() {}, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => { detailCatalogs.open(projectId, "scenes"); }, onOpenAiSettings: () => { aiTest.openSettingsCalls += 1; }, onOpenPromptSettings: () => { aiTest.promptSettingsCalls += 1; }, aiLoadSettings: (...args) => aiTest.loadSettings ? aiTest.loadSettings(...args) : Promise.resolve(aiTest.projection), aiGenerate: (...args) => aiTest.generator(...args), aiPreviewPrompt: (...args) => aiTest.previewPrompt ? aiTest.previewPrompt(...args) : Promise.resolve({ schema_version: 1, kind: args[0], prompt_version: "task-enrich-v2", prompt_revision: "fallback", system_prompt: "SYSTEM", user_prompt: "USER", endpoint: null, content_language: "English", target_fields: [], warnings: [], prompt_path: "prompts/task-ai-enrichment.json" }), aiGenerateAlias: (...args) => aiTest.aliasGenerator ? aiTest.aliasGenerator(...args) : Promise.resolve({ alias: "" }) });
+const detail = createTaskDetail({ store, onToday() {}, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => { detailCatalogs.open(projectId, "scenes"); }, onOpenAiSettings: () => { aiTest.openSettingsCalls += 1; }, onOpenPromptSettings: () => { aiTest.promptSettingsCalls += 1; }, aiLoadSettings: (...args) => aiTest.loadSettings ? aiTest.loadSettings(...args) : Promise.resolve(aiTest.projection), aiGenerate: (...args) => aiTest.generator(...args), aiPlanSubtasks: (...args) => aiTest.planGenerator(...args), aiPreviewPrompt: (...args) => aiTest.previewPrompt ? aiTest.previewPrompt(...args) : Promise.resolve({ schema_version: 1, kind: args[0], prompt_version: "task-enrich-v2", prompt_revision: "fallback", system_prompt: "SYSTEM", user_prompt: "USER", endpoint: null, content_language: "English", target_fields: [], warnings: [], prompt_path: "prompts/task-ai-enrichment.json" }), aiGenerateAlias: (...args) => aiTest.aliasGenerator ? aiTest.aliasGenerator(...args) : Promise.resolve({ alias: "" }) });
 const detailCatalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 aiTest.setFailSave = (value) => { failSave = value; };
 aiTest.getWrites = () => writes;
 registerTaskEnrichTests(test, assert, equal, { detail, store, initial, rules, pause, aiTest, aiWrites: writes });
+registerSubtaskPlanTests(test, assert, equal, { detail, store, initial, rules, pause, aiTest, aiWrites: writes });
 
 test("Archived subtasks hide completion shortcuts on cards and in details", async () => {
   const original = structuredClone(store.state);
@@ -2071,7 +2084,8 @@ test("Current checks are directly editable while Other checks remain collapsed",
   equal(form.querySelectorAll("[data-check]").length, editableChecks.reduce((count, question) => count + (question.options?.length || 1), 0));
   assert(form.querySelector(".work-agreement").matches("section"), "Work agreement is always expanded, not collapsible");
   equal([...form.querySelector(".detail-checks").children].filter((node) => node.matches(".detail-section")).map((node) => node.querySelector("h3").textContent), ["Task definition", "Current checks", "Other checks", "Subtasks"]);
-  assert(!form.querySelector(".agreement-preview, .scope-reference, .subtask-create button"), "Redundant summaries and Add button are absent");
+  assert(!form.querySelector(".agreement-preview, .scope-reference, .subtask-create button:not(.subtask-plan-button)"), "Redundant summaries and Add button are absent");
+  assert(form.querySelector(".subtask-plan-button"), "AI subtask planning entry sits beside Enter-only subtask creation");
   assert([...form.querySelectorAll(".required-check-hint")].every(node => node.hidden === (!node.textContent || !node.parentElement.classList.contains("missing-required"))), "Only meaningful validation hints are shown");
   assert(!form.textContent.includes("Required in Work agreement in every status. Saving and closing are not blocked."), "Agreement fields do not repeat required-field instructions");
   for (const field of form.querySelectorAll(".work-agreement .missing-required")) {
@@ -2642,7 +2656,7 @@ test("Real UI: agreement reflection, deferral, persistent history and shared sub
     edit('[name="subtask_title"]', "Confirm acceptance criteria");
     frame.contentWindow.fetch = (path, options) => path === "/api/tasks" && options?.method === "POST" ? Promise.reject(new Error("Simulated subtask failure")) : originalFetch(path, options);
     const enterChild = () => doc.querySelector('[name="subtask_title"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    assert(!doc.querySelector(".subtask-create button"), "Enter-only subtask creation has no Add button");
+    assert(!doc.querySelector(".subtask-create button:not(.subtask-plan-button)"), "Enter-only subtask creation has no Add button");
     enterChild();
     await wait(() => !doc.querySelector(".detail-subtasks .field-error").hidden);
     equal(doc.querySelector('[name="subtask_title"]').value, "Confirm acceptance criteria");

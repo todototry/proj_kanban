@@ -7,6 +7,7 @@ import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from
 import { associations } from "./schedule.mjs";
 import { createCollaborationEditor } from "./collaboration-editor.mjs";
 import { createTaskEnrichPopup } from "./task-enrich.mjs";
+import { createSubtaskPlanPopup } from "./subtask-plan.mjs";
 import { generateTaskAlias } from "./ai-api.mjs";
 
 const clone = (value) => structuredClone(value);
@@ -80,7 +81,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, onOpenPromptSettings = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiPreviewPrompt = undefined, aiGenerateAlias = generateTaskAlias }) {
+export function createTaskDetail({ store, onToday, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, onOpenPromptSettings = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiPreviewPrompt = undefined, aiPlanSubtasks = undefined, aiGenerateAlias = generateTaskAlias }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -101,7 +102,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   document.getElementById("detail-history").append(icon("history"));
   let session = null, taskId = null, closing = false, baseChecks = {};
   let editedChecks = new Set();
-  let enrichPanel = null, detailGeneration = 0, aiApplying = false;
+  let enrichPanel = null, subtaskPlanPanel = null, detailGeneration = 0, aiApplying = false;
   const pendingAliasRequests = new Set();
   let selectCheck = () => {}, refreshChecks = () => {}, refreshHistory = () => {};
   let scopePanel = null;
@@ -137,6 +138,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     if (!dialog.open) return true;
     if (creatingChild || decidingScope || managingCatalog || collaborationEditor?.busy || aiApplying) return false;
     enrichPanel?.cancelGeneration();
+    subtaskPlanPanel?.cancelGeneration();
     if (closing) return false;
     if (!form.reportValidity()) return false;
     closing = true;
@@ -150,6 +152,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       const id = taskId;
       session.dispose(); session = null; taskId = null;
       enrichPanel?.dispose(); enrichPanel = null;
+      subtaskPlanPanel?.dispose(); subtaskPlanPanel = null;
       detailGeneration += 1;
       dialog.close();
       if (restoreFocus) {
@@ -189,6 +192,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     detailGeneration += 1;
     const panelGeneration = detailGeneration;
     enrichPanel?.dispose(); enrichPanel = null;
+    subtaskPlanPanel?.dispose(); subtaskPlanPanel = null;
     aiApplying = false;
     const initial = taskPayload(task);
     initial.agreement_note = alignmentNote(task);
@@ -197,6 +201,7 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     scopePanel = null;
     collaborationEditor = null;
     let openEnrichPanel = () => {};
+    let openSubtaskPlan = () => {};
     const fieldAiButton = (field, label) => {
       const button = el("button", { type: "button", class: "field-ai-button", "data-ai-field": field, "aria-label": `AI improve ${label}`, title: `AI improve ${label}` }, ["✨"]);
       button.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); openEnrichPanel(field); });
@@ -422,7 +427,11 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
     };
     childInput.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); addChild(); } });
     subtasks.append(el("h3", {}, ["Subtasks"]), childSummary, childList);
-    if (canAddSubtask(task)) subtasks.append(el("div", { class: "subtask-create" }, [childInput]), childError);
+    if (canAddSubtask(task)) {
+      const planButton = el("button", { type: "button", class: "button quiet field-ai-button subtask-plan-button", "aria-haspopup": "dialog", title: "AI plan subtasks", "aria-label": "AI plan subtasks" }, [el("span", { "aria-hidden": "true" }, ["✨"]), " AI plan subtasks"]);
+      planButton.addEventListener("click", (event) => { event.preventDefault(); if (!aiApplying) openSubtaskPlan(); });
+      subtasks.append(el("div", { class: "subtask-create" }, [childInput, planButton]), childError);
+    }
     refreshChildren();
     const other = el("section", { class: "detail-section other-checks" }, [el("h3", {}, ["Other checks"])]);
     for (const column of COLUMNS) {
@@ -629,6 +638,48 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
       if (aiApplying || !enrichPanel || !field) return;
       enrichPanel.openField(field);
     };
+    const createPlannedSubtasks = async (planned) => {
+      if (creatingChild || aiApplying || closing || !session || !dialog.open || taskId !== id || detailGeneration !== panelGeneration) {
+        throw new Error("This task is no longer active. Reopen it to plan subtasks.");
+      }
+      creatingChild = true;
+      try {
+        if (!await commit()) throw new Error("Save the parent task before adding subtasks.");
+        const parent = store.task(id);
+        if (!parent || !canAddSubtask(parent)) throw new Error("Subtasks can only be added to an active top-level task.");
+        await store.mutate(`/api/tasks/${encodeURIComponent(id)}/subtasks`, { method: "POST", body: { subtasks: planned } });
+        refreshChildren();
+      } finally {
+        creatingChild = false;
+      }
+    };
+    subtaskPlanPanel = createSubtaskPlanPopup({
+      taskId: id,
+      projectTitle: planningProject?.name || "",
+      getContext: () => {
+        const data = readForm();
+        return {
+          status: task.status,
+          title: data.title,
+          description: data.description,
+          attention_action: data.attention_action,
+          attention_note: data.attention_note,
+          checks: data.checks,
+        };
+      },
+      getRelated,
+      applyFields: applyEnrichment,
+      createSubtasks: createPlannedSubtasks,
+      isActive: () => dialog.open && !closing && taskId === id && detailGeneration === panelGeneration,
+      openAiSettings: () => onOpenAiSettings(),
+      loadSettings: aiLoadSettings,
+      generateTask: aiGenerate,
+      generatePlan: aiPlanSubtasks,
+    });
+    openSubtaskPlan = () => {
+      if (aiApplying || creatingChild || !subtaskPlanPanel) return;
+      subtaskPlanPanel.open();
+    };
     aiImproveButton.addEventListener("click", () => {
       if (aiApplying || !enrichPanel) return;
       enrichPanel.openTask();
@@ -714,5 +765,5 @@ export function createTaskDetail({ store, onToday, onHistory, onMove = () => {},
   retry.addEventListener("click", async () => { if (session) { session.update(readForm(), { autosave: false }); try { await session.save(); } catch { /* Status includes retry and keeps the draft visible. */ } } });
   document.getElementById("detail-history").addEventListener("click", () => { history(); });
   window.addEventListener("beforeunload", (event) => { if (session?.dirty || session?.pending) { event.preventDefault(); event.returnValue = ""; } });
-  return { open, close, refreshCollaboration, refreshAi: () => (dialog.open ? enrichPanel?.refreshSettings() : Promise.resolve()), get isOpen() { return dialog.open; }, get dirty() { return Boolean(session?.dirty); } };
+  return { open, close, refreshCollaboration, refreshAi: () => (dialog.open ? Promise.all([enrichPanel?.refreshSettings(), subtaskPlanPanel?.refreshSettings()]).then(() => {}) : Promise.resolve()), get isOpen() { return dialog.open; }, get dirty() { return Boolean(session?.dirty); } };
 }

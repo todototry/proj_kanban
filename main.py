@@ -1759,6 +1759,15 @@ async def ai_task_improve(request: Request, body: dict = Body(...)) -> dict:
         raise ai_failure(exc) from exc
 
 
+@app.post("/api/ai/subtask-plan")
+async def ai_subtask_plan(request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    try:
+        return await await_ai_request(request, AI_SERVICE.plan_subtasks(body))
+    except task_enrichment.AiError as exc:
+        raise ai_failure(exc) from exc
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {"ok": True}
@@ -2248,6 +2257,82 @@ def display_milestones(project_id: str, body: MilestoneDisplay) -> dict:
     return update_state(mutate)
 
 
+def append_new_task(
+    data: dict,
+    project: dict,
+    *,
+    title: str,
+    description: str = "",
+    alias: str = "",
+    status: str,
+    attention_action: str = "none",
+    stress_score: int = 5,
+    attention_note: str = "",
+    priority: int = 2,
+    progress: int = 0,
+    parent_id: str | None = None,
+    estimate_hours: float | None = None,
+    started_at: str | None = None,
+    deadline: str | None = None,
+    ticket_url: str = "",
+    checks: dict[str, str] | None = None,
+    stakeholders: list[dict] | None = None,
+    scene_ids: list[str] | None = None,
+) -> dict:
+    """Create one task record with its logs and ownership in the current transaction."""
+    checks = dict(checks or {})
+    links = [dict(link) for link in (stakeholders or [])]
+    scenes = list(scene_ids or [])
+    stamp = now_iso()
+    started = started_at
+    if status == "in_progress" and not started:
+        started = today_iso()
+    task = {
+        "id": new_id("t", collect_ids(data)),
+        "title": title,
+        "stakeholders": links,
+        "scene_ids": scenes,
+        "description": description,
+        "alias": alias,
+        "status": status,
+        "attention_action": attention_action,
+        "stress_score": stress_score,
+        "attention_note": attention_note,
+        "priority": priority,
+        "progress": 100 if status in ("delivering", "archived") else progress,
+        "parent_id": None,
+        "estimate_hours": estimate_hours,
+        "started_at": started,
+        "deadline": deadline,
+        "ticket_url": ticket_url,
+        "created_at": stamp,
+        "updated_at": stamp,
+        "action_log": [],
+        "checks": checks.copy(),
+        "scope_initial": checks.get("scope") or None,
+        "scope_reference": checks.get("scope", ""),
+        "agreement_reference": agreement_values(checks),
+    }
+    if "history_ref" in data:
+        history_store.prepare_operational_state(task)
+    log_change(task, "title", "", task["title"], human_now())
+    if task.get("alias"):
+        log_change(task, "alias", "", task["alias"], human_now())
+    log_change(task, "status", "", status, human_now())
+    sync_attention_aliases(task)
+    for key, value in task["checks"].items():
+        if value:
+            log_change(task, key, "", value, human_now())
+    if task["ticket_url"]:
+        log_change(task, "ticket_url", "", task["ticket_url"], human_now())
+    for key, default in (("attention_action", "none"), ("attention_note", "")):
+        log_change(task, key, default, task[key], human_now())
+    project["tasks"].append(task)
+    change_parent(project, task, parent_id, stamp, reason="create")
+    insert_sibling(project["tasks"], task, status, parent_id, 10**9)
+    return task
+
+
 @app.post("/api/tasks")
 def create_task(body: TaskIn) -> dict:
     def mutate(data: dict) -> None:
@@ -2265,56 +2350,63 @@ def create_task(body: TaskIn) -> dict:
         else:
             status = body.status
             ensure_archive(None, status)
-        stamp = now_iso()
-        started = body.started_at
-        if status == "in_progress" and not started:
-            started = today_iso()
-        task = {
-            "id": new_id("t", collect_ids(data)),
-            "title": body.title,
-            "stakeholders": links,
-            "scene_ids": body.scene_ids.copy(),
-            "description": body.description,
-            "alias": body.alias,
-            "status": status,
-            "attention_action": body.attention_action,
-            "stress_score": body.stress_score,
-            "attention_note": body.attention_note,
-            "priority": body.priority,
-            "progress": 100 if status in ("delivering", "archived") else body.progress,
-            "parent_id": None,
-            "estimate_hours": body.estimate_hours,
-            "started_at": started,
-            "deadline": body.deadline,
-            "ticket_url": body.ticket_url,
-            "created_at": stamp,
-            "updated_at": stamp,
-            "action_log": [],
-            "checks": body.checks.copy(),
-            "scope_initial": body.checks.get("scope") or None,
-            "scope_reference": body.checks.get("scope", ""),
-            "agreement_reference": agreement_values(body.checks),
-        }
-        if "history_ref" in data:
-            history_store.prepare_operational_state(task)
-        log_change(task, "title", "", task["title"], human_now())
-        if task.get("alias"):
-            log_change(task, "alias", "", task["alias"], human_now())
-        log_change(task, "status", "", status, human_now())
-        sync_attention_aliases(task)
-        for key, value in task["checks"].items():
-            if value:
-                log_change(task, key, "", value, human_now())
-        if task["ticket_url"]:
-            log_change(task, "ticket_url", "", task["ticket_url"], human_now())
-        for key, default in (("attention_action", "none"), ("attention_note", "")):
-            log_change(task, key, default, task[key], human_now())
-        project["tasks"].append(task)
-        change_parent(project, task, parent_id, stamp, reason="create")
-        insert_sibling(project["tasks"], task, status, parent_id, 10**9)
+        append_new_task(
+            data, project,
+            title=body.title, description=body.description, alias=body.alias, status=status,
+            attention_action=body.attention_action, stress_score=body.stress_score,
+            attention_note=body.attention_note, priority=body.priority, progress=body.progress,
+            parent_id=parent_id, estimate_hours=body.estimate_hours, started_at=body.started_at,
+            deadline=body.deadline, ticket_url=body.ticket_url, checks=body.checks,
+            stakeholders=links, scene_ids=body.scene_ids,
+        )
 
     return update_state(mutate)
 
+
+class SubtaskDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    checks: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("checks", mode="before")
+    @classmethod
+    def normalize_checks(cls, value):
+        return clean_checks(value) or {}
+
+    @field_validator("title", "description", mode="before")
+    @classmethod
+    def strip_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class SubtasksCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subtasks: list[SubtaskDraft] = Field(min_length=1, max_length=20)
+
+
+@app.post("/api/tasks/{parent_id}/subtasks")
+def create_subtasks(parent_id: str, body: SubtasksCreate) -> dict:
+    """Create reviewed direct subtasks atomically, inheriting the parent's current stage."""
+    def mutate(data: dict) -> None:
+        project, index = require_task(data, parent_id)
+        parent = project["tasks"][index]
+        if parent_of(parent):
+            raise HTTPException(status_code=400, detail="Tasks only nest one level")
+        if parent.get("status") not in ("defining", "in_progress", "blocked", "delivering"):
+            raise HTTPException(status_code=400, detail="Subtasks can be created in Defining, In progress, Blocked or Delivering")
+        status = parent["status"]
+        ensure_archive(None, status)
+        for draft in body.subtasks:
+            append_new_task(
+                data, project,
+                title=draft.title, description=draft.description, status=status,
+                parent_id=parent_id, checks=draft.checks,
+            )
+
+    return update_state(mutate)
 
 @app.patch("/api/tasks/{task_id}")
 def patch_task(task_id: str, body: TaskPatch) -> dict:
