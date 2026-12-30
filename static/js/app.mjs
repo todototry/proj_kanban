@@ -208,7 +208,7 @@ function render() {
     stress.total ? el("span", { class: "stress-distribution", role: "img", "aria-label": stressHint, title: stressHint }, STRESS_LEVELS.map((level, index) => el("span", { class: `stress-segment stress-${level.id}`, style: `width:${stress.counts[index] / stress.total * 100}%` }))) : null,
     el("span", { title: stressHint }, [stress.total ? `High stress ${stress.high}/${stress.total} · ${stress.percent}%` : "No pending tasks"]),
   );
-  $("today-subtitle").textContent = current?.plate?.closed ? "Finished · Start again when ready" : "Drag here to plan · Tasks keep their status";
+  $("today-subtitle").textContent = "Drag here to plan · Tasks keep their status";
   const caresEntry = caresEntryView(store.state?.cares);
   $("cares-entry-label").textContent = caresEntry.label;
   $("open-cares").title = caresEntry.title;
@@ -220,8 +220,6 @@ function render() {
   );
   $("today-bandwidth").classList.toggle("is-over", bandwidth.over);
   $("today-bandwidth").title = "Shared daily allocation across all projects. Completed tasks keep their allocation until removed; entries without hours are unallocated.";
-  $("finish-today").hidden = !current || Boolean(current.plate?.closed);
-  $("reopen-today").hidden = !current?.plate?.closed;
   board.render({ project: current, rules: store.workflow, filters, showBacklog, showArchived, mobileStatus, stakeholderIds: view === "stakeholders" ? filterValues(filters.stakeholder) : [] });
   if (view === "gantt") gantt.render({ project: current, filters, rules: store.workflow });
   applyFold();
@@ -336,7 +334,6 @@ async function openToday(id, options = {}) {
   const task = store.task(id);
   if (!task || !options.edit && todayTaskIds(project()).has(id)) return;
   if (task.status === "archived") throw new Error("Archived tasks stay off today focus.");
-  if (project().plate?.closed) throw new Error("Start today again before adding tasks.");
   const status = options.status || task.status, checks = options.checks || {};
   if (status === "archived" || !transitionAllowed(task.status, status, store.workflow)) throw new Error(transitionHint(task.status, status) || "That move is not available for today focus.");
   const related = options.edit ? [] : todayRelated(project(), task), capacityCheck = store.state.settings?.plate_check !== false;
@@ -526,7 +523,7 @@ async function showReviews() {
   $("history-title").textContent = "Today · review history";
   const content = $("history-content"); content.replaceChildren();
   const reviews = events.filter(event => event.event_type === "today_reviewed").map(event => ({ ...event.payload, at: event.time_text || event.occurred_at || "Unknown date" }));
-  if (!reviews.length) content.append(el("p", { class: "focus-empty" }, ["No reviews yet. Finish today to save your first small reflection."]));
+  if (!reviews.length) content.append(el("p", { class: "focus-empty" }, ["No reviews recorded."]));
   for (const review of reviews) content.append(el("article", { class: "review" }, [el("h3", {}, [review.at || "Review"]), reviewFields([["Agreed", review.agree], ["Still open", review.open], ["Watch next", review.watch]])]));
   const entries = events.filter(event => event.entity_type === "today_entry");
   if (entries.length) {
@@ -540,13 +537,6 @@ async function showReviews() {
   openDialog("history-dialog");
 }
 
-$("finish-today").addEventListener("click", () => { $("finish-form").reset(); showError("finish-error"); openDialog("finish-dialog"); });
-$("finish-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const fields = event.currentTarget.elements, id = currentId, body = { agree: fields.agree.value.trim(), open: fields.open.value.trim(), watch: fields.watch.value.trim() };
-  submitDialog(event.currentTarget, "finish-error", () => store.mutate(`/api/projects/${encodeURIComponent(id)}/plate/close`, { method: "POST", body }));
-});
-$("reopen-today").addEventListener("click", () => safe(() => store.mutate(`/api/projects/${encodeURIComponent(currentId)}/plate/open`, { method: "POST" })));
 $("open-reviews").addEventListener("click", showReviews);
 $("fold-today").addEventListener("click", () => { folded = !folded; remember(KEYS.today, folded ? "closed" : "open"); applyFold(); });
 createTodayResize({ panel: $("today-panel"), handle: $("today-resize"), workspace: () => $(view === "gantt" ? "gantt-workspace" : "board-workspace"), expand: () => { folded = false; applyFold(); } });

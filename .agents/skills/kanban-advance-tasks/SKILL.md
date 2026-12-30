@@ -71,7 +71,7 @@ configuration just to analyze coordination tasks.
 Scan **all projects**, not only dispatch CLI candidates. That CLI does not include every
 Align/Solve/Follow up task and omits stakeholder links in its bounded dispatch context.
 Select the union of:
-- User-selected tasks and active Today references (ignore closed plates and stale references).
+- User-selected tasks and active Today references (ignore stale references).
 - Pending tasks with `attention_action` in `clarify`, `align`, `solve`, `follow_up`, `at_risk`.
 - Blocked, High/Very high, overdue or near-due work, and important unresolved pain/value.
 - Delivering tasks needing acceptance or follow-up, even outside Today.

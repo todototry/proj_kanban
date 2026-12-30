@@ -240,7 +240,6 @@ def words_enforced(data: dict) -> bool:
 
 def plate_of(project: dict) -> dict:
     plate = project.get("plate") if isinstance(project.get("plate"), dict) else {}
-    plate.setdefault("closed", False)
     plate.setdefault("entries", [])
     plate.setdefault("reviews", [])
     project["plate"] = plate
@@ -663,6 +662,10 @@ def migrate_task(task: dict) -> bool:
 def migrate_state(data: dict) -> bool:
     changed = False
     for project in data["projects"]:
+        plate = project.get("plate")
+        if isinstance(plate, dict) and "closed" in plate:
+            plate.pop("closed")
+            changed = True
         legacy_scene_names = {"weekly": "项目周会", "technical": "技术评审", "business": "业务对齐"}
         scene_names = {"weekly": "Project weekly", "technical": "Technical review", "business": "Business alignment"}
         for scene in project.get("scenes", []):
@@ -3315,8 +3318,6 @@ def transfer_task(task_id: str, body: TaskTransfer) -> dict:
                 if id not in existing:
                     target.setdefault(kind, []).append(dict(definition))
         entries = [entry for entry in plate_of(source)["entries"] if entry.get("active") and entry.get("task_id") in ids]
-        if entries and plate_of(target)["closed"]:
-            raise HTTPException(status_code=400, detail="Start Today again in the destination project before transferring a Today task")
         stamp, when = now_iso(), human_now()
         if task.get("parent_id"):
             change_parent(source, task, None, stamp, reason="project_transfer", target_project=target)
@@ -3464,12 +3465,6 @@ class PlateLeave(StageAnswers):
     new_status: Status | None = None
 
 
-class PlateClose(BaseModel):
-    agree: str = ""
-    open: str = ""
-    watch: str = ""
-
-
 class ScopeIn(BaseModel):
     change: str = ""
     trade: str = ""
@@ -3514,7 +3509,7 @@ def bandwidth_used(data: dict, excluding: set[str] | None = None) -> float:
         seen = set()
         for entry in plate_of(project)["entries"]:
             task_id = entry.get("task_id")
-            if project["plate"]["closed"] or not entry.get("active") or task_id in excluding or task_id in seen:
+            if not entry.get("active") or task_id in excluding or task_id in seen:
                 continue
             task = tasks.get(task_id)
             if not task or task.get("status") == "archived" or parent_of(task) in seen or any(parent_of(tasks[item]) == task_id for item in seen):
@@ -3539,8 +3534,6 @@ def enter_plate(task_id: str, body: PlateIn) -> dict:
         project, _index = require_task(data, task_id)
         task = next(item for item in project["tasks"] if item["id"] == task_id)
         plate = plate_of(project)
-        if plate["closed"]:
-            raise HTTPException(status_code=400, detail="Open the plate first")
         if active_entry(project, task_id):
             raise HTTPException(status_code=400, detail="This task is already on the plate")
         target = body.new_status or task.get("status")
@@ -3587,7 +3580,7 @@ def update_bandwidth(task_id: str, body: BandwidthPatch) -> dict:
     def mutate(data: dict) -> None:
         project, _index = require_task(data, task_id)
         entry = active_entry(project, task_id)
-        if not entry or plate_of(project)["closed"]:
+        if not entry:
             raise HTTPException(status_code=400, detail="This task is not in today's focus")
         ensure_bandwidth(data, body.bandwidth, body.force, {task_id})
         old = entry.get("bandwidth")
@@ -3617,35 +3610,6 @@ def leave_plate(task_id: str, body: PlateLeave) -> dict:
         entry["active"] = False
         entry["left_at"] = human_now()
         reconcile_plate(project)
-
-    return update_state(mutate)
-
-
-@app.post("/api/projects/{project_id}/plate/close")
-def close_plate(project_id: str, body: PlateClose) -> dict:
-    def mutate(data: dict) -> None:
-        project = require_project(data, project_id)
-        plate = plate_of(project)
-        plate["reviews"].insert(0, {
-            "agree": body.agree.strip(),
-            "open": body.open.strip(),
-            "watch": body.watch.strip(),
-            "at": human_now(),
-        })
-        for entry in plate["entries"]:
-            if entry.get("active"):
-                entry["active"] = False
-                entry["left_at"] = human_now()
-        plate["closed"] = True
-
-    return update_state(mutate)
-
-
-@app.post("/api/projects/{project_id}/plate/open")
-def open_plate(project_id: str) -> dict:
-    def mutate(data: dict) -> None:
-        project = require_project(data, project_id)
-        plate_of(project)["closed"] = False
 
     return update_state(mutate)
 
@@ -3688,10 +3652,6 @@ def apply_today_plan(body: TodayPlanApply) -> dict:
                 continue
             if task.get("status") == "archived":
                 conflicts.append({"code": "archived", "project_id": project["id"], "task_id": item.task_id, "title": task.get("title", ""), "message": f"“{task.get('title', item.task_id)}” is archived and stays off Today."})
-                continue
-            plate = plate_of(project)
-            if plate["closed"]:
-                conflicts.append({"code": "closed", "project_id": project["id"], "task_id": item.task_id, "title": task.get("title", ""), "message": f"Today is closed in {project.get('name', 'a project')}. Start today again before adding tasks."})
                 continue
             if active_entry(project, item.task_id):
                 conflicts.append({"code": "already", "project_id": project["id"], "task_id": item.task_id, "title": task.get("title", ""), "message": f"“{task.get('title', item.task_id)}” is already in Today."})

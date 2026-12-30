@@ -47,7 +47,7 @@ class WorkflowTests(unittest.TestCase):
         self.document = {
             "settings": copy.deepcopy(main.DEFAULT_SETTINGS),
             "projects": [{"id": "p1", "name": "Test", "tasks": [task()],
-                          "plate": {"closed": False, "entries": [], "reviews": []}}],
+                          "plate": {"entries": [], "reviews": []}}],
         }
         self.write()
 
@@ -432,14 +432,16 @@ class WorkflowTests(unittest.TestCase):
         result = main.patch_task("t1", main.TaskPatch(status="delivering", checks=answers("delivering"), record_log=True))
         self.assertEqual(result["projects"][0]["tasks"][0]["status"], "delivering")
 
-    def test_finish_today_records_review_without_completing_tasks(self):
-        self.active_today()
-        result = main.close_plate("p1", main.PlateClose(agree="Progress", open="Access", watch="Tomorrow"))
-        project = result["projects"][0]
-        self.assertEqual(project["tasks"][0]["status"], "in_progress")
-        self.assertTrue(project["plate"]["closed"])
-        self.assertFalse(project["plate"]["entries"][0]["active"])
-        self.assertEqual(project["plate"]["reviews"][0]["agree"], "Progress")
+    def test_legacy_closed_plate_is_normalized_and_accepts_today_entries(self):
+        self.document["projects"][0]["plate"] = {"closed": True, "entries": [], "reviews": []}
+        self.write()
+        data = main.read_state()
+        self.assertNotIn("closed", data["projects"][0]["plate"])
+        result = main.enter_plate("t1", main.PlateIn(bandwidth=1))
+        self.assertTrue(result["projects"][0]["plate"]["entries"][0]["active"])
+        self.assertEqual(result["projects"][0]["tasks"][0]["status"], "in_progress")
+        self.assertFalse(hasattr(main, "close_plate"))
+        self.assertFalse(hasattr(main, "open_plate"))
 
     def test_workflow_metadata_is_the_authoritative_transition_graph(self):
         rules = main.get_workflow()
@@ -468,7 +470,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["settings"]["daily_bandwidth"], 4.5)
 
     def test_capacity_is_shared_across_projects(self):
-        self.document["projects"].append({"id": "p2", "name": "Other", "tasks": [task("other", "delivering")], "plate": {"closed": False, "entries": [{"task_id": "other", "active": True, "bandwidth": 5}], "reviews": []}})
+        self.document["projects"].append({"id": "p2", "name": "Other", "tasks": [task("other", "delivering")], "plate": {"entries": [{"task_id": "other", "active": True, "bandwidth": 5}], "reviews": []}})
         self.write()
         before = main.DATA_PATH.read_bytes()
         with self.assertRaises(HTTPException):
@@ -524,12 +526,8 @@ class WorkflowTests(unittest.TestCase):
         result = main.enter_plate("child", main.PlateIn(bandwidth=6, replace_related=True))
         self.assertEqual(main.bandwidth_used(result), 6)
 
-    def test_finishing_or_archiving_releases_allocations(self):
+    def test_archiving_releases_allocations(self):
         main.enter_plate("t1", main.PlateIn(bandwidth=2))
-        result = main.close_plate("p1", main.PlateClose())
-        self.assertEqual(main.bandwidth_used(result), 0)
-        main.open_plate("p1")
-        main.enter_plate("t1", main.PlateIn(bandwidth=3))
         self.move("delivering", answers("delivering"))
         result = self.move("archived")
         self.assertEqual(main.bandwidth_used(result), 0)

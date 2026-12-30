@@ -116,7 +116,7 @@ def migrate(original, normalize=None):
                                     metadata={"legacy_source": f"{source}/bandwidth_log/{bi}", "legacy_row": row},
                                     event_id=legacy_id(history["store_id"], f"{source}/bandwidth_log/{bi}", row))
                 report["bandwidth_rows"] += 1
-            if not entry.get("active") or plate.get("closed"):
+            if not entry.get("active"):
                 events.append_event(history, entity_type="today_entry", entity_id=entry["id"], project_id=project_id,
                                     entity_title=title, event_type="today_left", payload=payload, when=entry.get("left_at"),
                                     metadata={"legacy_source": source + "/left"}, event_id=legacy_id(history["store_id"], source + "/left", entry))
@@ -162,9 +162,10 @@ def migrate(original, normalize=None):
         for item in [*project.get("tasks", []), *project.get("milestones", [])]:
             for key in ("action_log", "agreement_shifts", "scope_shifts"):
                 item.pop(key, None)
-        plate = project.setdefault("plate", {"closed": False, "entries": []})
+        plate = project.setdefault("plate", {"entries": []})
+        plate.pop("closed", None)
         plate["entries"] = [{key: value for key, value in entry.items() if key != "bandwidth_log"}
-                            for entry in plate.get("entries", []) if entry.get("active") and not plate.get("closed")]
+                            for entry in plate.get("entries", []) if entry.get("active")]
         plate.pop("reviews", None)
     data.pop("focus_history", None)
     data.pop("cares_history", None)
@@ -245,6 +246,7 @@ def collect(data, history, before, when, request_id=None, request_fingerprint=No
                                 payload={"task_id": entry["task_id"], "field": "bandwidth", "before": old.get("bandwidth"), "after": new.get("bandwidth")})
     for project in data["projects"]:
         plate = project.get("plate") or {}
+        plate.pop("closed", None)
         plate["entries"] = [{key: value for key, value in entry.items() if key != "bandwidth_log"}
                             for entry in plate.get("entries", []) if entry.get("active")]
         plate.pop("reviews", None)

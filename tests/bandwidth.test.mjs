@@ -21,7 +21,7 @@ test("global bandwidth counts completed entries, unlike stress, and ignores dupl
   assert.deepEqual(todayBandwidth([a, b], 6), { used: 4.5, capacity: 6, remaining: 1.5, percent: 75, missing: 0, over: false });
   assert.equal(todayBandwidth([a, b], 6, ["b"]).used, 1.5);
   b.plate.closed = true;
-  assert.equal(todayBandwidth([a, b]).used, 1.5);
+  assert.equal(todayBandwidth([a, b]).used, 4.5);
 });
 
 test("legacy entries show missing allocation, not invented hours", () => {

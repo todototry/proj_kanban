@@ -225,7 +225,8 @@ def unchanged_fields(before, after, changes):
 def plate_value(project):
     """Compare planning content; the server's empty plate defaults are not new plans."""
     plate = dict(project.get("plate") or {})
-    for key, default in (("closed", False), ("entries", []), ("reviews", [])):
+    plate.pop("closed", None)
+    for key, default in (("entries", []), ("reviews", [])):
         plate.setdefault(key, default)
     return plate
 

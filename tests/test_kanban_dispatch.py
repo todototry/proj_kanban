@@ -43,13 +43,13 @@ def task(task_id="t1", **changes):
     return value
 
 
-def state(tasks=None, entries=None, closed=False):
+def state(tasks=None, entries=None):
     tasks = tasks or [task()]
     if entries is None:
         ids = {item["id"] for item in tasks}
         entries = [{"task_id": "t1", "active": True}] if "t1" in ids else []
     return {"projects": [{"id": "p1", "name": "Project", "tasks": tasks,
-                          "plate": {"closed": closed, "entries": entries}}],
+                          "plate": {"entries": entries}}],
             "settings": {"daily_bandwidth": 6}}
 
 
@@ -197,9 +197,11 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(result["tasks"][0]["action"], "review_delivery")
         self.assertTrue(result["tasks"][0]["can_prepare"])
 
-    def test_closed_plate_parent_child_and_capacity(self):
+    def test_legacy_closed_plate_parent_child_and_capacity(self):
         entries = [{"task_id": "t1", "active": True}, {"task_id": "missing", "active": True}]
-        self.assertEqual(kd.today_entries(state(entries=entries, closed=True)["projects"][0]), {})
+        project = state(entries=entries)["projects"][0]
+        project["plate"]["closed"] = True
+        self.assertEqual(kd.today_entries(project), {"t1": entries[0]})
         self.assertEqual(kd.today_entries(state([task(status="archived")], entries)["projects"][0]), {})
         data = state([task("parent"), task("child", parent_id="parent"), task("sibling", parent_id="parent")],
                      [{"task_id": "child", "active": True, "bandwidth": 1},

@@ -35,7 +35,7 @@ export function dropIntent(task, { source, destination, status = task.status }, 
   return {
     id: task.id, status, destination: toToday ? "today" : "board", parentId: task.parent_id || null,
     addToday: toToday && !todayTaskIds(project).has(task.id), removeToday: source === "today" && !toToday,
-    valid: transitionAllowed(task.status, status, rules) && (!toToday || task.status !== "archived" && !project.plate?.closed),
+    valid: transitionAllowed(task.status, status, rules) && (!toToday || task.status !== "archived"),
   };
 }
 
@@ -228,19 +228,15 @@ export function createBoard({ board, todayList, todayPanel, onOpen, onMenu, onDr
       if (previousProject === project.id) cards.scrollTop = scrolls.get(column.id) || 0;
     }
     todayList.replaceChildren();
-    if (project.plate?.closed) {
-      todayList.append(el("div", { class: "focus-empty" }, [el("p", {}, ["Today is wrapped up."]), el("span", {}, ["Your tasks are unchanged. Start again whenever you need."])]));
-    } else {
-      const groups = todayGroups(project, columns);
-      todayList.style.setProperty("--columns", groups.length);
-      for (const group of groups) {
-        const shown = group.tasks.filter((task) => visible.has(task.id));
-        const cards = el("div", { class: "focus-cards" }, shown.map((task) => cardView(task, { today: true, planned: true, rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), bandwidth: todayEntry(project, task.id)?.bandwidth, agentRun: runFor(task.id) })));
-        if (!shown.length) cards.append(el("p", { class: "focus-column-empty" }, [filtered ? "No matching tasks for today" : group.id === "archived" ? "Archived tasks stay off today." : "No tasks for today"]));
-        todayList.append(el("section", { class: "focus-column", "data-status": group.id, "data-drop-zone": "today", "aria-label": `${group.name} · Today` }, [
-          el("div", { class: "column-head" }, [el("span", { class: `status-dot ${group.id}`, "aria-hidden": "true" }), el("h3", {}, [group.name]), el("span", { class: "small-count" }, [filtered ? `${shown.length}/${group.tasks.length}` : String(group.tasks.length)]), columnStress(group.tasks, group.id, { today: true })]), cards,
-        ]));
-      }
+    const groups = todayGroups(project, columns);
+    todayList.style.setProperty("--columns", groups.length);
+    for (const group of groups) {
+      const shown = group.tasks.filter((task) => visible.has(task.id));
+      const cards = el("div", { class: "focus-cards" }, shown.map((task) => cardView(task, { today: true, planned: true, rules, tasks, parent: tasks.find((item) => item.id === task.parent_id), bandwidth: todayEntry(project, task.id)?.bandwidth, agentRun: runFor(task.id) })));
+      if (!shown.length) cards.append(el("p", { class: "focus-column-empty" }, [filtered ? "No matching tasks for today" : group.id === "archived" ? "Archived tasks stay off today." : "No tasks for today"]));
+      todayList.append(el("section", { class: "focus-column", "data-status": group.id, "data-drop-zone": "today", "aria-label": `${group.name} · Today` }, [
+        el("div", { class: "column-head" }, [el("span", { class: `status-dot ${group.id}`, "aria-hidden": "true" }), el("h3", {}, [group.name]), el("span", { class: "small-count" }, [filtered ? `${shown.length}/${group.tasks.length}` : String(group.tasks.length)]), columnStress(group.tasks, group.id, { today: true })]), cards,
+      ]));
     }
     if (previousProject === project.id) { todayList.scrollLeft = todayScroll[0]; todayList.scrollTop = todayScroll[1]; }
   }

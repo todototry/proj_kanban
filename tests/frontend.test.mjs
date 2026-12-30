@@ -351,15 +351,20 @@ test("dropping a Today reference on the board removes it, with an optional statu
   }
 });
 
-test("Today still refuses archived tasks, closed entries and skipped stages", () => {
-  for (const [task, closed, status] of [
-    [{ id: "a", status: "archived" }, false, "delivering"],
-    [{ id: "a", status: "in_progress" }, true, "in_progress"],
-    [{ id: "a", status: "defining" }, false, "delivering"],
+test("Today still refuses archived tasks and skipped stages", () => {
+  for (const [task, status] of [
+    [{ id: "a", status: "archived" }, "delivering"],
+    [{ id: "a", status: "defining" }, "delivering"],
   ]) {
-    const project = plannedProject([task]); project.plate.closed = closed;
+    const project = plannedProject([task]);
     assert.equal(dropIntent(task, { source: "board", destination: "today", status }, project, rules).valid, false);
   }
+});
+
+test("legacy closed flag no longer blocks Today drops", () => {
+  const task = { id: "a", status: "in_progress" }, project = plannedProject([task]);
+  project.plate.closed = true;
+  assert.equal(dropIntent(task, { source: "board", destination: "today" }, project, rules).valid, true);
 });
 
 test("all four priorities preserve old values, filter and sort including zero", () => {

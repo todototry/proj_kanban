@@ -92,8 +92,6 @@ def project_ids(projects, tokens):
 
 def today_ids(project):
     plate = project.get("plate") or {}
-    if plate.get("closed"):
-        return set()
     return {e.get("task_id") for e in plate.get("entries", []) if e.get("active")}
 
 

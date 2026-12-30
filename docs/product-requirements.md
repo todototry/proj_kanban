@@ -124,7 +124,7 @@
 | `name` | 去首尾空白，1–80 字 |
 | `created_at` | 本地时区 ISO 时间，精度到秒 |
 | `tasks` | 数组，缺了当空数组 |
-| `plate` | 见第 10 节。缺了就补 `{ "closed": false, "entries": [], "reviews": [] }` |
+| `plate` | 见第 10 节。缺了就补 `{ "entries": [], "reviews": [] }` |
 
 ### 5.2 任务
 
@@ -317,7 +317,6 @@ In progress 有两个必填项：**Ship**（本步骤交付什么）和 **Approa
 
 ```json
 {
-  "closed": false,
   "entries": [],
   "reviews": []
 }
@@ -345,7 +344,6 @@ In progress 有两个必填项：**Ship**（本步骤交付什么）和 **Approa
 
 - 子任务。提示 `Only a top-level task can enter the plate`。
 - 状态是 Archived，或这次落点是 Archived。提示 `Archived tasks stay off the plate`。
-- 盘子 `closed: true`。提示 `Open the plate first`。
 - 已经在盘里。再拖一次不重新提问。
 
 任务变成子任务、被删、或被归档时，它的活跃引用关掉（`active: false`，写上 `left_at`）。删任务时只关引用，不补离开时间。
@@ -384,26 +382,11 @@ In progress 有两个必填项：**Ship**（本步骤交付什么）和 **Approa
 
 容量不限制。
 
-### 10.4 收盘与再打开
+### 10.4 Today 生命周期
 
-点 `Clean`，弹出整盘三问，不是每张卡一问。都可以空着。
+Today 没有收盘/再打开状态。活跃入盘记录一直保留，直到显式拖出、归档、被删除或变成子任务；不按日期自动清空。
 
-| 词 | 占位 |
-| --- | --- |
-| Agree | What did we agree today? |
-| Open | What remains unconfirmed? |
-| Watch | What will we review next? |
-
-标题 `Clean today`。说明：One note for the whole plate. The plate then clears.
-
-确认后：
-
-- `reviews` 最前插入 `{ agree, open, watch, at }`。`at` 为本地 `YYYY-MM-DD HH:MM`。
-- 所有仍活跃的入盘记录关掉，并写 `left_at`。
-- `closed` 设为 true。
-- 不锁任务，不改任何任务状态，不改任务上的词。
-
-点 `Open` 只把 `closed` 设回 false。不恢复刚才清掉的引用。当前界面不展示 `reviews` 历史。
+旧的 `closed` 字段在加载时移除并被忽略；旧收盘已经关掉的引用不会恢复。历史回顾（`reviews` / `today_reviewed`）只在历史视图中保留，当前界面不新增整盘回顾。
 
 ## 11. 卡片上还有什么
 
@@ -576,10 +559,6 @@ Confirmed changes retain before/after and timestamps in `scope_shifts`; `scope_i
 `new_status` 可省略，省略则不换列。换列发生在写入引用之前，走服务端状态规则。成功后插入一条 active 记录。
 
 `POST /api/tasks/{id}/unplate` `{ "new_status": "todo" }`。不在盘里则 400 `This task is not on the plate`。
-
-`POST /api/projects/{id}/plate/close` `{ "agree", "open", "watch" }`。
-
-`POST /api/projects/{id}/plate/open` 无正文。
 
 `PATCH /api/settings` 只更新提交的键。`gate_mode` 只能是 `required` 或 `hover`。
 

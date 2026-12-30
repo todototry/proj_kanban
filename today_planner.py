@@ -186,8 +186,6 @@ def _today_entries(data: dict):
     result = {}
     for project in data.get("projects", []):
         plate = project.get("plate") if isinstance(project.get("plate"), dict) else {}
-        if plate.get("closed"):
-            continue
         tasks = {task.get("id"): task for task in project.get("tasks", []) if isinstance(task, dict) and task.get("id")}
         seen = set()
         for entry in plate.get("entries", []):

@@ -625,7 +625,7 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(over.status_code, 409)
             self.assertEqual(over.json()["detail"]["code"], "capacity")
             self.assertEqual(main.DATA_PATH.read_bytes(), current)
-            # Missing/archived/already/closed report structured conflicts and write nothing.
+            # Missing/archived/already report structured conflicts and write nothing.
             for item, code in [
                 ({"task_id": "archived-old", "project_id": "p1", "bandwidth": 1}, "archived"),
                 ({"task_id": "today1", "project_id": "p1", "bandwidth": 1}, "already"),
@@ -637,17 +637,17 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.json()["detail"]["code"], code)
                 self.assertEqual(main.DATA_PATH.read_bytes(), current)
 
-    async def test_apply_respects_closed_plate_and_capacity_disable_and_force_permission(self):
+    async def test_apply_ignores_legacy_closed_flag_and_respects_capacity_disable_and_force_permission(self):
         data = board()
         data["projects"][0]["plate"]["closed"] = True
         self.write(data)
         main.read_state()
         async with self.client() as client:
-            closed = await client.post("/api/today-plan/apply", json={"items": [
+            applied = await client.post("/api/today-plan/apply", json={"items": [
                 {"task_id": "low-note", "project_id": "p1", "bandwidth": 1},
             ]})
-            self.assertEqual(closed.status_code, 409)
-            self.assertEqual(closed.json()["detail"]["code"], "closed")
+            self.assertEqual(applied.status_code, 200, applied.text)
+            self.assertNotIn("closed", applied.json()["projects"][0]["plate"])
         data = board()
         data["settings"]["daily_bandwidth"] = 4.0
         self.write(data)

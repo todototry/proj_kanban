@@ -46,10 +46,10 @@ board checkout. Default local configuration and ledger live in the board's ignor
    failed steps. Use `kanban-advance-tasks` for the full attention-context playbook; disclose
    missing history and distinguish recorded reports from verified communications.
 4. Today Focus and Today Plate are one reference collection. Active entries persist until
-   removed, not until their creation date changes. Ignore closed plates, missing tasks and
-   archived references; deduplicate related parent/child occupancy. Delivering is follow-up,
-   not new implementation. Today means the user considers the work important or worrying now,
-   not a strict promise to finish it within today's hours.
+   removed, not until their creation date changes. Ignore missing tasks and archived
+   references; deduplicate related parent/child occupancy. Delivering is follow-up, not new
+   implementation. Today means the user considers the work important or worrying now, not a
+   strict promise to finish it within today's hours.
 5. Treat Today hours and CLI capacity totals as reference only. Agents can work in parallel;
    do not use summed hours, `over_capacity` or negative `remaining` to downgrade tasks, recommend
    removing Today entries, or manufacture a capacity-reduction plan. Unknown estimates remain

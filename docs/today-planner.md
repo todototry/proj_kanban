@@ -21,7 +21,7 @@ API: `GET /api/cares` returns the normalized note; `PUT /api/cares` accepts `{ "
 
 ## Deterministic scan and urgent badge
 
-`GET /api/today-plan/scan` is local, read-only and model-free. It scans every non-archived task in every project, including parents and subtasks. Today allocations and the shared daily bandwidth are global across projects. Existing Today validity rules (open plate, non-archived tasks, one parent/child edge) match the normal Today logic.
+`GET /api/today-plan/scan` is local, read-only and model-free. It scans every non-archived task in every project, including parents and subtasks. Today allocations and the shared daily bandwidth are global across projects. Existing Today validity rules (non-archived tasks, one parent/child edge) match the normal Today logic.
 
 Deterministic evidence includes:
 
@@ -88,7 +88,7 @@ Each task card is compact: custom checkbox (whole card toggles, unselected cards
 - Each task enters its **own project's** Today. Task status, priority, Attention, dates, progress, parent links, text and task action logs are untouched.
 - Bandwidth uses the existing shared global capacity; over-capacity needs the existing `plate_force` setting and explicit force, while the planner dialog itself disables Add whenever the selection exceeds remaining free hours.
 - Parent/child overlap requires explicit confirmation (`replace_related: true`); selecting both parent and child in the same batch is always rejected. Related entries are deactivated only after all validation succeeds.
-- Archived tasks, closed plates, missing tasks/projects, already-planned tasks, capacity conflicts and parent/child conflicts return HTTP 409 with structured `detail.code`, `detail.message` and `detail.conflicts`; nothing is partially applied.
+- Archived tasks, missing tasks/projects, already-planned tasks, capacity conflicts and parent/child conflicts return HTTP 409 with structured `detail.code`, `detail.message` and `detail.conflicts`; nothing is partially applied.
 - Split history records normal Today entry/bandwidth events; Cares saves write no task history.
 
 ## Privacy and non-goals
@@ -99,6 +99,6 @@ Each task card is compact: custom checkbox (whole card toggles, unselected cards
 
 ## Tests
 
-Backend coverage in `tests/test_today_planner.py` covers Cares defaults, legacy focus→cares state/embedded/split/import migration with backups, no task history, global Cares history across legacy/split stores and projects, split-store Cares saves, cross-project scan scope, archived/subtask exclusion, parent/child dedupe, shared bandwidth, cares-independent urgent detection, read-only scan/preview, exact prompt preview vs generation, grounding/downgrade/urgent pinning, failure categories, atomic apply across projects and all conflict/capacity/closed/force cases.
+Backend coverage in `tests/test_today_planner.py` covers Cares defaults, legacy focus→cares state/embedded/split/import migration with backups, no task history, global Cares history across legacy/split stores and projects, split-store Cares saves, cross-project scan scope, archived/subtask exclusion, parent/child dedupe, shared bandwidth, cares-independent urgent detection, read-only scan/preview, exact prompt preview vs generation, grounding/downgrade/urgent pinning, failure categories, atomic apply across projects and all conflict/capacity/force cases.
 
 Frontend coverage in `tests/today-planner.test.mjs` covers the Cares entry, single-input editor and global history view, AI reads, deterministic badge view, plan dialog view model/selection/overage/urgent reminder, empty/stale cares messaging, apply payload safety and serialized store queue behavior. DOM behavior is verified with the isolated browser server as part of the feature check.

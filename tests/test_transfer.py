@@ -113,16 +113,17 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(response.status_code, code, response.json())
             self.assertEqual(main.DATA_PATH.read_bytes(), before)
 
-    def test_closed_today_or_conflicting_catalog_does_not_lose_information(self):
+    def test_legacy_closed_today_or_conflicting_catalog_does_not_lose_information(self):
         source, target = self.data["projects"]
         source["plate"]["entries"] = [{"task_id": "parent", "active": True, "bandwidth": 1}]
         target["plate"]["closed"] = True
         self.write()
-        before = main.DATA_PATH.read_bytes()
-        self.assertEqual(self.transfer().status_code, 400)
-        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        response = self.transfer()
+        self.assertEqual(response.status_code, 200, response.json())
+        source, target = response.json()["projects"]
+        self.assertNotIn("closed", target["plate"])
+        self.assertEqual([entry["task_id"] for entry in target["plate"]["entries"]], ["parent"])
         source, target = self.data["projects"]
-        target["plate"]["closed"] = False
         source["stakeholders"] = [{"id": "person", "name": "Original"}]
         source["tasks"][0]["stakeholders"] = [{"stakeholder_id": "person", "role": "review", "reason": "Note"}]
         target["stakeholders"] = [{"id": "person", "name": "Different"}]

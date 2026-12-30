@@ -38,7 +38,7 @@ def board():
          "plate": {"closed": False, "entries": [{"task_id": "t1", "active": True},
                    {"task_id": "t2", "active": False}, {"task_id": "stale", "active": True}]}},
         {"id": "p2", "name": "Beta", "tasks": [task("t5", status="blocked")],
-         "plate": {"closed": True, "entries": [{"task_id": "t5", "active": True}]}}]}
+         "plate": {"entries": [{"task_id": "t5", "active": False}]}}]}
 
 
 class TaskPolishTests(unittest.TestCase):
@@ -92,7 +92,7 @@ class TaskPolishTests(unittest.TestCase):
         self.assertEqual(self.ids("--project", "p1", "--project", "p2", "--status", "blocked",
                                   "--status", "in_progress", "--priority", "0", "--priority", "1"), ["t1", "t2"])
 
-    def test_today_ignores_closed_inactive_and_stale(self):
+    def test_today_ignores_inactive_and_stale(self):
         self.assertEqual(self.ids("--today"), ["t1"])
 
     def test_default_excludes_archived_but_not_delivering(self):

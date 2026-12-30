@@ -80,8 +80,6 @@
             <button id="open-cares" class="cares-note-button" type="button" title="Cares · applies to all projects"><span id="cares-icon" aria-hidden="true"></span><span id="cares-entry-label">Cares</span></button>
             <button id="open-today-plan" class="button secondary plan-button" type="button" title="Plan today across all projects">✨ Plan today <span id="plan-badge" class="urgent-count" hidden></span></button>
             <button id="open-reviews" class="button quiet" type="button">Review history</button>
-            <button id="finish-today" class="button secondary" type="button">Finish today</button>
-            <button id="reopen-today" class="button secondary" type="button" hidden>Start again</button>
             <button id="fold-today" class="icon-button" type="button" aria-label="Collapse today focus" aria-expanded="true" aria-controls="today-content"></button>
           </div>
         </div>
@@ -318,14 +316,6 @@
       </div>
       <footer class="dialog-actions today-plan-actions"><span id="today-plan-footer-summary" class="selection"></span><button id="today-plan-cancel" class="button secondary" type="button">Cancel</button><button id="today-plan-add" class="button primary" type="button" disabled>Add to Today</button></footer>
     </div>
-  </dialog>
-
-  <dialog id="finish-dialog" aria-labelledby="finish-title" class="form-dialog">
-    <form id="finish-form" class="dialog-shell">
-      <header class="dialog-header"><div><span class="eyebrow">LOOK BACK, THEN LET GO</span><h2 id="finish-title">Finish today</h2></div><button class="icon-button" type="button" data-dismiss="finish-dialog" aria-label="Cancel finishing today">×</button></header>
-      <div class="dialog-body"><p class="dialog-note">Save a short review and clear today's focus. Your tasks and their statuses stay as they are.</p><label>What did we agree today?<textarea name="agree" rows="2" maxlength="200"></textarea></label><label>What remains unconfirmed?<textarea name="open" rows="2" maxlength="200"></textarea></label><label>What should we review next?<textarea name="watch" rows="2" maxlength="200"></textarea></label><p id="finish-error" class="form-error" role="alert" hidden></p></div>
-      <footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="finish-dialog">Cancel</button><button class="button primary" type="submit">Save review & finish</button></footer>
-    </form>
   </dialog>
 
   <dialog id="create-dialog" aria-labelledby="create-title" class="form-dialog">

@@ -280,8 +280,9 @@ class TaskPatchTests(unittest.TestCase):
         self.assertEqual(api.patch_count, 0)
 
     def test_plate_empty_defaults_are_not_new_today_plans(self):
-        self.assertEqual(tp.plate_value({}), tp.plate_value({"plate": {"closed": False, "entries": [], "reviews": []}}))
-        self.assertNotEqual(tp.plate_value({}), tp.plate_value({"plate": {"closed": True}}))
+        self.assertEqual(tp.plate_value({}), tp.plate_value({"plate": {"entries": [], "reviews": []}}))
+        self.assertEqual(tp.plate_value({}), tp.plate_value({"plate": {"closed": True, "entries": [], "reviews": []}}))
+        self.assertNotEqual(tp.plate_value({}), tp.plate_value({"plate": {"entries": [{"task_id": "t1", "active": True}]}}))
 
     def test_response_loss_after_commit_verifies_receipt_without_second_patch(self):
         api = FakeAPI()

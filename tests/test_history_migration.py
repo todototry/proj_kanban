@@ -110,10 +110,10 @@ class HistoryMigrationTests(unittest.TestCase):
         main.leave_plate("t1", main.PlateLeave())
         self.assertEqual(main.read_state()["projects"][0]["plate"]["entries"], [])
         main.enter_plate("t1", main.PlateIn(bandwidth=1))
-        main.close_plate("p1", main.PlateClose(agree="agreed", open="open", watch="watch"))
         data = main.read_state()
-        self.assertEqual(data["projects"][0]["plate"]["entries"], [])
+        self.assertEqual([entry["task_id"] for entry in data["projects"][0]["plate"]["entries"]], ["t1"])
         self.assertNotIn("reviews", data["projects"][0]["plate"])
+        self.assertNotIn("closed", data["projects"][0]["plate"])
         kinds = [row["event_type"] for row in self.history()["events"]]
         self.assertIn("bandwidth_changed", kinds)
         self.assertIn("today_reviewed", kinds)

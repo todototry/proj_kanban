@@ -25,7 +25,6 @@ try {
     await request(`/api/tasks/${taskId}/plate`, "POST", { bandwidth: 1 });
     await request(`/api/tasks/${taskId}/plate`, "PATCH", { bandwidth: 2 });
     await request(`/api/tasks/${taskId}/unplate`, "POST", {});
-    await request(`/api/projects/${projectId}/plate/close`, "POST", { agree: "Recorded review", open: "Open item", watch: "Watch next" });
     state = await request(`/api/projects/${projectId}/milestones`, "POST", { title: "Portable outcome", criteria: "Readable export", task_ids: [taskId] });
     milestoneId = state.projects.find(p => p.id === projectId).milestones.at(-1).id;
     localStorage.setItem(keys[0], projectId); localStorage.setItem(keys[1], "board"); localStorage.setItem(keys[2], "open");
@@ -66,7 +65,7 @@ try {
     doc.getElementById("open-reviews").click();
     await waitFrame(() => doc.getElementById("history-dialog").open, "Today review");
     const text = doc.getElementById("history-content").textContent;
-    assert(text.includes("Recorded review") && text.includes("Bandwidth") && text.includes("Today exit"), "Today reviews, allocation and entry changes use events");
+    assert(text.includes("Bandwidth") && text.includes("Today exit"), "Today allocation and entry changes use events");
     doc.querySelector('[data-dismiss="history-dialog"]').click();
     doc.getElementById("view-gantt").click();
     doc.querySelector(`[data-milestone-id="${milestoneId}"] [aria-label="History: Portable outcome"]`).click();

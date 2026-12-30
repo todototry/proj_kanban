@@ -283,8 +283,6 @@ def find_task(state, task_id):
 
 def today_entries(project):
     plate = project.get("plate") or {}
-    if plate.get("closed"):
-        return {}
     tasks = {task["id"]: task for task in project.get("tasks", [])}
     selected = {}
     for entry in plate.get("entries", []):

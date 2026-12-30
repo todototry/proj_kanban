@@ -128,7 +128,6 @@ export function todayBandwidth(projects = [], capacity = 6, excluding = []) {
   const omitted = new Set(excluding);
   let used = 0, missing = 0;
   for (const project of projects) {
-    if (project.plate?.closed) continue;
     const ids = todayTaskIds(project), seen = new Set();
     for (const entry of project.plate?.entries || []) {
       if (!entry.active || !ids.has(entry.task_id) || omitted.has(entry.task_id) || seen.has(entry.task_id)) continue;

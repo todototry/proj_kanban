@@ -361,7 +361,7 @@ def preflight(state, op, mapping):
             family = {tid, task.get("parent_id"), parent_id}
             family.update(t["id"] for t in project["tasks"] if t.get("parent_id") in family - {None})
             plate = project.get("plate") or {}
-            if not plate.get("closed") and any(e.get("active") and e.get("task_id") in family for e in plate.get("entries", [])):
+            if any(e.get("active") and e.get("task_id") in family for e in plate.get("entries", [])):
                 raise ReorgError("Related Today entries require separate handling before reparent")
         for field, edit in changes.items():
             set_field(task, field, edit["after"])
