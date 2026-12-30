@@ -1368,8 +1368,8 @@ dialog.artifact-popover::backdrop { background: transparent; }
 .artifact-popover-footer { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
 .artifact-copy-status { font-size: 11px; }
 
-/* Task detail long form: keep the new section in normal flow */
-.detail-artifacts { margin-top: 14px; }
+/* Task detail long form: artifacts live in the left column scroll flow after description */
+.detail-artifacts { margin-top: 4px; }
 .detail-artifacts h3 { margin: 0 0 4px; font-size: 13px; }
 
 @media (max-width: 1120px) {

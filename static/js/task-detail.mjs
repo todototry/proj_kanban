@@ -306,7 +306,6 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
       })));
     };
     renderArtifactCards(embeddedArtifacts);
-    form.append(artifactSection);
     const planningProject = store.state.projects.find((item) => item.tasks?.some((t) => t.id === id));
     const linked = associations(planningProject, id);
     const tools = el("div", { class: "detail-tools" });
@@ -395,6 +394,7 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
       el("div", { class: "attention-note-heading" }, [el("label", { for: "detail-description" }, ["Description"]), fieldAiButton("description", "Description")]),
       descriptionInput,
     ]));
+    properties.append(artifactSection);
     const definitionIds = new Set(["pain", "value", ...AGREEMENT_FIELDS]);
     const current = questionsFor(task.status, store.workflow).filter((item) => !definitionIds.has(item.id));
     const currentFields = new Map();

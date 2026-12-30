@@ -2976,6 +2976,9 @@ test("Task detail loads adopted artifacts from the run endpoint and artifact pop
     await detail.open("a");
     const section = document.querySelector(".detail-artifacts");
     assert(section && section.textContent.includes("Artifacts / Evidence (2)"), "Task detail artifacts section/count missing");
+    const leftColumn = section.closest(".detail-properties");
+    const description = leftColumn?.querySelector(".detail-description-field");
+    assert(leftColumn && description && description.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING, "artifacts section should scroll in the left column after description");
     assert(section.textContent.includes("benchmark / failure_rate") && section.textContent.includes("Benchmark run") && section.textContent.includes("failure_rate = 0 ratio"), "artifact card content missing");
     assert(section.textContent.includes("run: run-9") && section.textContent.includes("source: agent_result"), "artifact card provenance missing");
     const originalClipboard = navigator.clipboard;
