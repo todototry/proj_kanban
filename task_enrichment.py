@@ -1031,10 +1031,40 @@ class EnrichmentService:
         request = today_planner.parse_plan_request(raw)
         prepared = today_planner.build_plan_prompt(state_provider())
         profile = await self._active_profile()
-        model_value = await self.client.complete_json_text(
-            profile, prepared["system_prompt"], prepared["user_prompt"], timeout=60.0
-        )
-        return today_planner.build_plan_response(model_value, prepared, request["request_id"])
+        user_prompt = prepared["user_prompt"]
+        for attempt in range(2):
+            model_value = await self.client.complete_json_text(
+                profile, prepared["system_prompt"], user_prompt, timeout=60.0
+            )
+            try:
+                response = today_planner.build_plan_response(model_value, prepared, request["request_id"])
+            except AiError as exc:
+                if exc.code != "invalid_output" or attempt == 1:
+                    raise
+                user_prompt = (
+                    prepared["user_prompt"]
+                    + "\n\nIMPORTANT: Your previous answer did not match the Today plan schema. "
+                    + "Return only one complete strict JSON object with all three top-level keys: "
+                    + "\"reads\", \"candidates\", and \"decisions\". "
+                    + "\"candidates\" MUST be a JSON array of 3-5 objects using task_id values from the candidates list, "
+                    + "each with task_id, hours, reason, and source. Always include the candidates array; do not return only reads."
+                )
+                continue
+            cares_present = bool(prepared["cares"].get("present"))
+            cares_matched = any(item["source"].get("type") == "cares_match" for item in response["candidates"])
+            if attempt == 0 and cares_present and response["candidates"] and not cares_matched:
+                user_prompt = (
+                    prepared["user_prompt"]
+                    + "\n\nIMPORTANT: Your candidate list contained no cares_match source even though the user wrote a cares note. "
+                    + "Re-check every candidate against the cares note for semantic matches (including synonyms, typos, translations, "
+                    + "related project names and implied follow-ups). If one or more candidates relate to cares, include them first "
+                    + "with source type cares_match and a short quote copied verbatim from the cares note. If a cares topic is already "
+                    + "in Today or urgent, mention that in reads or decisions. If no candidate legitimately matches, keep your plan and "
+                    + "explain that in decisions."
+                )
+                continue
+            return response
+        raise AiError("invalid_output", "The AI did not return Today plan candidates.", 502)
 
     async def generate_alias(self, raw: dict) -> dict:
         return await generate_alias(self, raw)

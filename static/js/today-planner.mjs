@@ -3,7 +3,7 @@ import { api } from "./api.mjs";
 import { planToday, previewAiPrompt } from "./ai-api.mjs";
 import { el, openDialog } from "./ui.mjs";
 import { caresState, readsSummary } from "./cares.mjs";
-import { formatDay, stageName } from "./workflow.mjs";
+import { formatDay, stageName, localDay, overdue } from "./workflow.mjs";
 
 const PRIORITY_LABELS = ["Very high", "High", "Medium", "Low"];
 const PRIORITY_TONE = ["high", "high", "mid", "low"];
@@ -64,6 +64,31 @@ export function sourceLabel(item) {
   return `Board signal · ${source.evidence || "board record"}`;
 }
 
+export const PLAN_CATEGORIES = [
+  { id: "cares", label: "Cares" },
+  { id: "high", label: "High priority" },
+  { id: "push", label: "Needs push" },
+  { id: "other", label: "Other" },
+];
+
+export function planCategory(entry, today = localDay()) {
+  const item = entry?.item || {};
+  if (item.source?.type === "cares_match") return "cares";
+  if (priorityInfo(item.priority).id <= 1) return "high";
+  const evidence = [item.evidence, item.reason, ...(Array.isArray(item.evidence_list) ? item.evidence_list : [])].join(" ");
+  const urgentWording = /overdue|blocked|urgent|deadline|acceptance|delivering|delivered|asap|紧急|加急|尽快|截止/i.test(evidence);
+  if (entry?.kind === "urgent" || item.status === "blocked" || item.status === "delivering" || overdue(item, today) || urgentWording) return "push";
+  return "other";
+}
+
+export function groupPlanEntries(entries, today = localDay()) {
+  const grouped = new Map(PLAN_CATEGORIES.map((category) => [category.id, []]));
+  for (const entry of entries || []) grouped.get(planCategory(entry, today)).push(entry);
+  return PLAN_CATEGORIES
+    .map((category) => ({ ...category, single: category.id === "cares", entries: grouped.get(category.id) }))
+    .filter((category) => category.entries.length > 0);
+}
+
 export function planSubtitle(plan) {
   const board = plan?.board || {};
   const projects = Number(board.projects) || 0;
@@ -72,8 +97,8 @@ export function planSubtitle(plan) {
   const used = Number(board.today_used) || 0;
   const remaining = Number(board.remaining) || 0;
   const capacity = Number(board.daily_bandwidth) || 0;
-  const freeText = remaining < 0 ? `${Math.abs(remaining).toFixed(1)}h over of ${capacity}h shared bandwidth` : `${remaining.toFixed(1)}h free of ${capacity}h shared bandwidth`;
-  return `${projects} project${projects === 1 ? "" : "s"} · ${open} open task${open === 1 ? "" : "s"} (${subtasks} subtask${subtasks === 1 ? "" : "s"}) · ${used.toFixed(1)}h already in Today · ${freeText}`;
+  const freeText = remaining < 0 ? `${Math.abs(remaining).toFixed(1)}h over (${capacity}h cap)` : `${remaining.toFixed(1)}h free / ${capacity}h`;
+  return `${projects} project${projects === 1 ? "" : "s"} · ${open} open${subtasks ? ` (${subtasks} subtasks)` : ""} · ${used.toFixed(1)}h in Today · ${freeText}`;
 }
 
 export function staleBannerText(plan) {
@@ -102,6 +127,16 @@ export function buildPlanView(plan, checkedKeys, { replaceRelated = false, needs
   const decorate = (entry) => {
     const item = entry.item;
     const priority = priorityInfo(item.priority);
+    const chips = [];
+    if (item.status === "blocked") chips.push({ text: "Blocked", cls: "blocked" });
+    if (item.status === "delivering") chips.push({ text: "Delivering", cls: "delivering" });
+    if (item.attention_action === "at_risk") chips.push({ text: "At Risk", cls: "overdue" });
+    if (item.attention_action === "follow_up") chips.push({ text: "Follow up", cls: "warn" });
+    const evidence = item.evidence || (item.source?.type === "board_signal" ? item.source.evidence : "");
+    const dueLabel = item.deadline ? `Due ${formatDay(item.deadline)}` : "";
+    const sourceCompact = item.source?.type === "cares_match"
+      ? `Cares · “${item.source.quote || ""}”`
+      : (evidence || dueLabel || "Board signal");
     return {
       ...entry,
       checked: checkedSet.has(entry.key),
@@ -110,15 +145,19 @@ export function buildPlanView(plan, checkedKeys, { replaceRelated = false, needs
       priorityTone: priority.tone,
       priorityClass: `p${priority.id}`,
       statusLabel: stageName(item.status),
-      dueLabel: item.deadline ? `Due ${formatDay(item.deadline)}` : "",
+      dueLabel,
       isSubtask: Boolean(item.parent_id),
+      chips: chips.slice(0, 2),
       sourceText: sourceLabel(item),
+      sourceCompact,
       sourceClass: item.source?.type === "cares_match" ? "cares-match" : "board-signal",
       allocLabel: formatSuggestedHours(entry.hours),
     };
   };
-  const urgent = entries.filter((entry) => entry.kind === "urgent").map(decorate);
-  const candidates = entries.filter((entry) => entry.kind === "candidate").map(decorate);
+  const decorated = entries.map(decorate);
+  const urgent = decorated.filter((entry) => entry.kind === "urgent");
+  const candidates = decorated.filter((entry) => entry.kind === "candidate");
+  const tabs = groupPlanEntries(decorated);
   const cares = caresState({ text: plan?.cares?.text || "", updated_at: plan?.cares?.updated_at || null });
   const selectionBlocked = summary.count === 0 || summary.over || (needsReplace && !replaceRelated);
   return {
@@ -137,6 +176,7 @@ export function buildPlanView(plan, checkedKeys, { replaceRelated = false, needs
     urgent,
     urgentReminder: urgentReminder(plan, checkedSet),
     candidates,
+    tabs,
     empty: candidates.length === 0 && urgent.length === 0,
     beyond: Array.isArray(plan?.beyond) ? plan.beyond : [],
     decisions: Array.isArray(plan?.decisions) ? plan.decisions : [],
@@ -203,9 +243,10 @@ export function createTodayPlanner({
   const subtitleNode = $("today-plan-subtitle"), statusNode = $("today-plan-status");
   const errorNode = $("today-plan-error"), content = $("today-plan-content");
   const caresStrip = $("today-plan-cares-strip"), staleNode = $("today-plan-stale"), memoryNode = $("today-plan-memory");
-  const warningsNode = $("today-plan-warnings"), urgentBox = $("today-plan-urgent"), urgentList = $("today-plan-urgent-list");
-  const urgentNote = $("today-plan-urgent-note"), summaryNode = $("today-plan-summary");
-  const candidatesNode = $("today-plan-candidates"), emptyNode = $("today-plan-empty");
+  const warningsNode = $("today-plan-warnings"), urgentNote = $("today-plan-urgent-note"), summaryNode = $("today-plan-summary");
+  const tabsNode = $("today-plan-tabs"), tabTitle = $("today-plan-tab-title"), planPanel = $("today-plan-tab-panel");
+  const listNode = $("today-plan-list"), morePanel = $("today-plan-more"), emptyNode = $("today-plan-empty");
+  const readsNode = $("today-plan-reads"), footerSummary = $("today-plan-footer-summary");
   const beyondSection = $("today-plan-beyond"), beyondList = $("today-plan-beyond-list");
   const decisionsSection = $("today-plan-decisions"), decisionsList = $("today-plan-decisions-list");
   const conflictNode = $("today-plan-conflict"), promptDetails = $("today-plan-prompt-details"), promptPre = $("today-plan-prompt");
@@ -217,6 +258,7 @@ export function createTodayPlanner({
   let loading = false, busy = false, applying = false;
   let errorMessage = "", errorCode = "", conflict = null, needsReplace = false, replaceRelated = false;
   let promptText = "", promptError = "";
+  let activeTab = "";
 
   function renderBadge() {
     const view = planBadgeView(scan);
@@ -269,24 +311,45 @@ export function createTodayPlanner({
       render();
       focusSelectedCheckbox(entry.key);
     });
-    const tags = [
-      el("strong", {}, [entry.item.title]),
-      el("span", { class: "plan-tag project" }, [entry.item.project_name || entry.item.project_id || "Project"]),
-      el("span", { class: `plan-tag ${entry.priorityTone}` }, [entry.priorityLabel]),
-      el("span", { class: "plan-tag" }, [entry.statusLabel]),
-      entry.dueLabel ? el("span", { class: "plan-tag" }, [entry.dueLabel]) : null,
-      entry.isSubtask ? el("span", { class: "plan-tag subtask" }, ["Subtask"]) : null,
-      entry.kind === "urgent" ? el("span", { class: "plan-tag urgent" }, [entry.item.evidence]) : null,
+    const meta = [
+      el("span", { class: "plan-project" }, [entry.item.project_name || entry.item.project_id || "Project"]),
+      el("span", { class: `plan-pri ${entry.priorityTone}` }, [entry.priorityLabel]),
+      ...entry.chips.map((chip) => el("span", { class: `plan-chip ${chip.cls}` }, [chip.text])),
+      el("span", { class: `plan-source ${entry.sourceClass}` }, [entry.sourceCompact]),
     ];
-    return el("label", { class: `plan-card ${entry.priorityClass}${entry.off ? " is-off" : ""}` }, [
+    return el("label", { class: `plan-card ${entry.priorityClass}${entry.off ? " is-off" : ""}`, title: entry.item.reason || entry.item.title || "" }, [
       checkbox,
       el("div", { class: "main" }, [
-        el("div", { class: "plan-top" }, tags),
-        el("p", { class: "reason" }, [entry.item.reason || ""]),
-        el("span", { class: `plan-source ${entry.sourceClass}` }, [entry.sourceText]),
+        el("div", { class: "plan-row" }, [
+          el("span", { class: "plan-title" }, [entry.item.title]),
+          el("span", { class: "alloc", title: "Suggested hours" }, [entry.allocLabel]),
+        ]),
+        el("div", { class: "plan-meta" }, meta),
       ]),
-      el("div", { class: "alloc" }, [el("b", {}, [entry.allocLabel]), "suggested"]),
     ]);
+  }
+
+  function renderTabs(view) {
+    if (!tabsNode) return;
+    const categories = view?.tabs || [];
+    const categoryIds = categories.map((category) => category.id);
+    if (activeTab !== "more" && !categoryIds.includes(activeTab)) activeTab = categoryIds[0] || "more";
+    const buttons = categories.map((category) => {
+      const active = activeTab === category.id;
+      const button = el("button", {
+        type: "button", class: `plan-tab${active ? " is-active" : ""}`, role: "tab",
+        "aria-selected": String(active), "data-plan-tab": category.id,
+      }, [category.label, el("span", { class: "plan-tab-count" }, [String(category.entries.length)])]);
+      button.addEventListener("click", () => { activeTab = category.id; render(); });
+      return button;
+    });
+    const moreButton = el("button", {
+      type: "button", class: `plan-tab plan-tab-more${activeTab === "more" ? " is-active" : ""}`, role: "tab",
+      "aria-selected": String(activeTab === "more"), "data-plan-tab": "more",
+    }, ["More"]);
+    moreButton.addEventListener("click", () => { activeTab = "more"; render(); });
+    buttons.push(moreButton);
+    tabsNode.replaceChildren(...buttons);
   }
 
   function renderCaresStrip(view) {
@@ -301,11 +364,7 @@ export function createTodayPlanner({
     if (view.cares.present) {
       head.append(el("span", { class: `fs-meta${view.cares.stale ? " warn" : ""}` }, [view.cares.metaLabel]));
       head.append(editButton);
-      caresStrip.append(head, el("p", { class: "fs-raw" }, [view.cares.text]));
-      caresStrip.append(el("p", { class: "fs-read" }, [
-        el("b", {}, ["AI reads"]),
-        ` · ${view.reads || "No short reads returned."}`,
-      ]));
+      caresStrip.append(head, el("p", { class: "fs-raw", title: view.cares.text }, [view.cares.text]));
     } else {
       head.append(editButton);
       caresStrip.append(head, el("p", { class: "fs-empty" }, ["No cares yet. Planning from board signals, history and dependencies only."]));
@@ -352,19 +411,31 @@ export function createTodayPlanner({
       return;
     }
     renderCaresStrip(view);
+    renderTabs(view);
+    const activeCategory = (view.tabs || []).find((category) => category.id === activeTab) || null;
+    const showingMore = activeTab === "more" || !activeCategory;
+    if (planPanel) planPanel.hidden = showingMore;
+    if (morePanel) morePanel.hidden = !showingMore;
     staleNode.textContent = view.staleText;
     staleNode.hidden = !view.staleText;
     memoryNode.textContent = view.memoryNote;
+    if (readsNode) readsNode.textContent = view.reads ? `AI reads · ${view.reads}` : "AI reads · No short reads returned.";
     warningsNode.textContent = view.warnings.join(" ");
     warningsNode.hidden = !view.warnings.length;
-    urgentBox.hidden = view.urgent.length === 0;
-    urgentList.replaceChildren(...view.urgent.map(planCard));
+    if (tabTitle) tabTitle.textContent = showingMore ? "Details" : activeCategory.label;
     urgentNote.textContent = view.urgentReminder;
-    urgentNote.hidden = !view.urgentReminder;
+    urgentNote.hidden = !view.urgentReminder || showingMore;
     summaryNode.textContent = view.summaryText;
     summaryNode.classList.toggle("is-over", view.over);
-    candidatesNode.replaceChildren(...view.candidates.map(planCard));
-    emptyNode.hidden = !view.empty;
+    if (footerSummary) {
+      footerSummary.textContent = view.summaryText;
+      footerSummary.classList.toggle("is-over", view.over);
+    }
+    if (listNode) {
+      listNode.className = showingMore ? "plan-grid" : `plan-grid${activeCategory.single ? " single" : ""}`;
+      listNode.replaceChildren(...(showingMore ? [] : activeCategory.entries.map(planCard)));
+    }
+    emptyNode.hidden = !view.empty || showingMore;
     beyondSection.hidden = view.beyond.length === 0;
     beyondList.replaceChildren(...view.beyond.map((item) => el("p", {}, [
       el("b", {}, [item.kind === "milestone" ? `Milestone “${item.title}”` : `“${item.title}”`]),
@@ -396,6 +467,7 @@ export function createTodayPlanner({
     lastPayload = null;
     loading = false; busy = false; applying = false;
     errorMessage = ""; errorCode = ""; conflict = null; needsReplace = false; replaceRelated = false;
+    activeTab = "";
     resetPrompt();
   }
 

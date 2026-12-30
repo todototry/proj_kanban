@@ -688,7 +688,10 @@ document.addEventListener("keydown", (event) => {
   filterExpanded = false; filterOverflowExpanded = false; render(); $(anchorId)?.focus();
 });
 window.addEventListener("resize", renderFilterPanels);
-document.addEventListener("scroll", renderFilterPanels, true);
+document.addEventListener("scroll", (event) => {
+  if (event.target?.closest?.("dialog")) return;
+  renderFilterPanels();
+}, true);
 function renderActiveFilters(current) {
   const chips = [];
   for (const [key, collection] of [["stakeholder", "stakeholders"], ["scene", "scenes"]]) {

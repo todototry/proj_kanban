@@ -290,6 +290,74 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
         response = today_planner.build_plan_response({"reads": {}, "candidates": [], "decisions": []}, prepared, "rid")
         self.assertTrue(any(item["kind"] == "milestone" and item["title"] == "Release gate" for item in response["beyond"]))
 
+    async def test_prompt_includes_all_eligible_candidates_and_tells_ai_to_prioritize_cares(self):
+        fixed_now = datetime.fromisoformat("2026-01-10T10:00:00+08:00")
+        tasks = [
+            {"id": "care-a", "title": "整理影子验证报告", "description": "输出报告", "status": "defining",
+             "priority": 3, "updated_at": iso(1), "checks": {}},
+            {"id": "care-b", "title": "推进权限申请", "status": "defining", "priority": 3,
+             "updated_at": iso(1), "checks": {}},
+        ]
+        tasks += [
+            {"id": f"filler-{index}", "title": f"Unrelated note {index}", "status": "defining",
+             "priority": 3, "updated_at": iso(1), "checks": {}}
+            for index in range(45)
+        ]
+        data = {
+            "settings": {**main.DEFAULT_SETTINGS, "daily_bandwidth": 6.0},
+            "cares": {"text": "把影子验证的报告尽快整理完，权限申请拖太久", "updated_at": iso(1)},
+            "projects": [{
+                "id": "p1", "name": "CPS", "milestones": [],
+                "plate": {"closed": False, "entries": [], "reviews": []}, "tasks": tasks,
+            }],
+        }
+        prepared = today_planner.build_plan_prompt(data, now=fixed_now)
+        candidate_ids = [item["task_id"] for item in prepared["payload"]["candidates"]]
+        self.assertEqual(len(candidate_ids), len(tasks))
+        self.assertIn("care-a", candidate_ids)
+        self.assertIn("care-b", candidate_ids)
+        self.assertIn(data["cares"]["text"], prepared["user_prompt"])
+        self.assertIn("highest-priority", prepared["system_prompt"])
+        self.assertIn("(1) cares-related tasks", prepared["system_prompt"])
+        self.assertIn("(2) High/Very high priority", prepared["system_prompt"])
+        self.assertIn("urgently needing the user's push", prepared["system_prompt"])
+        for item in prepared["payload"]["candidates"]:
+            self.assertNotIn("cares_matches", item)
+        # The model decides priority and order; the server must not backfill or reorder it.
+        model_value = {
+            "reads": {}, "decisions": [],
+            "candidates": [
+                {"task_id": "care-b", "hours": 1, "reason": "Matches the cares note about permissions.",
+                 "source": {"type": "cares_match", "quote": "权限申请"}},
+                {"task_id": "filler-10", "hours": 1, "reason": "Board signal."},
+            ],
+        }
+        response = today_planner.build_plan_response(model_value, prepared, "req-ai-priority")
+        self.assertEqual([item["task_id"] for item in response["candidates"]], ["care-b", "filler-10"])
+        self.assertEqual(response["candidates"][0]["source"], {"type": "cares_match", "quote": "权限申请"})
+        self.assertEqual(response["candidates"][1]["source"]["type"], "board_signal")
+
+    async def test_prompt_trims_candidates_to_fit_the_byte_budget(self):
+        fixed_now = datetime.fromisoformat("2026-01-10T10:00:00+08:00")
+        tasks = [
+            {"id": f"long-{index}", "title": f"Long task {index} " + "x" * 150,
+             "description": "y" * 240, "status": "defining", "priority": 2,
+             "updated_at": iso(1), "checks": {"scope": "z" * 120}}
+            for index in range(150)
+        ]
+        data = {
+            "settings": {**main.DEFAULT_SETTINGS, "daily_bandwidth": 6.0},
+            "projects": [{
+                "id": "p1", "name": "Large", "milestones": [],
+                "plate": {"closed": False, "entries": [], "reviews": []}, "tasks": tasks,
+            }],
+        }
+        prepared = today_planner.build_plan_prompt(data, now=fixed_now)
+        self.assertLessEqual(len(prepared["user_prompt"].encode("utf-8")), today_planner.MAX_PROMPT_BYTES)
+        self.assertGreater(len(prepared["payload"]["candidates"]), 0)
+        self.assertLess(len(prepared["payload"]["candidates"]), len(tasks))
+        self.assertTrue(any("omitted from the bounded AI context" in warning for warning in prepared["warnings"]))
+
     async def test_scan_route_is_read_only_even_before_cares_migration(self):
         data = board()
         data.pop("cares", None)
@@ -381,6 +449,92 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["cares"]["present"], True)
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
         self.assertFalse(main.BACKUP_DIR.exists())
+
+    async def test_plan_route_retries_once_when_model_returns_wrong_plan_schema(self):
+        data = board()
+        data["cares"] = {"text": "keep going", "updated_at": "2026-01-09T09:00:00+08:00"}
+        self.write(data)
+        before = main.DATA_PATH.read_bytes()
+        results = [
+            {"cares": ["ship"], "worries": [], "hopes": [], "open_questions": []},
+            {
+                "reads": {"cares": ["ship"], "worries": [], "hopes": [], "open_questions": []},
+                "candidates": [{"task_id": "low-note", "hours": 1, "reason": "Cares match.", "source": {"type": "cares_match", "quote": "keep going"}}],
+                "decisions": [],
+            },
+        ]
+        class RetryLlm(FakeLlm):
+            def __init__(self):
+                super().__init__()
+                self.results = list(results)
+            async def complete_json_text(self, profile, system_prompt, user_prompt, *, timeout):
+                self.calls.append({"profile": copy.deepcopy(profile), "system": system_prompt, "user": user_prompt, "timeout": timeout})
+                return copy.deepcopy(self.results.pop(0))
+        llm = RetryLlm()
+        main.AI_SERVICE = task_enrichment.EnrichmentService(client=llm)
+        async with self.client() as client:
+            response = await client.post("/api/ai/today-plan", json={"schema_version": 1, "request_id": "retry-1"})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["request_id"], "retry-1")
+        self.assertEqual([item["task_id"] for item in body["candidates"]], ["low-note"])
+        self.assertEqual(len(llm.calls), 2)
+        self.assertIn("IMPORTANT: Your previous answer did not match the Today plan schema", llm.calls[1]["user"])
+        self.assertIn("\"candidates\" MUST be a JSON array", llm.calls[1]["user"])
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        self.assertFalse(main.BACKUP_DIR.exists())
+
+    async def test_plan_route_retries_once_when_cares_note_has_no_cares_match_candidate(self):
+        data = board()
+        data["cares"] = {"text": "quiet follow-up", "updated_at": "2026-01-09T09:00:00+08:00"}
+        self.write(data)
+        before = main.DATA_PATH.read_bytes()
+        results = [
+            {"reads": {"cares": ["quiet"]}, "candidates": [
+                {"task_id": "low-note", "hours": 1, "reason": "Stale card."},
+            ], "decisions": []},
+            {"reads": {"cares": ["quiet"]}, "candidates": [
+                {"task_id": "low-note", "hours": 1, "reason": "Matches quiet follow-up.",
+                 "source": {"type": "cares_match", "quote": "quiet"}},
+            ], "decisions": []},
+        ]
+        class CaresRetryLlm(FakeLlm):
+            def __init__(self):
+                super().__init__()
+                self.results = list(results)
+            async def complete_json_text(self, profile, system_prompt, user_prompt, *, timeout):
+                self.calls.append({"profile": copy.deepcopy(profile), "system": system_prompt, "user": user_prompt, "timeout": timeout})
+                return copy.deepcopy(self.results.pop(0))
+        llm = CaresRetryLlm()
+        main.AI_SERVICE = task_enrichment.EnrichmentService(client=llm)
+        async with self.client() as client:
+            response = await client.post("/api/ai/today-plan", json={"schema_version": 1, "request_id": "cares-retry-1"})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["candidates"][0]["source"], {"type": "cares_match", "quote": "quiet"})
+        self.assertEqual(len(llm.calls), 2)
+        self.assertIn("contained no cares_match source", llm.calls[1]["user"])
+        self.assertEqual(main.DATA_PATH.read_bytes(), before)
+        self.assertFalse(main.BACKUP_DIR.exists())
+
+    async def test_plan_response_accepts_harmless_envelope_variations(self):
+        data = board()
+        data["cares"] = {"text": "keep going", "updated_at": "2026-01-09T09:00:00+08:00"}
+        prepared = today_planner.build_plan_prompt(data, now=datetime.fromisoformat("2026-01-10T10:00:00+08:00"))
+        candidate = {"task_id": "low-note", "hours": 1, "reason": "Cares match.", "source": {"type": "cares_match", "quote": "keep going"}}
+        nested = today_planner.build_plan_response(
+            {"today_plan": {"reads": {"cares": ["ship"]}, "candidates": [candidate], "decisions": []}}, prepared, "nested"
+        )
+        self.assertEqual([item["task_id"] for item in nested["candidates"]], ["low-note"])
+        mapped = today_planner.build_plan_response(
+            {"reads": {"cares": []}, "candidates": {"low-note": candidate}, "decisions": []}, prepared, "mapped"
+        )
+        self.assertEqual([item["task_id"] for item in mapped["candidates"]], ["low-note"])
+        flat = today_planner.build_plan_response(
+            {"cares": ["ship"], "worries": [], "hopes": [], "open_questions": [], "candidates": [candidate], "decisions": []},
+            prepared, "flat",
+        )
+        self.assertEqual(flat["reads"]["cares"], ["ship"])
 
     async def test_plan_route_failure_categories_and_stale_cares(self):
         data = board()

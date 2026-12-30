@@ -298,23 +298,25 @@
         <div id="today-plan-content">
           <section id="today-plan-cares-strip" class="cares-strip"></section>
           <p id="today-plan-stale" class="stale-banner" hidden></p>
-          <p id="today-plan-memory" class="field-hint today-plan-memory"></p>
-          <p id="today-plan-warnings" class="field-hint today-plan-warnings" hidden></p>
-          <section id="today-plan-urgent" class="urgent-box" hidden>
-            <div class="urgent-head"><span class="eyebrow">Urgent · not in your cares</span><span class="why">detected from the whole board · never suppressed</span></div>
-            <div id="today-plan-urgent-list" class="plan-list"></div>
+          <div id="today-plan-tabs" class="plan-tabs" role="tablist" aria-label="Today plan categories"></div>
+          <section id="today-plan-tab-panel" class="plan-tab-panel" role="tabpanel">
+            <div class="section-head"><span id="today-plan-tab-title" class="eyebrow"></span><span id="today-plan-summary" class="sum"></span></div>
             <p id="today-plan-urgent-note" class="urgent-note" role="alert" hidden></p>
+            <div id="today-plan-list" class="plan-list"></div>
+            <div id="today-plan-empty" class="callout" hidden><p>No Today candidates suggested right now.</p></div>
           </section>
-          <div class="section-head"><span class="eyebrow">Today candidates</span><span id="today-plan-summary" class="sum"></span></div>
-          <div id="today-plan-candidates" class="plan-list"></div>
-          <div id="today-plan-empty" class="callout" hidden><p>No Today candidates suggested right now.</p></div>
-          <section id="today-plan-beyond" class="callout" hidden><div class="ctitle">Beyond your cares</div><div id="today-plan-beyond-list"></div></section>
-          <section id="today-plan-decisions" class="callout decision" hidden><div class="ctitle">Decision needed</div><div id="today-plan-decisions-list"></div></section>
+          <section id="today-plan-more" class="plan-tab-panel" role="tabpanel" hidden>
+            <section id="today-plan-decisions" class="callout decision" hidden><div class="ctitle">Decision needed</div><div id="today-plan-decisions-list"></div></section>
+            <section id="today-plan-beyond" class="callout" hidden><div class="ctitle">Beyond your cares</div><div id="today-plan-beyond-list"></div></section>
+            <p id="today-plan-reads" class="field-hint today-plan-memory"></p>
+            <p id="today-plan-memory" class="field-hint today-plan-memory"></p>
+            <p id="today-plan-warnings" class="field-hint today-plan-warnings" hidden></p>
+            <details id="today-plan-prompt-details" class="view-prompt"><summary>View prompt</summary><pre id="today-plan-prompt"></pre></details>
+          </section>
           <div id="today-plan-conflict" class="today-plan-conflict" hidden></div>
-          <details id="today-plan-prompt-details" class="view-prompt"><summary>View prompt</summary><pre id="today-plan-prompt"></pre></details>
         </div>
       </div>
-      <footer class="dialog-actions today-plan-actions"><span class="foot-note">Suggestions only — nothing changes until you add them. Each project's Today rules, parent/child conflicts and shared bandwidth still apply.</span><button id="today-plan-cancel" class="button secondary" type="button">Cancel</button><button id="today-plan-add" class="button primary" type="button" disabled>Add to Today</button></footer>
+      <footer class="dialog-actions today-plan-actions"><span id="today-plan-footer-summary" class="selection"></span><button id="today-plan-cancel" class="button secondary" type="button">Cancel</button><button id="today-plan-add" class="button primary" type="button" disabled>Add to Today</button></footer>
     </div>
   </dialog>
 

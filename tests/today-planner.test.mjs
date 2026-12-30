@@ -7,13 +7,14 @@ import { caresEntryView, caresState, createCaresEditor, readsSummary, caresHisto
 import {
   planBadgeView, planMemoryNote, staleBannerText, defaultCheckedKeys,
   buildPlanView, buildApplyItems, applyPlanSelection, sourceLabel, urgentReminder, formatSuggestedHours,
+  groupPlanEntries, planCategory, PLAN_CATEGORIES,
 } from "../static/js/today-planner.mjs";
 
 const now = new Date("2026-01-10T10:00:00+08:00");
 const plan = {
   schema_version: 2,
   request_id: "req-1",
-  prompt_version: "today-plan-v2",
+  prompt_version: "today-plan-v6",
   state_revision: "rev1",
   cares: { present: true, text: "想把影子验证跑通，但权限申请拖太久", updated_at: "2026-01-09T09:00:00+08:00", stale: false, stale_days: 1 },
   board: { projects: 3, open_tasks: 27, subtasks: 9, today_used: 1.0, daily_bandwidth: 6.0, remaining: 5.0, missing_hours: 0, today_entries: [] },
@@ -108,7 +109,7 @@ test("plan badge is derived from deterministic urgent count, not focus or model"
 test("plan dialog view model renders cares strip, urgent, candidates, beyond, decisions and memory basis", () => {
   const checked = new Set(defaultCheckedKeys(plan));
   const view = buildPlanView(plan, checked);
-  assert.match(view.subtitle, /3 projects · 27 open tasks \(9 subtasks\) · 1\.0h already in Today · 5\.0h free of 6h shared bandwidth/);
+  assert.match(view.subtitle, /3 projects · 27 open \(9 subtasks\) · 1\.0h in Today · 5\.0h free \/ 6h/);
   assert.equal(view.cares.present, true);
   assert.equal(view.cares.text, plan.cares.text);
   assert.match(view.reads, /cares: ship shadow validation/);
@@ -138,6 +139,34 @@ test("plan dialog view model renders cares strip, urgent, candidates, beyond, de
   assert.equal(under.addLabel, "Add 2 to Today");
   assert.match(under.urgentReminder, /1 urgent board signal left out of today's plan/);
   assert.match(under.urgentReminder, /Reply to platform/);
+});
+
+test("plan tabs order categories as cares, high priority, needs push, then other", () => {
+  assert.deepEqual(PLAN_CATEGORIES.map((category) => category.id), ["cares", "high", "push", "other"]);
+  const entries = [
+    { key: "candidate:a", kind: "candidate", item: { task_id: "a", source: { type: "cares_match", quote: "x" }, priority: 0, status: "blocked" } },
+    { key: "candidate:b", kind: "candidate", item: { task_id: "b", source: { type: "board_signal", evidence: "Blocked 2d" }, priority: 1, status: "blocked" } },
+    { key: "urgent:c", kind: "urgent", item: { task_id: "c", source: { type: "board_signal", evidence: "Overdue 2d" }, priority: 2, status: "defining", deadline: "2026-01-01" } },
+    { key: "candidate:d", kind: "candidate", item: { task_id: "d", source: { type: "board_signal", evidence: "Blocked 3d" }, priority: 2, status: "blocked" } },
+    { key: "candidate:e", kind: "candidate", item: { task_id: "e", source: { type: "board_signal", evidence: "Waiting acceptance 4d" }, priority: 3, status: "delivering" } },
+    { key: "candidate:f", kind: "candidate", item: { task_id: "f", source: { type: "board_signal", evidence: "Status defining" }, priority: 3, status: "defining" } },
+  ];
+  assert.equal(planCategory(entries[0], "2026-01-10"), "cares");
+  assert.equal(planCategory(entries[1], "2026-01-10"), "high");
+  assert.equal(planCategory(entries[2], "2026-01-10"), "push");
+  const tabs = groupPlanEntries(entries, "2026-01-10");
+  assert.deepEqual(tabs.map((tab) => tab.id), ["cares", "high", "push", "other"]);
+  assert.deepEqual(tabs.map((tab) => tab.entries.map((entry) => entry.item.task_id)), [["a"], ["b"], ["c", "d", "e"], ["f"]]);
+  assert.equal(tabs[0].single, true);
+  assert.equal(tabs[1].single, false);
+
+  const view = buildPlanView(plan, new Set(defaultCheckedKeys(plan)));
+  assert.deepEqual(view.tabs.map((tab) => tab.id), ["cares", "high", "other"]);
+  assert.deepEqual(view.tabs[0].entries.map((entry) => entry.item.task_id), ["c1"]);
+  assert.equal(view.tabs[0].single, true);
+  assert.equal(view.tabs[0].entries[0].sourceCompact, "Cares · “影子验证”");
+  assert.deepEqual(view.tabs[0].entries[0].chips, [{ text: "Blocked", cls: "blocked" }, { text: "At Risk", cls: "overdue" }]);
+  assert.equal(view.urgent[0].sourceCompact, "Waiting acceptance 4d");
 });
 
 test("empty cares still plans from board signals and explains the basis without requiring fields", () => {

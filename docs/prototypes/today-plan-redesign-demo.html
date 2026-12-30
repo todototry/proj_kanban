@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Today plan UI demo</title>
+<style>
+  :root {
+    color-scheme: light;
+    --canvas: #f4f5f0;
+    --surface: #ffffff;
+    --text: #343630;
+    --muted: #6d7267;
+    --faint: #8a8f83;
+    --line: #e5e6df;
+    --soft: #f2f4ed;
+    --accent: #52705b;
+    --accent-dark: #3d5946;
+    --accent-soft: #eaf1e9;
+    --warn: #8e5b20;
+    --warn-soft: #fcf2e4;
+    --warn-line: #e6d4b0;
+    --danger: #a44e43;
+    --p0: #be435a;
+    --p1: #cc8531;
+    --p2: #4e83bd;
+    --p3: #92999c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body { background: radial-gradient(circle at 20% 0%, #eef1e8 0, var(--canvas) 45%, #eceee7 100%); color: var(--text); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif; padding: 26px 16px 40px; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #789885; outline-offset: 2px; }
+
+  .demo-shell { max-width: 860px; margin: 0 auto; }
+  .demo-hint { display: flex; justify-content: space-between; gap: 12px; margin: 0 2px 8px; color: var(--faint); font-size: 11px; }
+  .demo-hint code { font: 10.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+
+  .dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 80px #34363022; overflow: hidden; max-height: calc(100vh - 100px); display: flex; flex-direction: column; }
+  .dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 15px 20px 10px; flex: none; }
+  .dialog-header h2 { margin: 0 0 2px; font-size: 17px; letter-spacing: -.02em; }
+  .dialog-header p { margin: 0; color: var(--muted); font-size: 11px; }
+  .icon-btn { width: 28px; height: 28px; border-radius: 7px; color: var(--muted); font-size: 18px; line-height: 1; }
+  .icon-btn:hover { background: var(--soft); color: var(--text); }
+
+  .body { display: flex; flex-direction: column; gap: 9px; padding: 0 20px 10px; overflow-y: auto; min-height: 0; scrollbar-gutter: stable; flex: 1 1 auto; }
+  .body > * { flex: none; }
+
+  .cares-strip { display: flex; align-items: center; gap: 10px; border: 1px solid #cfe0cd; background: var(--accent-soft); border-radius: 9px; padding: 7px 10px; }
+  .cares-strip .copy { flex: 1; min-width: 0; }
+  .cares-strip .eyebrow { display: block; margin-bottom: 1px; color: var(--accent-dark); font-size: 9.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+  .cares-strip .text { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cares-strip .meta { flex: none; color: var(--faint); font-size: 10px; }
+  .link-btn { flex: none; color: var(--accent-dark); font-size: 10.5px; text-decoration: underline; text-underline-offset: 2px; padding: 2px 0; }
+
+  .tabs { display: flex; align-items: center; gap: 3px; overflow-x: auto; border-bottom: 1px solid var(--line); padding-bottom: 5px; scrollbar-width: thin; }
+  .tab { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 7px; border: 1px solid transparent; color: var(--muted); font-size: 11px; font-weight: 500; white-space: nowrap; }
+  .tab:hover { background: var(--soft); color: var(--text); }
+  .tab.is-active { background: var(--accent-soft); border-color: #d4e2ce; color: var(--accent-dark); font-weight: 650; }
+  .tab .count { min-width: 17px; padding: 0 4px; border-radius: 5px; background: #e9ebe4; color: var(--muted); font-size: 10px; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
+  .tab.is-active .count { background: #fff; color: var(--accent-dark); }
+  .tab.more { margin-left: auto; color: var(--faint); }
+
+  .panel { display: flex; flex-direction: column; gap: 8px; }
+  .panel[hidden] { display: none !important; }
+  .panel-head { display: flex; align-items: baseline; gap: 8px; }
+  .panel-head .title { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .panel-head .hint { color: var(--faint); font-size: 10.5px; }
+  .panel-head .sum { margin-left: auto; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+  .panel-head .sum.over { color: var(--danger); font-weight: 600; }
+
+  .task-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .task-grid.single { grid-template-columns: 1fr; }
+  .task-card { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 9px; border: 1px solid var(--line); border-left: 3px solid var(--priority, var(--p2)); border-radius: 8px; background: var(--surface); cursor: pointer; transition: background .12s, border-color .12s, opacity .12s; }
+  .task-card:hover { background: #fbfcf8; border-color: #ccd5c7; border-left-color: var(--priority, var(--p2)); }
+  .task-card.p0 { --priority: var(--p0); }
+  .task-card.p1 { --priority: var(--p1); }
+  .task-card.p2 { --priority: var(--p2); }
+  .task-card.p3 { --priority: var(--p3); }
+  .task-card.is-off { opacity: .58; background: #fafbf8; }
+  .task-card input { appearance: none; -webkit-appearance: none; width: 16px; height: 16px; margin: 0; flex: none; display: grid; place-content: center; border: 1.5px solid #c2c9bb; border-radius: 5px; background: #fff; cursor: pointer; }
+  .task-card input::after { content: ""; width: 8px; height: 4.5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: rotate(-45deg) translateY(-1px); opacity: 0; }
+  .task-card input:checked { background: var(--accent); border-color: var(--accent); }
+  .task-card input:checked::after { opacity: 1; }
+  .task-card .main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .task-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .task-title { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 550; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .task-hours { flex: none; color: var(--muted); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .task-meta { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--faint); font-size: 10px; white-space: nowrap; overflow: hidden; }
+  .task-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+  .task-meta .project { color: var(--muted); }
+  .task-meta .pri { color: var(--warn); }
+  .task-meta .chip { flex: none; padding: 1px 5px; border-radius: 4px; font-size: 9.5px; line-height: 1.35; border: 1px solid transparent; }
+  .chip.cares { background: var(--accent-soft); color: var(--accent-dark); border-color: #d4e2ce; }
+  .chip.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+  .chip.blocked { background: #fbeee9; color: #93493a; border-color: #efd3c7; }
+  .chip.delivering { background: #eef4ec; color: #48664f; border-color: #d3e1cf; }
+  .chip.overdue { background: #fcebea; color: #a44e43; border-color: #efcfcb; }
+
+  .more-panel { display: flex; flex-direction: column; gap: 9px; }
+  .note-card { border: 1px solid var(--line); border-left: 3px solid #b9c3ae; border-radius: 8px; background: #fafbf8; padding: 8px 10px; }
+  .note-card.decision { border-left-color: #b59a60; }
+  .note-card .eyebrow { display: block; margin-bottom: 3px; color: var(--muted); font-size: 9.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+  .note-card p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+  .note-card p + p { margin-top: 3px; }
+  .note-card b { color: var(--text); font-weight: 600; }
+  .prompt-details { border: 1px solid var(--line); border-radius: 8px; background: #fafbf8; }
+  .prompt-details summary { padding: 6px 9px; color: var(--muted); font-size: 11px; cursor: pointer; }
+  .prompt-details pre { margin: 0; padding: 0 9px 8px; max-height: 110px; overflow: auto; color: var(--muted); font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+
+  .dialog-footer { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 20px 12px; border-top: 1px solid var(--line); background: #fff; }
+  .selection { flex: 1; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .selection.over { color: var(--danger); font-weight: 600; }
+  .button { display: inline-flex; align-items: center; justify-content: center; min-height: 31px; padding: 5px 11px; border-radius: 8px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .button.secondary { background: var(--surface); border: 1px solid var(--line); color: var(--muted); }
+  .button.secondary:hover { background: var(--soft); color: var(--text); }
+  .button.primary { background: var(--accent); color: #fff; box-shadow: 0 2px 5px #3d594620; }
+  .button.primary:hover { background: var(--accent-dark); }
+  .button:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+
+  .urgent-note { margin: 0; color: #93493a; font-size: 10.5px; line-height: 1.45; }
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #343630; color: #fff; padding: 8px 14px; border-radius: 9px; font-size: 12px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 680px) {
+    body { padding: 10px 8px 24px; }
+    .dialog { max-height: calc(100vh - 40px); border-radius: 14px; }
+    .dialog-header, .dialog-footer { padding-left: 14px; padding-right: 14px; }
+    .body { padding: 0 14px 9px; }
+    .task-grid { grid-template-columns: 1fr; }
+    .cares-strip .meta { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="demo-shell">
+  <div class="demo-hint">
+    <span>Demo · 点击卡片或 checkbox 选择 · 点击 tab 切换分类</span>
+    <code>docs/prototypes/today-plan-redesign-demo.html</code>
+  </div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="demo-title">
+    <header class="dialog-header">
+      <div>
+        <h2 id="demo-title">Today plan · all projects</h2>
+        <p>3 projects · 58 open · 1.0h in Today · 5.0h free / 6h</p>
+      </div>
+      <button class="icon-btn" type="button" aria-label="Close" onclick="toast('演示页面：Close')">×</button>
+    </header>
+
+    <div class="body">
+      <section class="cares-strip" aria-label="Your cares">
+        <div class="copy">
+          <span class="eyebrow">Your cares · all projects</span>
+          <span class="text">KPI 相关, nicky email complaint, cps deployment</span>
+        </div>
+        <span class="meta">Updated just now</span>
+        <button class="link-btn" type="button" onclick="toast('演示页面：Edit cares')">Edit</button>
+      </section>
+
+      <nav class="tabs" id="tabs" role="tablist" aria-label="Plan categories"></nav>
+
+      <section class="panel" id="panel" role="tabpanel"></section>
+    </div>
+
+    <footer class="dialog-footer">
+      <span class="selection" id="selection"></span>
+      <button class="button secondary" type="button" onclick="toast('演示页面：Cancel')">Cancel</button>
+      <button class="button primary" id="add-btn" type="button" onclick="toast('演示页面：Add ' + selected().length + ' to Today')"></button>
+    </footer>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const FREE_HOURS = 5;
+let activeTab = "cares";
+
+const TABS = [
+  {
+    id: "cares", label: "Cares", hint: "AI matched to your cares note", single: true,
+    tasks: [
+      { id: "kpi", title: "KPI review: compile categorization results, metrics & materials", project: "CPS", priority: "Very high", p: 0, hours: 2, source: "Cares · “KPI”", quote: "KPI", checked: true },
+      { id: "email", title: "Email Complaint: base cases of CPS from David Smyth and Jessica Li", project: "CPS", priority: "Very high", p: 0, hours: 1.5, source: "Cares · “email complaint”", quote: "email complaint", chips: [{ text: "At Risk", cls: "overdue" }], checked: false },
+      { id: "deploy", title: "CPS new arch deployment", project: "CPS", priority: "Very high", p: 0, hours: 2, source: "Cares · “cps deployment”", quote: "cps deployment", chips: [{ text: "Blocked", cls: "blocked" }], checked: false },
+    ],
+  },
+  {
+    id: "high", label: "High priority", hint: "Very high / High priority · 2-column compact grid handles many tasks", single: false,
+    tasks: [
+      { id: "v5", title: "CPS retrain pipeline Model V5", project: "CPS", priority: "Very high", p: 0, hours: 2, source: "Waiting acceptance 4d", chips: [{ text: "Delivering", cls: "delivering" }], checked: true },
+      { id: "sappy", title: "CPS: sappy-lib dependency removal or service split", project: "CPS", priority: "Very high", p: 0, hours: 2, source: "High priority", checked: false },
+      { id: "me-rerank", title: "推荐系统精排模型体系梳理", project: "Me", priority: "Very high", p: 0, hours: 2, source: "High priority", chips: [{ text: "Overdue 13d", cls: "overdue" }], checked: false },
+      { id: "me-recall", title: "推荐系统召回体系梳理", project: "Me", priority: "Very high", p: 0, hours: 2, source: "High priority", chips: [{ text: "Overdue 11d", cls: "overdue" }], checked: false },
+      { id: "family", title: "亲子沟通方法", project: "Family", priority: "Very high", p: 0, hours: 0.5, source: "High priority", checked: false },
+      { id: "ui", title: "re-design the UI, more feature diff, more shap value", project: "CPS", priority: "Very high", p: 0, hours: 2, source: "High priority", chips: [{ text: "Blocked", cls: "blocked" }], checked: false },
+      { id: "teamspot", title: "prepare teamspot sharing", project: "Team", priority: "Very high", p: 0, hours: 1, source: "High priority", checked: false },
+      { id: "trace", title: "CPS trace explorer optimization", project: "CPS", priority: "High", p: 1, hours: 1.5, source: "High priority", chips: [{ text: "blocks 1 task", cls: "warn" }], checked: false },
+    ],
+  },
+  {
+    id: "push", label: "Needs push", hint: "Urgent / overdue / Blocked / waiting acceptance", single: false,
+    tasks: [
+      { id: "granite", title: "Granite-postactions: email to ask sapforme for the account", project: "CPS", priority: "Medium", p: 2, hours: 0.5, source: "Blocked 9d", chips: [{ text: "Blocked", cls: "blocked" }], checked: true },
+      { id: "rsi", title: "RSI: retrieval optimization", project: "CPS", priority: "Medium", p: 2, hours: 2, source: "Overdue 7d", chips: [{ text: "Overdue 7d", cls: "overdue" }], checked: false },
+      { id: "skill", title: "CPS: create agent skill for bad case investigation", project: "CPS", priority: "Medium", p: 2, hours: 1.5, source: "Waiting acceptance 4d", chips: [{ text: "Delivering", cls: "delivering" }], checked: false },
+      { id: "branch", title: "unverified base branch issue: streamline commits", project: "CPS", priority: "Medium", p: 2, hours: 1, source: "Waiting acceptance 9d", chips: [{ text: "Delivering", cls: "delivering" }], checked: false },
+      { id: "rollback", title: "Reply Platform team about rollback confirmation", project: "Outbreak API", priority: "High", p: 1, hours: 0.5, source: "Waiting acceptance 4d", chips: [{ text: "Delivering", cls: "delivering" }], checked: false },
+      { id: "csr", title: "Granite: clean unused user accounts in CPS", project: "CPS", priority: "Medium", p: 2, hours: 1, source: "Blocked 5d", chips: [{ text: "Blocked", cls: "blocked" }], checked: false },
+    ],
+  },
+  {
+    id: "other", label: "Other", hint: "Remaining eligible work", single: false,
+    tasks: [
+      { id: "arch", title: "Document the CPS new architecture", project: "CPS", priority: "Medium", p: 2, hours: 2, source: "Status defining", checked: false },
+      { id: "interp", title: "CPS model interpretation", project: "CPS", priority: "Medium", p: 2, hours: 1.5, source: "Status defining", checked: false },
+      { id: "simcase", title: "Idea: Sim Case Comparison > candidate analysis", project: "CPS", priority: "Medium", p: 2, hours: 1.5, source: "Status defining", checked: false },
+      { id: "retro", title: "Send retrospective meeting request to the team", project: "Team", priority: "Medium", p: 2, hours: 0.5, source: "Status defining", checked: false },
+    ],
+  },
+  { id: "more", label: "More", hiddenTasks: true },
+];
+
+const allTasks = TABS.flatMap((tab) => tab.tasks || []);
+const taskById = Object.fromEntries(allTasks.map((task) => [task.id, task]));
+
+function selected() { return allTasks.filter((task) => task.checked); }
+function escapeHtml(value) { return String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])); }
+
+function renderTabs() {
+  document.getElementById("tabs").innerHTML = TABS.map((tab) => {
+    const count = tab.tasks ? tab.tasks.length : "";
+    return `<button class="tab${tab.id === activeTab ? " is-active" : ""}${tab.id === "more" ? " more" : ""}" type="button" role="tab" aria-selected="${tab.id === activeTab}" data-tab="${tab.id}">
+      ${escapeHtml(tab.label)}${tab.tasks ? `<span class="count">${count}</span>` : ""}
+    </button>`;
+  }).join("");
+  document.querySelectorAll("#tabs [data-tab]").forEach((button) => {
+    button.addEventListener("click", () => { activeTab = button.dataset.tab; render(); });
+  });
+}
+
+function card(task) {
+  const chips = (task.chips || []).map((chip) => `<span class="chip ${chip.cls}">${escapeHtml(chip.text)}</span>`).join("");
+  const source = task.source?.startsWith("Cares") ? `<span class="chip cares">${escapeHtml(task.source)}</span>` : escapeHtml(task.source || "");
+  return `<label class="task-card p${task.p}${task.checked ? "" : " is-off"}" title="${escapeHtml(task.title)}">
+    <input type="checkbox" data-task="${task.id}" ${task.checked ? "checked" : ""} aria-label="Add ${escapeHtml(task.title)} to Today">
+    <div class="main">
+      <div class="task-row">
+        <span class="task-title">${escapeHtml(task.title)}</span>
+        <span class="task-hours">${task.hours}h</span>
+      </div>
+      <div class="task-meta">
+        <span class="project">${escapeHtml(task.project)}</span>
+        <span class="pri">${escapeHtml(task.priority)}</span>
+        ${chips}
+        ${source}
+      </div>
+    </div>
+  </label>`;
+}
+
+function renderPanel() {
+  const panel = document.getElementById("panel");
+  const selection = selected();
+  const totalHours = selection.reduce((sum, task) => sum + task.hours, 0);
+  const over = totalHours > FREE_HOURS + 1e-9;
+
+  if (activeTab === "more") {
+    panel.innerHTML = `<div class="more-panel">
+      <div class="note-card decision">
+        <span class="eyebrow">Decision needed</span>
+        <p>You mentioned <b>email complaint</b>, but the related CPS case has been in <b>Delivering</b> for 4 days with no acceptance note. Confirm with the owner?</p>
+        <p>Two KPI-related tasks are already in Today. Keep them or re-plan capacity?</p>
+      </div>
+      <div class="note-card">
+        <span class="eyebrow">Beyond your cares</span>
+        <p><b>“CPS model V5 retrain”</b> · CPS · Waiting acceptance 4d</p>
+        <p><b>Milestone “Q1 categorization review”</b> · CPS · Milestone due in 2d</p>
+      </div>
+      <div class="note-card">
+        <span class="eyebrow">AI reads</span>
+        <p>cares: KPI results, email complaint follow-up, CPS deployment readiness · worries: access delays · hopes: ship deployment</p>
+      </div>
+      <details class="prompt-details">
+        <summary>View prompt</summary>
+        <pre>System: You are the Today Planner for a local personal kanban board...
+Priority order: (1) cares-related tasks, (2) High/Very high priority, (3) urgently needs the user's push, (4) other work.
+All eligible non-urgent, non-Today tasks are included as candidates so the model decides priority from the cares note and whole-board context.</pre>
+      </details>
+    </div>`;
+  } else {
+    const tab = TABS.find((item) => item.id === activeTab);
+    const urgentNote = activeTab === "push" ? `<p class="urgent-note">1 urgent board signal left out of today's plan: “CPS trace explorer optimization”. Pick it or leave it for later.</p>` : "";
+    panel.innerHTML = `<div class="panel-head">
+        <span class="title">${escapeHtml(tab.label)}</span>
+        <span class="hint">${escapeHtml(tab.hint)}</span>
+        <span class="sum${over ? " over" : ""}">${selection.length} selected · ${totalHours.toFixed(1)} / ${FREE_HOURS.toFixed(1)}h free</span>
+      </div>
+      ${urgentNote}
+      <div class="task-grid${tab.single ? " single" : ""}">${tab.tasks.map(card).join("")}</div>`;
+    panel.querySelectorAll("input[data-task]").forEach((input) => {
+      input.addEventListener("change", () => {
+        taskById[input.dataset.task].checked = input.checked;
+        render();
+      });
+    });
+  }
+
+  const selectionNode = document.getElementById("selection");
+  selectionNode.textContent = over
+    ? `Selected ${selection.length} · ${totalHours.toFixed(1)}h — over free time by ${(totalHours - FREE_HOURS).toFixed(1)}h`
+    : `Selected ${selection.length} · ${totalHours.toFixed(1)} / ${FREE_HOURS.toFixed(1)}h free`;
+  selectionNode.classList.toggle("over", over);
+  const addButton = document.getElementById("add-btn");
+  addButton.textContent = selection.length ? `Add ${selection.length} to Today` : "Add to Today";
+  addButton.disabled = selection.length === 0 || over;
+}
+
+function render() { renderTabs(); renderPanel(); }
+
+let toastTimer = null;
+function toast(message) {
+  const node = document.getElementById("toast");
+  node.textContent = message;
+  node.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.classList.remove("show"), 1600);
+}
+
+render();
+</script>
+</body>
+</html>

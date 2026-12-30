@@ -17,7 +17,7 @@ Neither feature changes workflow transitions, task status, priority, Attention, 
 - Pre-rename data (`focus` / `focus_history` / `focus_changed` / `Focus note` / `focus_cleared`) migrates automatically on load under the existing lock, before daily backup replacement and history publication rules: the pre-migration bytes stay in the daily backup, split event IDs/sequence are preserved, the history revision advances and `history_ref` is rewritten. Imports of old bundles are migrated the same way.
 - Notes older than 7 days are **stale**: the planner shows a gentle warning and keeps the note unchanged. Staleness never hides content or clears the note.
 
-API: `GET /api/cares` returns the normalized note; `PUT /api/cares` accepts `{ "text": "..." }` (max 8,000 characters) and returns the complete board snapshot; `GET /api/cares/history` returns the cares slice of the portable history store (equivalent to `/api/history?entity_type=cares&entity_id=global`). The Today plan response uses `schema_version: 2`, prompt `today-plan-v2`, a top-level `cares` object and `cares_match` candidate sources.
+API: `GET /api/cares` returns the normalized note; `PUT /api/cares` accepts `{ "text": "..." }` (max 8,000 characters) and returns the complete board snapshot; `GET /api/cares/history` returns the cares slice of the portable history store (equivalent to `/api/history?entity_type=cares&entity_id=global`). The Today plan response uses `schema_version: 2`, prompt `today-plan-v6`, a top-level `cares` object and `cares_match` candidate sources.
 
 ## Deterministic scan and urgent badge
 
@@ -42,7 +42,7 @@ Urgent items are tasks over the deterministic threshold that are **not already i
 
 The server deterministically scans and bounds the context before calling the model: all urgent items, deterministic board signals and a capped list of highest-signal candidate tasks (strings, checks and descriptions are length-bounded). Whole-board unbounded history is never placed in the prompt. Prompts contain no AI credentials or private endpoint config.
 
-The model returns:
+All eligible non-urgent, non-Today tasks are included in the candidate snapshot (up to the bounded context/byte budget, with any trimming reported in warnings), and the prompt tells the model to decide candidate priority and order itself: read the cares note first, compare every candidate against it semantically, treat related tasks as highest priority and include them when they exist, then rank by High/Very high priority, tasks urgently needing the user's push (overdue/deadline risk, Blocked/dependencies, urgent wording, Delivering/acceptance waits), then other work. If the model returns candidates with no `cares_match` while a cares note exists and eligible candidates exist, the server retries once with a corrective cares-recall reminder; if no candidate legitimately matches, the model may keep its plan and explain in decisions. No server-side lexical cares scoring or candidate backfill overrides the model. The model returns:
 
 - **AI reads**: short display-only extraction of cares / worries / hopes / open questions. These are not stored user fields and the Cares note is never rewritten.
 - **Today candidates**: 3–5 core suggestions when eligible tasks exist, each with real task ID, project, status/priority/due, suggested hours, grounded reason and source:
@@ -60,16 +60,17 @@ The server combines/pins results independently of the model:
 
 ### Prompt preview and dialog
 
-The **Today plan · all projects** dialog loads immediately on open with a loading state, a stable error message and **Retry**, and aborts the browser request on close/cancel; the server cancels the upstream call when the client disconnects. Its cares strip shows the raw Cares note (or an empty-state explanation), AI reads, meta/`Updated Xd ago`/stale warning and **Edit**, which closes the plan dialog and opens the Cares editor.
+The **Today plan · all projects** dialog loads immediately on open with a loading state, a stable error message and **Retry**, and aborts the browser request on close/cancel; the server cancels the upstream call when the client disconnects. Its compact cares strip shows the raw Cares note (or an empty-state explanation), meta/`Updated Xd ago`/stale warning and **Edit**, which closes the plan dialog and opens the Cares editor; AI reads live in the **More** tab.
 
-The dialog contains, in order:
+The dialog is kept compact with category tabs, in priority order:
 
-1. **Urgent · not in your cares** pinned above candidates, with deterministic evidence tags, reason, suggested hours and an explicit left-out reminder if unchecked.
-2. **Today candidates** with checkboxes, project/priority/status/due tags, reason, Cares match / Board signal source, suggested hours and the live selected-hours summary. Selecting more than the remaining shared free hours shows the overage and disables **Add N to Today**.
-3. **Beyond your cares** deterministic notices.
-4. **Decision needed**, at most two entries.
-5. A collapsed **View prompt** panel fetching `POST /api/ai/prompt-preview` with `{ "kind": "today_plan", "request": ... }`; it shows the exact system and user prompt rendered from the same read-only snapshot used for generation, without calling the model or writing state.
-6. Footer text explaining suggestions are read-only until added, with **Cancel** and **Add N to Today**.
+1. **Cares** — candidates matched to the Cares note by the AI.
+2. **High priority** — Very high / High priority work.
+3. **Needs push** — urgent board signals, overdue/deadline risk, Blocked work and Delivering/acceptance waits needing the user's push.
+4. **Other** — remaining identified work.
+5. **More** — **Decision needed** (at most two entries), **Beyond your cares**, **AI reads**, memory basis, warnings and the collapsed **View prompt** panel fetching `POST /api/ai/prompt-preview` with `{ "kind": "today_plan", "request": ... }`.
+
+Each task card is compact: custom checkbox (whole card toggles, unselected cards dim), truncated title, suggested hours and one-line meta (project, priority, status/attention chips, Cares match / Board signal source); the full AI reason is in the card tooltip. Cares uses a single-column list; High priority, Needs push and Other use a dense two-column grid on desktop and one column on narrow screens. Urgent items are always included server-side and appear in their matching category tab. The selection summary and left-out urgent reminder stay above the list; selecting more than the remaining shared free hours shows the overage and disables **Add N to Today**. Footer shows the live selection summary with **Cancel** and **Add N to Today**.
 
 ### Explicit apply rules
 
