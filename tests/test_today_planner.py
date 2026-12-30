@@ -290,6 +290,44 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
         response = today_planner.build_plan_response({"reads": {}, "candidates": [], "decisions": []}, prepared, "rid")
         self.assertTrue(any(item["kind"] == "milestone" and item["title"] == "Release gate" for item in response["beyond"]))
 
+    async def test_deterministic_cares_recall_marks_urgent_and_backfills_missing_candidates(self):
+        fixed_now = datetime.fromisoformat("2026-01-10T10:00:00+08:00")
+        data = {
+            "settings": {**main.DEFAULT_SETTINGS, "daily_bandwidth": 6.0},
+            "cares": {"text": "email complaint follow-up", "updated_at": iso(1)},
+            "projects": [{
+                "id": "p1", "name": "CPS", "milestones": [],
+                "plate": {"closed": False, "entries": [], "reviews": []},
+                "tasks": [
+                    {"id": "care-parent", "title": "Email complaint escalation", "status": "blocked",
+                     "priority": 2, "updated_at": iso(5), "checks": {"stuck": "access", "wait": "owner", "when": "2026-01-20"}},
+                    {"id": "care-child", "title": "Unrelated blocked child", "parent_id": "care-parent",
+                     "status": "blocked", "priority": 2, "updated_at": iso(5),
+                     "checks": {"stuck": "x", "wait": "y", "when": "2026-01-20"}},
+                    {"id": "care-candidate", "title": "Prepare email complaint review", "status": "defining",
+                     "priority": 3, "updated_at": iso(1), "checks": {}},
+                    {"id": "plain", "title": "Plain work", "status": "defining",
+                     "priority": 3, "updated_at": iso(1), "checks": {}},
+                ],
+            }],
+        }
+        scan = today_planner.scan_board(data, now=fixed_now)
+        urgent_by_id = {item["task_id"]: item for item in scan["urgent"]}
+        self.assertIn("care-parent", urgent_by_id)
+        self.assertNotIn("care-child", urgent_by_id)
+        self.assertIn("complaint", urgent_by_id["care-parent"]["cares_matches"])
+        prepared = today_planner.build_plan_prompt(data, now=fixed_now)
+        self.assertIn("care-candidate", {item["task_id"] for item in prepared["cares_candidates"]})
+        response = today_planner.build_plan_response({
+            "reads": {}, "decisions": [],
+            "candidates": [{"task_id": "plain", "hours": 1, "reason": "Plain work."}],
+        }, prepared, "cares-recall")
+        by_id = {item["task_id"]: item for item in response["candidates"]}
+        self.assertIn("care-candidate", by_id)
+        self.assertEqual(by_id["care-candidate"]["source"]["type"], "cares_match")
+        self.assertIn(by_id["care-candidate"]["source"]["quote"], data["cares"]["text"])
+        self.assertEqual(by_id["plain"]["source"]["type"], "board_signal")
+
     async def test_prompt_includes_all_eligible_candidates_and_tells_ai_to_prioritize_cares(self):
         fixed_now = datetime.fromisoformat("2026-01-10T10:00:00+08:00")
         tasks = [
@@ -321,9 +359,9 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("(1) cares-related tasks", prepared["system_prompt"])
         self.assertIn("(2) High/Very high priority", prepared["system_prompt"])
         self.assertIn("urgently needing the user's push", prepared["system_prompt"])
-        for item in prepared["payload"]["candidates"]:
-            self.assertNotIn("cares_matches", item)
-        # The model decides priority and order; the server must not backfill or reorder it.
+        candidate_payload = {item["task_id"]: item for item in prepared["payload"]["candidates"]}
+        self.assertIn("影子", candidate_payload["care-a"]["cares_matches"])
+        # AI picks keep their order, while deterministic cares recall appends missing care matches.
         model_value = {
             "reads": {}, "decisions": [],
             "candidates": [
@@ -333,9 +371,10 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
             ],
         }
         response = today_planner.build_plan_response(model_value, prepared, "req-ai-priority")
-        self.assertEqual([item["task_id"] for item in response["candidates"]], ["care-b", "filler-10"])
+        self.assertEqual([item["task_id"] for item in response["candidates"]], ["care-b", "filler-10", "care-a"])
         self.assertEqual(response["candidates"][0]["source"], {"type": "cares_match", "quote": "权限申请"})
         self.assertEqual(response["candidates"][1]["source"]["type"], "board_signal")
+        self.assertEqual(response["candidates"][2]["source"]["type"], "cares_match")
 
     async def test_prompt_trims_candidates_to_fit_the_byte_budget(self):
         fixed_now = datetime.fromisoformat("2026-01-10T10:00:00+08:00")

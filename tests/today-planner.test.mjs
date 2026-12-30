@@ -14,7 +14,7 @@ const now = new Date("2026-01-10T10:00:00+08:00");
 const plan = {
   schema_version: 2,
   request_id: "req-1",
-  prompt_version: "today-plan-v6",
+  prompt_version: "today-plan-v7",
   state_revision: "rev1",
   cares: { present: true, text: "想把影子验证跑通，但权限申请拖太久", updated_at: "2026-01-09T09:00:00+08:00", stale: false, stale_days: 1 },
   board: { projects: 3, open_tasks: 27, subtasks: 9, today_used: 1.0, daily_bandwidth: 6.0, remaining: 5.0, missing_hours: 0, today_entries: [] },
@@ -124,12 +124,12 @@ test("plan dialog view model renders cares strip, urgent, candidates, beyond, de
   assert.equal(view.candidates[1].isSubtask, true);
   assert.equal(view.beyond.length, 1);
   assert.equal(view.decisions.length, 2);
-  assert.equal(view.selectedCount, 4);
-  assert.equal(view.selectedHours, 7);
-  assert.equal(view.over, true);
-  assert.equal(view.selectionBlocked, true, "Over free hours disables Add");
-  assert.match(view.summaryText, /Selected 4 · 7\.0h — over free time by 2\.0h/);
-  assert.equal(view.addLabel, "Add 4 to Today");
+  assert.equal(view.selectedCount, 3);
+  assert.equal(view.selectedHours, 4);
+  assert.equal(view.over, false);
+  assert.equal(view.selectionBlocked, false, "Default selection stays within free hours");
+  assert.match(view.summaryText, /Selected 3 · 4\.0 \/ 5\.0h free/);
+  assert.equal(view.addLabel, "Add 3 to Today");
 
   const within = new Set(["candidate:c1", "candidate:c2"]);
   const under = buildPlanView(plan, within);
@@ -167,6 +167,20 @@ test("plan tabs order categories as cares, high priority, needs push, then other
   assert.equal(view.tabs[0].entries[0].sourceCompact, "Cares · “影子验证”");
   assert.deepEqual(view.tabs[0].entries[0].chips, [{ text: "Blocked", cls: "blocked" }, { text: "At Risk", cls: "overdue" }]);
   assert.equal(view.urgent[0].sourceCompact, "Waiting acceptance 4d");
+});
+
+test("default selection fills free hours in cares/high/push order and urgent cares matches route to Cares", () => {
+  const picked = defaultCheckedKeys(plan);
+  assert.deepEqual([...picked].sort(), ["candidate:c1", "candidate:c2", "urgent:u1"]);
+  const urgentCare = {
+    ...plan,
+    urgent: [{ ...plan.urgent[0], cares_matches: ["nicky email complaint"] }],
+    candidates: [],
+  };
+  const view = buildPlanView(urgentCare, new Set());
+  assert.deepEqual(view.tabs.map((tab) => tab.id), ["cares"]);
+  assert.equal(view.tabs[0].entries[0].sourceCompact, "Cares · “nicky email complaint”");
+  assert.equal(view.tabs[0].entries[0].sourceClass, "cares-match");
 });
 
 test("empty cares still plans from board signals and explains the basis without requiring fields", () => {

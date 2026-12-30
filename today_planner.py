@@ -11,10 +11,11 @@ import json
 import math
 import re
 from datetime import date, datetime, timedelta
+from difflib import SequenceMatcher
 
 from llm_client import AiError
 
-PROMPT_VERSION = "today-plan-v6"
+PROMPT_VERSION = "today-plan-v7"
 SCHEMA_VERSION = 2
 DEFAULT_CARES = {"text": "", "updated_at": None}
 CARES_MAX_LENGTH = 8000
@@ -27,8 +28,13 @@ READ_ITEM_MAX = 160
 REASON_MAX = 500
 DECISION_MAX = 400
 DECISIONS_LIMIT = 2
-CANDIDATES_LIMIT = 5
+CANDIDATES_LIMIT = 8
 BEYOND_LIMIT = 5
+CARES_RECALL_LIMIT = 8
+CARES_MATCH_LIMIT = 6
+CARES_TERM_LIMIT = 60
+CARES_FUZZY_MIN_LENGTH = 6
+CARES_FUZZY_CUTOFF = 0.86
 URGENT_EVIDENCE_LIMIT = 4
 
 DUE_SOON_DAYS = 7
@@ -179,6 +185,129 @@ def _attention(task):
     if not isinstance(value, str) or value not in ATTENTION_LABELS:
         return "at_risk" if task.get("delivery_risk") is True else "none"
     return value
+
+
+CJK_STOP_TERMS = {
+    "我们", "这个", "那个", "这些", "那些", "需要", "可以", "可能", "应该", "一下", "一些",
+    "什么", "怎么", "如何", "以及", "还是", "或者", "因为", "所以", "但是", "如果", "然后",
+    "已经", "正在", "没有", "不是", "今天", "明天", "现在", "目前", "并且", "而且", "就是",
+    "相关", "方面的",
+}
+CJK_EDGE_STOP = set("的了把和与在是我你他她它就也都很要会能对为到中上下里后前时让给从向被但而并或及这那有没不么吗呢吧啊着过之其此")
+EN_STOP_WORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "about", "have", "has", "had",
+    "are", "was", "were", "will", "would", "should", "could", "can", "not", "but", "you", "your",
+    "our", "their", "its", "it", "to", "of", "in", "on", "at", "by", "as", "or", "an", "a",
+    "is", "be", "do", "does", "did", "my", "me", "we", "i", "todo",
+}
+
+
+def _normalize_word(value):
+    word = str(value).casefold()
+    if len(word) > 3 and word.endswith("ies"):
+        word = word[:-3] + "y"
+    elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        word = word[:-1]
+    if len(word) > 5 and word.endswith("ing"):
+        word = word[:-3]
+    elif len(word) > 4 and word.endswith("ed"):
+        word = word[:-2]
+    if len(word) > 6 and word.endswith("ment"):
+        word = word[:-4]
+    return word
+
+
+def _word_tokens(text):
+    return {
+        _normalize_word(word)
+        for word in re.findall(r"[a-z0-9][a-z0-9_.#-]*", text.casefold())
+        if len(word) >= 2
+    }
+
+
+def _cares_terms(text):
+    if not isinstance(text, str) or not text.strip():
+        return []
+    result, seen = [], set()
+
+    def add(term, quote):
+        normalized = _normalize_word(term) if term.isascii() else term.casefold()
+        if len(normalized) < 2 or normalized in seen:
+            return
+        if normalized in EN_STOP_WORDS or normalized in CJK_STOP_TERMS:
+            return
+        seen.add(normalized)
+        result.append({"term": normalized, "quote": quote})
+
+    for match in re.finditer(r"[a-z0-9][a-z0-9_.#-]*", text, re.IGNORECASE):
+        raw = match.group(0)
+        if len(raw) >= 2:
+            add(raw, raw)
+    for match in re.finditer(r"[\u3400-\u9fff]+", text):
+        run = match.group(0)
+        if len(run) < 2:
+            continue
+        if len(run) <= 4 and run[0] not in CJK_EDGE_STOP and run[-1] not in CJK_EDGE_STOP:
+            add(run, run)
+        for index in range(len(run) - 1):
+            bigram = run[index:index + 2]
+            if bigram[0] in CJK_EDGE_STOP or bigram[1] in CJK_EDGE_STOP:
+                continue
+            add(bigram, bigram)
+    return result[:CARES_TERM_LIMIT]
+
+
+def _task_text(task, project=None):
+    checks = task.get("checks") if isinstance(task.get("checks"), dict) else {}
+    parts = [task.get("title"), task.get("description"), task.get("attention_note"), *checks.values()]
+    if isinstance(project, dict):
+        parts.append(project.get("name"))
+    return " ".join(str(item or "") for item in parts).casefold()
+
+
+def _term_match_factor(term, text, words):
+    if term.isascii():
+        if term in words:
+            return 1.0
+        if len(term) >= CARES_FUZZY_MIN_LENGTH:
+            for word in words:
+                if abs(len(word) - len(term)) > 2 or word[:1] != term[:1]:
+                    continue
+                ratio = SequenceMatcher(None, term, word).ratio()
+                if ratio >= CARES_FUZZY_CUTOFF:
+                    return 0.5 * ratio
+        return 0.0
+    return 1.0 if term in text else 0.0
+
+
+def _cares_model(text, task_texts):
+    terms = _cares_terms(text)
+    size = max(1, len(task_texts))
+    entries = []
+    for entry in terms:
+        matched = sum(1 for text_value, words in task_texts if _term_match_factor(entry["term"], text_value, words) > 0)
+        weight = 1.0 + math.log((size + 1) / (matched + 1))
+        entries.append({**entry, "weight": round(weight, 4)})
+    return {"terms": entries}
+
+
+def _cares_matches_for(text, words, cares_model):
+    matched = []
+    seen = set()
+    raw_score = 0.0
+    for entry in cares_model["terms"]:
+        factor = _term_match_factor(entry["term"], text, words)
+        if not factor:
+            continue
+        raw_score += entry["weight"] * factor
+        if entry["quote"] not in seen:
+            seen.add(entry["quote"])
+            matched.append((entry["quote"], entry["weight"] * factor))
+    matched.sort(key=lambda pair: (-pair[1], -len(pair[0])))
+    score = round(raw_score, 4)
+    strong = len(matched) >= 2 or (bool(matched) and matched[0][1] >= 4.5)
+    quotes = [quote for quote, _ in matched[:CARES_MATCH_LIMIT]] if strong else []
+    return quotes, score
 
 
 def _today_entries(data: dict):
@@ -372,18 +501,21 @@ def _dedupe_family(items):
         groups.setdefault(_family_key(item["task"]), []).append(item)
     kept = []
     for group in groups.values():
-        group.sort(key=lambda item: (item["score"], 1 if item["task"].get("parent_id") else 0, -item["index"]), reverse=True)
+        group.sort(key=lambda item: (item.get("cares_score", 0), item["score"], 1 if item["task"].get("parent_id") else 0, -item["index"]), reverse=True)
         kept.append(group[0])
     kept.sort(key=lambda item: (-item["score"], item["index"]))
     return kept
 
 
-def _compact_task(task, project, project_tasks, dependents, today, in_today):
+def _compact_task(task, project, project_tasks, dependents, today, in_today, cares_model):
     signals, blocks = _task_signals(task, project.get("id"), project_tasks, dependents, today, in_today)
+    text = _task_text(task, project)
+    cares_matches, cares_score = _cares_matches_for(text, _word_tokens(text), cares_model)
     urgent_signals = [item for item in signals if item["severity"] == "urgent"]
     notice_signals = [item for item in signals if item["severity"] == "notice"]
     score = (max((item["weight"] for item in urgent_signals), default=0) +
              max((item["weight"] for item in notice_signals), default=0) * 0.25 +
+             min(cares_score, 40.0) * 3.0 +
              (6 if in_today else 0))
     evidences = [item["evidence"] for item in [*urgent_signals, *notice_signals]]
     for item in signals:
@@ -393,6 +525,8 @@ def _compact_task(task, project, project_tasks, dependents, today, in_today):
         "task": task, "project": project, "signals": signals,
         "urgent_signals": urgent_signals, "notice_signals": notice_signals,
         "score": score, "blocks": blocks, "in_today": in_today,
+        "cares_matches": cares_matches,
+        "cares_score": cares_score,
         "evidence_list": list(dict.fromkeys(evidences))[:URGENT_EVIDENCE_LIMIT + 2],
     }
 
@@ -409,6 +543,16 @@ def scan_board(data: dict, now: datetime | None = None) -> dict:
     updated_day = _parse_datetime(cares["updated_at"]) if cares_present else None
     cares_days = max(0, (today - updated_day).days) if updated_day is not None else None
     cares_stale = bool(cares_present and cares_days is not None and cares_days >= STALE_DAYS)
+    task_texts = []
+    for project in data.get("projects", []):
+        if not isinstance(project, dict):
+            continue
+        for task in project.get("tasks", []):
+            if not isinstance(task, dict) or task.get("status") == "archived":
+                continue
+            text = _task_text(task, project)
+            task_texts.append((text, _word_tokens(text)))
+    cares_model = _cares_model(cares_text, task_texts)
     today_map = _today_entries(data)
     bandwidth = _bandwidth_summary(data, today_map)
 
@@ -462,7 +606,7 @@ def scan_board(data: dict, now: datetime | None = None) -> dict:
             if task.get("parent_id"):
                 subtasks += 1
             item = _compact_task(task, project, project_tasks, dependents, today,
-                                 (project.get("id"), task.get("id")) in today_map)
+                                 (project.get("id"), task.get("id")) in today_map, cares_model)
             item["index"] = len(all_tasks)
             all_tasks.append(item)
 
@@ -476,10 +620,14 @@ def scan_board(data: dict, now: datetime | None = None) -> dict:
 
     # Bounded context: all eligible candidates (urgent/today handled separately by code),
     # with deterministic score only used if the board exceeds the context or byte cap.
+    cares_context = sorted(
+        [item for item in all_tasks if item["cares_matches"] and not item["in_today"] and item["task"].get("id") not in urgent_family_ids],
+        key=lambda item: (-item["cares_score"], -item["score"], item["index"]),
+    )[:CARES_RECALL_LIMIT]
     ranked = sorted(all_tasks, key=lambda item: (-item["score"], item["index"]))
     selected = []
     selected_ids = set()
-    for item in ranked:
+    for item in [*cares_context, *ranked]:
         task_id = item["task"].get("id")
         if task_id in selected_ids or item["in_today"] or task_id in urgent_family_ids:
             continue
@@ -505,6 +653,7 @@ def scan_board(data: dict, now: datetime | None = None) -> dict:
             "evidence_list": [signal["evidence"] for signal in item["urgent_signals"]][:URGENT_EVIDENCE_LIMIT],
             "hours": _suggested_hours(task),
             "source": {"type": "board_signal", "evidence": evidence},
+            "cares_matches": item.get("cares_matches", [])[:CARES_MATCH_LIMIT],
             "reason": f"{evidence}. Deterministic board signal; review the task and next action.",
         })
     notice_view = []
@@ -590,6 +739,7 @@ def _context_task(item):
         "signals": signals,
         "primary_evidence": primary_evidence,
         "evidence_list": item["evidence_list"],
+        "cares_matches": item.get("cares_matches", [])[:CARES_MATCH_LIMIT],
     }
 
 
@@ -600,7 +750,7 @@ Output schema:
 
 Rules:
 - The user's cares note is one free-form block in any language. Read it first as the primary statement of what matters today. Never rewrite it and never require cares/worries/hopes as user fields. Extract them internally for analysis only; summarize them briefly in reads. If the cares note is empty, say nothing invented in reads and plan from board signals only.
-- You decide the candidate priority and ordering from the whole snapshot. Before choosing, compare every candidate against the cares note semantically: consider keywords, synonyms, typos, translations, related project names, deadlines, dependencies and implied follow-ups, not only exact word overlap. Treat tasks that match the cares note as your highest-priority candidates and always include them when they exist among the candidates, rather than filling every slot with unrelated board signals. Order candidates in this sequence: (1) cares-related tasks, (2) High/Very high priority, (3) tasks urgently needing the user's push (overdue/deadline risk, Blocked, blocked dependencies, urgent wording, Delivering/acceptance waits), then (4) other work; within each group put the most important first. If the cares note explicitly mentions something, prefer it over unrelated urgent or high-priority board work, and explain the tradeoff in decisions if that means leaving urgent board work for later. If a cares-related task is already in Today or in the urgent list, mention that in reads or decisions instead of dropping the topic silently; if no candidate truly matches cares, say so in decisions.
+- You decide the candidate priority and ordering from the whole snapshot. Before choosing, compare every candidate against the cares note semantically: consider keywords, synonyms, typos, translations, related project names, deadlines, dependencies and implied follow-ups, not only exact word overlap. Candidate and urgent entries may include `cares_matches` verbatim quotes from the cares note as grounded hints; use them, but still add semantic matches beyond exact words. Treat tasks that match the cares note as your highest-priority candidates and include them when they exist among the candidates, rather than filling every slot with unrelated board signals. Order candidates in this sequence: (1) cares-related tasks, (2) High/Very high priority, (3) tasks urgently needing the user's push (overdue/deadline risk, Blocked, blocked dependencies, urgent wording, Delivering/acceptance waits), then (4) other work; within each group put the most important first. If the cares note explicitly mentions something, prefer it over unrelated urgent or high-priority board work, and explain the tradeoff in decisions if that means leaving urgent board work for later. If a cares-related task is already in Today or in the urgent list, mention that in reads or decisions instead of dropping the topic silently; if no candidate truly matches cares, say so in decisions.
 - Combine what the user wrote with whole-board records. Explicitly surface omissions, conflicts, stale cares and missing follow-up details in decisions (max 2), for example a cares worry about access while a Blocked task has no Wait/When.
 - The urgent list is computed deterministically by code and pinned above candidates; it must never be suppressed or reordered by the cares note. Deterministic signals include deadlines, High/Very high priority, urgent wording in task fields, Attention, Blocked/dependency risk, Delivering acceptance waits and stale work. Do not duplicate urgent task IDs in candidates. Even when the cares note does not mention urgent, high-priority, near-due or overdue board work must still be surfaced and respected where appropriate.
 - Milestone target dates are project deadlines too. Consider them when relevant and mention conflicts or imminent overdue milestones in decisions; do not invent dates.
@@ -647,7 +797,7 @@ def _prompt_payload(scan, data):
             "today_entries": today_entries,
         },
         "urgent": [
-            {key: item[key] for key in ("task_id", "project_id", "project_name", "title", "status", "priority", "deadline", "evidence", "evidence_list", "hours", "reason")}
+            {key: item.get(key) for key in ("task_id", "project_id", "project_name", "title", "status", "priority", "deadline", "evidence", "evidence_list", "hours", "reason", "cares_matches")}
             for item in scan["urgent"]
         ],
         "candidates": candidate_context,
@@ -697,6 +847,23 @@ def build_plan_prompt(data: dict, now: datetime | None = None) -> dict:
     urgent_family_ids = scan.get("urgent_family_ids", scan["urgent_ids"])
     candidate_ids = {item["task_id"] for item in payload["candidates"] if item["task_id"] not in urgent_family_ids and not item["in_today"]}
     task_info = {item["task_id"]: item for item in payload["candidates"]}
+    scan_items = {item["task"].get("id"): item for item in scan["all_items"]}
+    cares_candidates = []
+    for info in payload["candidates"]:
+        task_id = info.get("task_id")
+        item = scan_items.get(task_id)
+        if not item or item.get("in_today") or task_id in urgent_family_ids:
+            continue
+        if not item.get("cares_matches"):
+            continue
+        cares_candidates.append({
+            "task_id": task_id,
+            "cares_matches": list(item["cares_matches"]),
+            "cares_score": item.get("cares_score", 0),
+            "info": info,
+            "index": item.get("index", 0),
+        })
+    cares_candidates.sort(key=lambda entry: (-entry["cares_score"], entry["index"]))
     warnings = []
     omitted = payload["omitted_lower_signal_tasks"]
     if omitted:
@@ -712,6 +879,7 @@ def build_plan_prompt(data: dict, now: datetime | None = None) -> dict:
         "cares": cares,
         "candidate_ids": candidate_ids,
         "task_info": task_info,
+        "cares_candidates": cares_candidates,
         "urgent_ids": scan["urgent_ids"],
         "urgent_family_ids": scan.get("urgent_family_ids", scan["urgent_ids"]),
         "warnings": warnings,
@@ -747,6 +915,16 @@ def _clean_hours(value, fallback=HOURS_DEFAULT):
     if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
         return round(min(HOURS_MAX, max(HOURS_MIN, float(value))), 2)
     return fallback
+
+
+def _valid_cares_quote(quotes, cares_text):
+    for quote in quotes or []:
+        if not isinstance(quote, str):
+            continue
+        cleaned = " ".join(quote.split()).strip()
+        if cleaned and cleaned in cares_text:
+            return cleaned[:200]
+    return None
 
 
 def _candidate_entry(info, task_id, hours, reason, source):
@@ -848,6 +1026,45 @@ def build_plan_response(model_value, prepared: dict, request_id: str) -> dict:
             _clean_hours(raw.get("hours"), _suggested_hours({"estimate_hours": info.get("estimate_hours")})),
             reason, source,
         ))
+    # Deterministic cares recall: ensure strong lexical/semantic-related tasks are not dropped
+    # just because the model focused on other board signals. The AI still sets ordering of its picks.
+    cares_candidates = prepared.get("cares_candidates") or []
+    cares_by_id = {entry["task_id"]: entry for entry in cares_candidates if entry.get("cares_matches")}
+    if cares_text and cares_by_id:
+        for item in candidates:
+            care = cares_by_id.get(item["task_id"])
+            if item["source"].get("type") == "cares_match" and not care:
+                info = task_info.get(item["task_id"]) or {}
+                item["source"] = {"type": "board_signal", "evidence": info.get("primary_evidence", "Board signal")}
+                continue
+            if not care or item["source"].get("type") == "cares_match":
+                continue
+            quote = _valid_cares_quote(care["cares_matches"], cares_text)
+            if quote:
+                item["source"] = {"type": "cares_match", "quote": quote}
+        for care in cares_candidates:
+            task_id = care["task_id"]
+            if task_id not in candidate_ids or any(item["task_id"] == task_id for item in candidates):
+                continue
+            quote = _valid_cares_quote(care["cares_matches"], cares_text)
+            if not quote:
+                continue
+            if len(candidates) >= CANDIDATES_LIMIT:
+                replace_index = next((
+                    index for index in range(len(candidates) - 1, -1, -1)
+                    if candidates[index]["source"].get("type") != "cares_match"
+                    and candidates[index]["task_id"] not in cares_by_id
+                ), None)
+                if replace_index is None:
+                    break
+                candidates.pop(replace_index)
+            info = care["info"]
+            candidates.append(_candidate_entry(
+                info, task_id,
+                _suggested_hours({"estimate_hours": info.get("estimate_hours")}),
+                f"Matches your cares: “{quote}”.",
+                {"type": "cares_match", "quote": quote},
+            ))
     raw_decisions = model_value.get("decisions")
     if isinstance(raw_decisions, str):
         raw_decisions = [raw_decisions]
