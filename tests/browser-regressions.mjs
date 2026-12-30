@@ -3052,7 +3052,7 @@ test("Recent Agent Run history filters by date presets and jumps to Run detail",
       decision: { status: "partially_adopted", fields: { scope: { status: "conflict" } }, artifacts: {} } }),
     makeRun("run-four", "t1", "Task One", "p1", 4, { decision_status: "dismissed",
       decision: { status: "dismissed", fields: {}, artifacts: {} } }),
-    makeRun("run-six", "t3", "Task Three", "p2", 6),
+    makeRun("run-six", "t3", "Task Three", "p2", 6, { result_collected_at: at(0), updated_at: at(0) }),
     makeRun("run-old", "t4", "Old Task", "p1", 8),
   ];
   const request = async (path) => {

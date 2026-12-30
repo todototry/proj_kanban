@@ -170,12 +170,12 @@ export function latestRun(runs = []) {
   return (runs || [])[0] || null;
 }
 
-export function runActivityValue(run = {}) {
-  return run?.result_collected_at || run?.updated_at || run?.created_at || null;
+export function runCreatedValue(run = {}) {
+  return run?.created_at || run?.updated_at || run?.result_collected_at || null;
 }
 
-export function runActivityTime(run = {}) {
-  const value = runActivityValue(run);
+export function runCreatedTime(run = {}) {
+  const value = runCreatedValue(run);
   if (!value) return 0;
   const parsed = Date.parse(value);
   return Number.isNaN(parsed) ? 0 : parsed;
@@ -190,16 +190,16 @@ export function localDateKey(value) {
   return `${year}-${month}-${day}`;
 }
 
-/** Filter runs by local calendar activity time: today, specific date, or last 1/3/5/7 calendar days. */
+/** Filter runs by local calendar creation day: today, specific date, or last 1/3/5/7 calendar days. */
 export function filterRunsByRecentRange(runs = [], preset = "7d", dateValue = "", now = new Date()) {
   const list = Array.isArray(runs) ? runs : [];
   const todayKey = localDateKey(now);
   if (preset === "today") {
-    return list.filter((run) => localDateKey(runActivityValue(run)) === todayKey);
+    return list.filter((run) => localDateKey(runCreatedValue(run)) === todayKey);
   }
   if (preset === "date") {
     const target = /^\d{4}-\d{2}-\d{2}$/.test(String(dateValue || "")) ? String(dateValue) : todayKey;
-    return list.filter((run) => localDateKey(runActivityValue(run)) === target);
+    return list.filter((run) => localDateKey(runCreatedValue(run)) === target);
   }
   const days = { "1d": 1, "3d": 3, "5d": 5, "7d": 7 }[preset] || 7;
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
@@ -207,8 +207,8 @@ export function filterRunsByRecentRange(runs = [], preset = "7d", dateValue = ""
   const startMs = start.getTime();
   const endMs = end.getTime();
   return list.filter((run) => {
-    const timestamp = runActivityTime(run);
-    return timestamp > 0 && timestamp >= startMs && timestamp < endMs;
+    const created = runCreatedTime(run);
+    return created > 0 && created >= startMs && created < endMs;
   });
 }
 
@@ -233,11 +233,11 @@ export function groupRunsByTask(runs = [], { projectNames = {} } = {}) {
       groups.set(key, entry);
     }
     entry.runs.push(run);
-    entry.latestAt = Math.max(entry.latestAt, runActivityTime(run));
+    entry.latestAt = Math.max(entry.latestAt, runCreatedTime(run));
     if (!entry.title || entry.title === taskId) entry.title = run.task_title || entry.title;
   }
   for (const entry of groups.values()) {
-    entry.runs.sort((a, b) => (runActivityTime(b) - runActivityTime(a)) || String(b.created_at || "").localeCompare(String(a.created_at || "")));
+    entry.runs.sort((a, b) => (runCreatedTime(b) - runCreatedTime(a)) || String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(b.id || "").localeCompare(String(a.id || "")));
   }
   return [...groups.values()].sort((a, b) => (b.latestAt - a.latestAt) || a.title.localeCompare(b.title));
 }

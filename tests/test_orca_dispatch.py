@@ -664,6 +664,25 @@ class DispatchTests(unittest.TestCase):
         self.assertNotIn("final_message", item)
         self.assertEqual(item["artifact_kinds"], ["commit", "benchmark", "other"])
 
+    def test_listing_and_reopening_run_detail_keep_result_collected_at(self):
+        plan, run, detail = self.completed_result()
+        first = detail["result_collected_at"]
+        listed = main.dispatch_runs(self.req, task_id="t1")["runs"]
+        item = next(entry for entry in listed if entry["id"] == run["id"])
+        self.assertEqual(item["result_collected_at"], first)
+        again = main.dispatch_run_detail(run["id"], self.req)
+        self.assertEqual(again["result_collected_at"], first)
+
+    def test_listing_finished_agent_does_not_stamp_result_collected_at(self):
+        plan = self.prepare(template_id="investigate-task")["plan"]
+        run = self.approve(plan)["run"]
+        self.runner.live_state = "done"
+        self.runner.last_message = "Final report."
+        main.dispatch_runs(self.req, task_id="t1")
+        record = od.get_run_record(main.dispatch_directory(), run["id"])
+        self.assertEqual(record.get("final_message"), "Final report.")
+        self.assertNotIn("result_collected_at", record)
+
     def test_v2_multi_field_adoption_artifacts_history_and_description_append(self):
         import history_migration
         import json_store

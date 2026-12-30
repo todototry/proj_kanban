@@ -3,7 +3,7 @@ import { api } from "./api.mjs";
 import { el, icon, openDialog, showError } from "./ui.mjs";
 import {
   runTemplateName, runReviewStatus, decisionCountsText, artifactKinds,
-  formatRunTime, runActivityValue, filterRunsByRecentRange, groupRunsByTask, localDateKey,
+  formatRunTime, runCreatedValue, filterRunsByRecentRange, groupRunsByTask, localDateKey,
 } from "./agent-history.mjs";
 
 function badge(text, tone = "") {
@@ -55,7 +55,7 @@ export function createRecentRuns({ store, request = api, onOpenRun = () => {} } 
         el("span", { class: "recent-run-row-meta" }, [
           el("span", { class: "mono" }, [run.id]),
           " · ",
-          el("span", {}, [formatRunTime(runActivityValue(run))]),
+          el("span", {}, [formatRunTime(runCreatedValue(run))]),
           run.branch ? [" · ", el("span", { class: "mono" }, [run.branch])] : null,
         ].flat().filter(Boolean)),
         el("span", { class: "recent-run-row-meta" }, [

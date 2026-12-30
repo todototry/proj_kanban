@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   runReviewStatus, decisionCounts, decisionCountsText, artifactKinds,
   timelineItems, timelineItemText, latestPendingRun, runIsActive,
-  filterRunsByRecentRange, groupRunsByTask, localDateKey, runActivityTime,
+  filterRunsByRecentRange, groupRunsByTask, localDateKey, runCreatedTime,
 } from "../static/js/agent-history.mjs";
 import { canOpenArtifactLocation } from "../static/js/artifact-detail.mjs";
 
@@ -90,9 +90,9 @@ test("recent time filters use local calendar days for today, specific date and 1
   const now = new Date(2026, 11, 29, 12, 0, 0);
   const at = (daysAgo) => new Date(2026, 11, 29 - daysAgo, 10, 0, 0).toISOString();
   const runs = [
-    { id: "today", result_collected_at: at(0) },
-    { id: "yesterday", result_collected_at: at(1) },
-    { id: "two-days", updated_at: at(2), created_at: at(3) },
+    { id: "today", created_at: at(0), result_collected_at: at(4) },
+    { id: "yesterday", created_at: at(1), result_collected_at: at(0) },
+    { id: "two-days", created_at: at(2), updated_at: at(0) },
     { id: "four-days", created_at: at(4) },
     { id: "six-days", created_at: at(6) },
     { id: "eight-days", created_at: at(8) },
@@ -105,14 +105,15 @@ test("recent time filters use local calendar days for today, specific date and 1
   assert.deepEqual(filterRunsByRecentRange(runs, "date", "2026-12-27", now).map((run) => run.id), ["two-days"]);
   assert.deepEqual(filterRunsByRecentRange(runs, "date", "2026-12-20", now), []);
   assert.equal(localDateKey(new Date(2026, 0, 5, 23, 30)), "2026-01-05");
-  assert.ok(runActivityTime({ result_collected_at: at(0), updated_at: at(2) }) > runActivityTime({ result_collected_at: at(2), updated_at: at(0) }));
+  assert.ok(runCreatedTime({ created_at: at(0), result_collected_at: at(4) }) > runCreatedTime({ created_at: at(2), result_collected_at: at(0) }));
+  assert.ok(runCreatedTime({ created_at: at(0), result_collected_at: at(4) }) > runCreatedTime({ updated_at: at(1), result_collected_at: at(0) }));
 });
 
 test("recent grouping lists tasks with their runs newest first and includes project names", () => {
   const runs = [
-    { id: "run-a1", project_id: "p1", task_id: "t1", task_title: "Task A", created_at: "2026-12-28T10:00:00Z" },
+    { id: "run-a1", project_id: "p1", task_id: "t1", task_title: "Task A", created_at: "2026-12-28T10:00:00Z", result_collected_at: "2026-12-29T20:00:00Z" },
     { id: "run-b1", project_id: "p1", task_id: "t2", task_title: "Task B", created_at: "2026-12-29T10:00:00Z" },
-    { id: "run-a2", project_id: "p1", task_id: "t1", task_title: "Task A", created_at: "2026-12-29T12:00:00Z" },
+    { id: "run-a2", project_id: "p1", task_id: "t1", task_title: "Task A", created_at: "2026-12-29T12:00:00Z", result_collected_at: "2026-12-28T00:00:00Z" },
     { id: "run-c1", project_id: "p2", task_id: "t1", task_title: "Same task id other project", created_at: "2026-12-27T09:00:00Z" },
   ];
   const groups = groupRunsByTask(runs, { projectNames: { p1: "Project One", p2: "Project Two" } });

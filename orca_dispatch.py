@@ -1461,7 +1461,6 @@ def list_runs(directory, runner=None, project_id=None, task_id=None, include_liv
                     if target is not None and not target.get("final_message"):
                         target["final_message"] = message
                         target["final_state"] = state
-                        target["result_collected_at"] = timestamp()
                         save_run_record(directory, target)
         except Refusal:
             pass
@@ -1476,16 +1475,21 @@ def _snapshot_result(directory, run, live_state, entries):
     collected_at = timestamp()
     snapshot = {"run_id": run.get("id"), "collected_at": collected_at, "state": live_state, "entries": entries}
     atomic_json(Path(directory) / "results" / (run.get("id") + ".json"), snapshot)
+    effective_collected_at = collected_at
     with locked(directory):
         target = get_run_record(directory, run.get("id"))
         if target is not None:
+            previous_state = target.get("final_state")
             if final_message:
                 target["final_message"] = final_message
             if live_state:
                 target["final_state"] = live_state
-            target["result_collected_at"] = collected_at
+            if not target.get("result_collected_at") or (
+                    live_state in {"done", "failed"} and previous_state not in {"done", "failed"}):
+                target["result_collected_at"] = collected_at
+            effective_collected_at = target.get("result_collected_at") or collected_at
             save_run_record(directory, target)
-    return final_message, collected_at
+    return final_message, effective_collected_at
 
 
 def get_run_detail(directory, run_id, runner):

@@ -584,7 +584,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
                 badge(review.label, review.tone),
               ].filter(Boolean)),
               el("div", { class: "run-meta" }, [
-                el("span", { class: "mono" }, [run.id]), " · ", el("span", {}, [formatRunTime(run.result_collected_at || run.updated_at || run.created_at)]),
+                el("span", { class: "mono" }, [run.id]), " · ", el("span", {}, [formatRunTime(run.created_at || run.updated_at || run.result_collected_at)]),
               ]),
               el("div", { class: "run-meta" }, [decisionCountsText(run)]),
               el("div", { class: "run-meta" }, [
