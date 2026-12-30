@@ -40,7 +40,7 @@ export function registerGanttTests(test, assert, equal) {
     ], milestones: [
       { id: "g-m1", title: "Release ready", status: "open", hidden: false, target_date: shiftDay(today, 2), criteria: "Verified", task_ids: ["g-a", "g-b"], action_log: [] },
       { id: "g-m2", title: "Demo ready", status: "open", hidden: false, target_date: shiftDay(today, 5), criteria: "Demo verified", task_ids: ["g-a"], action_log: [] },
-    ], plate: { entries: [{ task_id: "g-b", active: true, bandwidth: 1 }], reviews: [] } };
+    ], plate: { entries: [{ task_id: "g-b", active: true, bandwidth: 1 }] } };
     const writes = [], opens = [], host = el("section", { class: "gantt-workspace", style: "height:650px" }); document.body.append(host);
     let fail = false;
     const store = {

@@ -241,7 +241,6 @@ def words_enforced(data: dict) -> bool:
 def plate_of(project: dict) -> dict:
     plate = project.get("plate") if isinstance(project.get("plate"), dict) else {}
     plate.setdefault("entries", [])
-    plate.setdefault("reviews", [])
     project["plate"] = plate
     return plate
 
@@ -663,9 +662,13 @@ def migrate_state(data: dict) -> bool:
     changed = False
     for project in data["projects"]:
         plate = project.get("plate")
-        if isinstance(plate, dict) and "closed" in plate:
-            plate.pop("closed")
-            changed = True
+        if isinstance(plate, dict):
+            if "closed" in plate:
+                plate.pop("closed")
+                changed = True
+            if "reviews" in plate:
+                plate.pop("reviews")
+                changed = True
         legacy_scene_names = {"weekly": "项目周会", "technical": "技术评审", "business": "业务对齐"}
         scene_names = {"weekly": "Project weekly", "technical": "Technical review", "business": "Business alignment"}
         for scene in project.get("scenes", []):

@@ -47,7 +47,7 @@ class WorkflowTests(unittest.TestCase):
         self.document = {
             "settings": copy.deepcopy(main.DEFAULT_SETTINGS),
             "projects": [{"id": "p1", "name": "Test", "tasks": [task()],
-                          "plate": {"entries": [], "reviews": []}}],
+                          "plate": {"entries": []}}],
         }
         self.write()
 
@@ -433,7 +433,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["projects"][0]["tasks"][0]["status"], "delivering")
 
     def test_legacy_closed_plate_is_normalized_and_accepts_today_entries(self):
-        self.document["projects"][0]["plate"] = {"closed": True, "entries": [], "reviews": []}
+        self.document["projects"][0]["plate"] = {"closed": True, "entries": []}
         self.write()
         data = main.read_state()
         self.assertNotIn("closed", data["projects"][0]["plate"])
@@ -470,7 +470,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["settings"]["daily_bandwidth"], 4.5)
 
     def test_capacity_is_shared_across_projects(self):
-        self.document["projects"].append({"id": "p2", "name": "Other", "tasks": [task("other", "delivering")], "plate": {"entries": [{"task_id": "other", "active": True, "bandwidth": 5}], "reviews": []}})
+        self.document["projects"].append({"id": "p2", "name": "Other", "tasks": [task("other", "delivering")], "plate": {"entries": [{"task_id": "other", "active": True, "bandwidth": 5}]}})
         self.write()
         before = main.DATA_PATH.read_bytes()
         with self.assertRaises(HTTPException):

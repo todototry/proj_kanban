@@ -24,7 +24,7 @@ def migrate(original, normalize=None):
     data = copy.deepcopy(original)
     seed = hashlib.sha256(json_store.encode(original)).hexdigest()
     history = events.empty_history(f"board_{uuid5(NAMESPACE_URL, seed).hex}")
-    report = {"action_rows": 0, "legacy_shifts": 0, "today_entries": 0, "bandwidth_rows": 0, "reviews": 0, "cares_rows": 0}
+    report = {"action_rows": 0, "legacy_shifts": 0, "today_entries": 0, "bandwidth_rows": 0, "cares_rows": 0}
     cares_key = "cares_history" if "cares_history" in data else "focus_history"
     cares_history = data.get(cares_key, [])
     if cares_history is None:
@@ -120,13 +120,6 @@ def migrate(original, normalize=None):
                 events.append_event(history, entity_type="today_entry", entity_id=entry["id"], project_id=project_id,
                                     entity_title=title, event_type="today_left", payload=payload, when=entry.get("left_at"),
                                     metadata={"legacy_source": source + "/left"}, event_id=legacy_id(history["store_id"], source + "/left", entry))
-        for i, review in reversed(list(enumerate(plate.get("reviews", [])))):
-            source = f"projects/{pi}/plate/reviews/{i}"
-            events.append_event(history, entity_type="project", entity_id=project_id, project_id=project_id,
-                                entity_title=project.get("name"), event_type="today_reviewed", payload=review,
-                                when=review.get("at"), metadata={"legacy_source": source},
-                                event_id=legacy_id(history["store_id"], source, review))
-            report["reviews"] += 1
     if normalize:
         pre_normalized = copy.deepcopy(data)
         normalize(data)
@@ -219,10 +212,6 @@ def collect(data, history, before, when, request_id=None, request_fingerprint=No
                                         entity_title=item.get("title"), event_type="alignment_recorded" if field in events.ALIGNMENT_FIELDS else "field_changed",
                                         payload={"field": field, "before": typed[0] if typed else row["origin_state"], "after": typed[1] if typed else row["new_state"]},
                                         when=stamp, metadata={key: value for key, value in row.items() if key not in {"field_name", "origin_state", "new_state", "timestamp"}})
-        plate = project.get("plate") or {}
-        for review in reversed(plate.pop("reviews", [])):
-            events.append_event(history, entity_type="project", entity_id=project["id"], project_id=project["id"], entity_title=project.get("name"),
-                                event_type="today_reviewed", payload=review, when=when)
     for key in sorted(old_entities.keys() - new_entities):
         project_id, item = old_entities[key]
         events.append_event(history, entity_type=key[0], entity_id=key[1], project_id=project_id, entity_title=item.get("title"),
@@ -299,6 +288,4 @@ def audit(original, history):
             verify(source, entry, "legacy_entry")
             for bi, row in enumerate(entry.get("bandwidth_log", [])):
                 verify(f"{source}/bandwidth_log/{bi}", row, "legacy_row")
-        for ri, review in enumerate(plate.get("reviews", [])):
-            verify(f"projects/{pi}/plate/reviews/{ri}", review, "payload")
     return verified

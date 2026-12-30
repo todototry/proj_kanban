@@ -83,7 +83,7 @@ def seed():
         {"id": "browser", "name": "Isolated browser checks", "tasks": tasks,
          "scenes": [{"id": id, "name": name, "description": ""} for id, name in [("weekly", "Project weekly"), ("technical", "Technical review"), ("business", "Business alignment"), ("one-on-one", "1:1")]],
          "execution": default_execution(),
-         "plate": {"entries": [{"task_id": task_id, "active": True} for task_id in ("in_progress", "child")], "reviews": []}},
+         "plate": {"entries": [{"task_id": task_id, "active": True} for task_id in ("in_progress", "child")]}},
     ]}
 
 

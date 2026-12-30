@@ -24,7 +24,7 @@ class ProjectExecutionTests(unittest.TestCase):
         main.BACKUP_DIR = self.directory / "backups"
         main.DATA_PATH.write_text(json.dumps({"projects": [
             {"id": "p1", "name": "CPS", "tasks": [{"id": "t1", "title": "Keep Task", "status": "in_progress", "progress": 40}],
-             "plate": {"closed": False, "entries": [{"id": "e1", "task_id": "t1", "active": True, "bandwidth": 1}], "reviews": []}},
+             "plate": {"closed": False, "entries": [{"id": "e1", "task_id": "t1", "active": True, "bandwidth": 1}]}},
             {"id": "p2", "name": "Other", "tasks": [], "custom": {"keep": True}},
         ]}))
         self.before = copy.deepcopy(main.read_state())

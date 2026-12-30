@@ -80,7 +80,7 @@ preview/verify 未指定 approve 时查看全稿，不构成批准。--api 可�
 4. 复读目标值、历史变化、未批准字段及 Today；仅输出核对摘要，不打印全板/全历史。
    实际 PATCH 后 history 缺失、结果未知或核对不一致都不是完整成功。已为目标值则不
    PATCH，返回 already_matches_no_write，也不宣称本轮写入；相关历史缺失会明确标记。
-   Today 比较规划内容，将服务补齐的空 closed/entries/reviews 默认值视作等价，
+   Today 比较规划内容，将服务补齐的空 entries 默认值视作等价，旧 closed/reviews 字段忽略，
    但实际引用、小时数、关闭状态或复盘变化仍报告异常。
 5. `first_definition_baseline_not_consent` 表示首次填写建立基线；
    `awaiting_alignment_not_consent` 表示有 pending。都不证明利益相关方同意。

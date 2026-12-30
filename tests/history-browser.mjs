@@ -61,12 +61,11 @@ try {
     doc.querySelector('[data-dismiss="history-dialog"]').click();
     doc.getElementById("detail-done").click(); await waitFrame(() => !doc.getElementById("task-detail").open, "close details");
   });
-  await check("Milestone and Today histories remain visible after split", async () => {
-    doc.getElementById("open-reviews").click();
-    await waitFrame(() => doc.getElementById("history-dialog").open, "Today review");
-    const text = doc.getElementById("history-content").textContent;
-    assert(text.includes("Bandwidth") && text.includes("Today exit"), "Today allocation and entry changes use events");
-    doc.querySelector('[data-dismiss="history-dialog"]').click();
+  await check("Milestone histories remain visible after split and Today review history is removed", async () => {
+    assert(!doc.getElementById("open-reviews"), "Today review history entry point is removed");
+    const todayHistory = await request(`/api/history?project_id=${projectId}`);
+    const types = todayHistory.events.map(event => event.event_type);
+    assert(types.includes("bandwidth_changed") && types.includes("today_left"), "Today allocation and entry changes use events");
     doc.getElementById("view-gantt").click();
     doc.querySelector(`[data-milestone-id="${milestoneId}"] [aria-label="History: Portable outcome"]`).click();
     await waitFrame(() => [...doc.querySelectorAll("dialog[open]")].some(d => d.textContent.includes("Milestone history") && d.textContent.includes("Readable export")), "milestone history");

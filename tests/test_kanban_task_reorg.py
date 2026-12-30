@@ -399,7 +399,7 @@ class IntegrationTests(unittest.TestCase):
     def test_today_related_reparent_refused_without_losing_reference(self):
         data = state()
         data["projects"][0]["plate"] = {"closed": False, "entries": [
-            {"id": "entry", "task_id": "child", "active": True, "bandwidth": 1}], "reviews": []}
+            {"id": "entry", "task_id": "child", "active": True, "bandwidth": 1}]}
         self.main.DATA_PATH.write_text(json.dumps(data))
         self.split()
         with self.assertRaises(tr.ReorgError):

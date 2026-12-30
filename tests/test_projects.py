@@ -20,7 +20,7 @@ class ProjectOrderingTests(unittest.TestCase):
         main.BACKUP_DIR = Path(self.temp.name) / "backups"
         main.DATA_PATH.write_text(json.dumps({
             "projects": [{"id": name, "name": name, "tasks": [],
-                          "plate": {"closed": False, "entries": [], "reviews": []},
+                          "plate": {"closed": False, "entries": []},
                           "custom": {"keep": name}} for name in "abc"],
         }), encoding="utf-8")
         self.before = copy.deepcopy(main.read_state())

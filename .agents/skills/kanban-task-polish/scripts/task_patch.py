@@ -226,8 +226,8 @@ def plate_value(project):
     """Compare planning content; the server's empty plate defaults are not new plans."""
     plate = dict(project.get("plate") or {})
     plate.pop("closed", None)
-    for key, default in (("entries", []), ("reviews", [])):
-        plate.setdefault(key, default)
+    plate.pop("reviews", None)
+    plate.setdefault("entries", [])
     return plate
 
 

@@ -54,7 +54,7 @@ class MilestoneTests(unittest.TestCase):
             {"id": "p", "name": "Project", "tasks": [
                 {"id": "parent", "title": "Parent", "status": "in_progress", "progress": 70, "parent_id": None, "started_at": "2026-12-01", "deadline": "2026-12-10", "custom": "keep", "sort_order": 7},
                 {"id": "child", "title": "Child", "status": "in_progress", "parent_id": "parent", "progress": 20},
-            ], "plate": {"closed": False, "entries": [{"task_id": "child", "active": True, "bandwidth": 2}], "reviews": []}},
+            ], "plate": {"closed": False, "entries": [{"task_id": "child", "active": True, "bandwidth": 2}]}},
             {"id": "q", "name": "Other", "tasks": [{"id": "other", "title": "Other", "status": "backlog"}]},
         ]}), encoding="utf-8")
         self.client = IsolatedASGIClient()

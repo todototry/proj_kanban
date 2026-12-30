@@ -513,31 +513,6 @@ async function showCaresHistory() {
   openDialog("history-dialog");
 }
 
-async function showReviews() {
-  const current = project();
-  if (!current) return;
-  let events;
-  try { events = await store.history({ project_id: current.id }); }
-  catch (error) { notify(error); return; }
-  $("history-eyebrow").textContent = current.name;
-  $("history-title").textContent = "Today · review history";
-  const content = $("history-content"); content.replaceChildren();
-  const reviews = events.filter(event => event.event_type === "today_reviewed").map(event => ({ ...event.payload, at: event.time_text || event.occurred_at || "Unknown date" }));
-  if (!reviews.length) content.append(el("p", { class: "focus-empty" }, ["No reviews recorded."]));
-  for (const review of reviews) content.append(el("article", { class: "review" }, [el("h3", {}, [review.at || "Review"]), reviewFields([["Agreed", review.agree], ["Still open", review.open], ["Watch next", review.watch]])]));
-  const entries = events.filter(event => event.entity_type === "today_entry");
-  if (entries.length) {
-    const history = el("details", { class: "review" }, [el("summary", {}, ["Task entry history"])]);
-    for (const event of entries) {
-      const title = current.tasks.find(task => task.id === event.payload.task_id)?.title || event.entity_title || `Deleted task · ${event.payload.task_id}`;
-      history.append(el("article", { class: "review" }, [el("h3", {}, [title]), historyTable(historyRows([event]), "Today entry history")]));
-    }
-    content.append(history);
-  }
-  openDialog("history-dialog");
-}
-
-$("open-reviews").addEventListener("click", showReviews);
 $("fold-today").addEventListener("click", () => { folded = !folded; remember(KEYS.today, folded ? "closed" : "open"); applyFold(); });
 createTodayResize({ panel: $("today-panel"), handle: $("today-resize"), workspace: () => $(view === "gantt" ? "gantt-workspace" : "board-workspace"), expand: () => { folded = false; applyFold(); } });
 $("today-panel").querySelector(".focus-header").addEventListener("click", (event) => {
@@ -614,7 +589,6 @@ $("project-menu-button").addEventListener("click", (event) => menu.open(event.cu
   { label: "Rename project", icon: "edit", run: () => openCreate("rename"), onError: notify },
   { label: "Manage stakeholders", icon: "tasks", run: () => catalogs.open(currentId, "stakeholders") },
   { label: "Manage meetings", icon: "tasks", run: () => catalogs.open(currentId, "scenes") },
-  { label: "Review history", icon: "history", run: showReviews },
   { separator: true }, { label: "Delete project…", icon: "trash", danger: true, run: openDeleteProject },
 ]));
 createProjectTabSorting({ tabs: $("project-tabs"), onMove: (id, index) => store.mutate(`/api/projects/${encodeURIComponent(id)}/move`, { method: "POST", body: { index } }), onError: notify });

@@ -46,7 +46,7 @@ def board():
                 "id": "p1", "name": "Migration", "milestones": [],
                 "plate": {"closed": False, "entries": [
                     {"id": "e1", "task_id": "today1", "active": True, "bandwidth": 1.5},
-                ], "reviews": []},
+                ]},
                 "tasks": [
                     {"id": "today1", "title": "Already planned", "status": "in_progress", "priority": 0,
                      "deadline": "2026-01-08", "updated_at": iso(1), "created_at": iso(4),
@@ -73,7 +73,7 @@ def board():
                 "id": "p2", "name": "RAG", "milestones": [],
                 "plate": {"closed": False, "entries": [
                     {"id": "e2", "task_id": "today2", "active": True, "bandwidth": 2.0},
-                ], "reviews": []},
+                ]},
                 "tasks": [
                     {"id": "today2", "title": "Other today", "status": "defining", "priority": 2,
                      "updated_at": iso(1), "checks": {}},
@@ -308,7 +308,7 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
             "cares": {"text": "把影子验证的报告尽快整理完，权限申请拖太久", "updated_at": iso(1)},
             "projects": [{
                 "id": "p1", "name": "CPS", "milestones": [],
-                "plate": {"closed": False, "entries": [], "reviews": []}, "tasks": tasks,
+                "plate": {"closed": False, "entries": []}, "tasks": tasks,
             }],
         }
         prepared = today_planner.build_plan_prompt(data, now=fixed_now)
@@ -349,7 +349,7 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
             "settings": {**main.DEFAULT_SETTINGS, "daily_bandwidth": 6.0},
             "projects": [{
                 "id": "p1", "name": "Large", "milestones": [],
-                "plate": {"closed": False, "entries": [], "reviews": []}, "tasks": tasks,
+                "plate": {"closed": False, "entries": []}, "tasks": tasks,
             }],
         }
         prepared = today_planner.build_plan_prompt(data, now=fixed_now)

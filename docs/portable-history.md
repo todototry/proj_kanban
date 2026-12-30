@@ -28,9 +28,9 @@ Both persistent files are readable UTF-8 JSON and ignored by Git. They must be m
 }
 ```
 
-Event types include `field_changed`, `alignment_recorded`, `today_entered`, `today_left`, `today_transferred`, `bandwidth_changed`, `today_reviewed` and `entity_deleted`. Different business events share the envelope, not an artificial before/after representation. Reviews keep their original agreed/open/watch fields. New field changes retain JSON-native value types and timezone-aware timestamps; legacy strings are never reverse-parsed.
+Event types include `field_changed`, `alignment_recorded`, `today_entered`, `today_left`, `today_transferred`, `bandwidth_changed` and `entity_deleted`. Different business events share the envelope, not an artificial before/after representation. New field changes retain JSON-native value types and timezone-aware timestamps; legacy strings are never reverse-parsed.
 
-Legacy source positions produce deterministic, distinct event IDs, including identical same-minute rows. Raw action rows, agreement shifts, entry snapshots, bandwidth rows and reviews remain recoverable through their source metadata/payload. Missing/naive dates retain `time_text` and `occurred_at: null`; migration does not invent dates or timezones. Sequence preserves each original action array's ordering; imported cross-entity sequence is deterministic source traversal, not a claim about unknown historical chronology. Transfer events retain event-time project ownership and new events use the destination project. Entity-title snapshots help explain deleted records, not recover deleted tasks.
+Legacy source positions produce deterministic, distinct event IDs, including identical same-minute rows. Raw action rows, agreement shifts, entry snapshots and bandwidth rows remain recoverable through their source metadata/payload. Missing/naive dates retain `time_text` and `occurred_at: null`; migration does not invent dates or timezones. Sequence preserves each original action array's ordering; imported cross-entity sequence is deterministic source traversal, not a claim about unknown historical chronology. Transfer events retain event-time project ownership and new events use the destination project. Entity-title snapshots help explain deleted records, not recover deleted tasks.
 
 ## Current facts and recording semantics
 

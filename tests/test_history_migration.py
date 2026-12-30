@@ -23,7 +23,7 @@ def fixture():
                     "at": "2026-12-25 10:30", "bandwidth_log": [{"origin": 1, "new": 2, "at": "2026-12-25 10:31"}]},
                    {"task_id": "deleted", "active": False, "at": "Unknown date", "left_at": "Unknown date"}],
                    "reviews": [{"agree": "yes", "open": "not yet", "watch": "tomorrow", "at": "Unknown date"}]}},
-        {"id": "p2", "name": "Second", "tasks": [], "plate": {"closed": False, "entries": [], "reviews": []}}]}
+        {"id": "p2", "name": "Second", "tasks": [], "plate": {"entries": []}}]}
 
 
 class HistoryMigrationTests(unittest.TestCase):
@@ -52,8 +52,7 @@ class HistoryMigrationTests(unittest.TestCase):
         self.assertEqual(report["action_rows"], 3)
         self.assertEqual(report["today_entries"], 2)
         self.assertEqual(report["bandwidth_rows"], 1)
-        self.assertEqual(report["reviews"], 1)
-        self.assertEqual(report["source_records_verified"], 7)
+        self.assertEqual(report["source_records_verified"], 6)
         self.assertEqual((main.DATA_PATH.parent / report["backup"] / "data.json").read_bytes(), self.raw)
         self.assertEqual(data["projects"][0]["tasks"][0]["agreement_note"], "unsaved reflection")
         self.assertNotIn("action_log", data["projects"][0]["tasks"][0])
@@ -116,7 +115,7 @@ class HistoryMigrationTests(unittest.TestCase):
         self.assertNotIn("closed", data["projects"][0]["plate"])
         kinds = [row["event_type"] for row in self.history()["events"]]
         self.assertIn("bandwidth_changed", kinds)
-        self.assertIn("today_reviewed", kinds)
+        self.assertNotIn("today_reviewed", kinds)
         self.assertIn("today_left", kinds)
 
     def test_agreement_commit_and_retry_work_without_log_arrays(self):

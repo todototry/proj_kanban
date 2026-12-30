@@ -31,7 +31,7 @@ def state():
          "priority": 2, "progress": 0, "parent_id": None, "started_at": None, "deadline": None,
          "attention_action": "none", "attention_note": "", "checks": {"pain": "Keep pain", "scope": "Keep scope"},
          "agreement_reference": {"scope": "Keep scope", "deliverable": "", "criteria": "", "who": "", "class": ""}}],
-         "plate": {"closed": False, "reviews": [], "entries": [{"id": "entry1", "task_id": "t1", "active": True, "bandwidth": 1}]}}]}
+         "plate": {"closed": False, "entries": [{"id": "entry1", "task_id": "t1", "active": True, "bandwidth": 1}]}}]}
 
 
 def schema():
@@ -280,8 +280,8 @@ class TaskPatchTests(unittest.TestCase):
         self.assertEqual(api.patch_count, 0)
 
     def test_plate_empty_defaults_are_not_new_today_plans(self):
-        self.assertEqual(tp.plate_value({}), tp.plate_value({"plate": {"entries": [], "reviews": []}}))
-        self.assertEqual(tp.plate_value({}), tp.plate_value({"plate": {"closed": True, "entries": [], "reviews": []}}))
+        self.assertEqual(tp.plate_value({}), tp.plate_value({"plate": {"entries": []}}))
+        self.assertEqual(tp.plate_value({}), tp.plate_value({"plate": {"closed": True, "reviews": [{"agree": "Legacy"}], "entries": []}}))
         self.assertNotEqual(tp.plate_value({}), tp.plate_value({"plate": {"entries": [{"task_id": "t1", "active": True}]}}))
 
     def test_response_loss_after_commit_verifies_receipt_without_second_patch(self):

@@ -183,7 +183,7 @@ class DispatchTests(unittest.TestCase):
         }
         self.data = {"settings": dict(main.DEFAULT_SETTINGS), "projects": [
             {"id": "p1", "name": "Project", "tasks": [copy.deepcopy(self.task)],
-             "plate": {"closed": False, "entries": [{"id": "e1", "task_id": "t1", "active": True, "bandwidth": 1}], "reviews": []},
+             "plate": {"closed": False, "entries": [{"id": "e1", "task_id": "t1", "active": True, "bandwidth": 1}]},
              "execution": {"targets": [{"key": "repo_one", "name": "Service", "aliases": ["CPS"], "path": str(self.repo),
                                         "environment": "local", "base_branch": None, "run_instructions": "Run tests",
                                         "verification": ["Run unit tests"], "productive_branches": []}],
