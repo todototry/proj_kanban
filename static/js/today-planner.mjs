@@ -2,7 +2,7 @@
 import { api } from "./api.mjs";
 import { planToday, previewAiPrompt } from "./ai-api.mjs";
 import { el, openDialog } from "./ui.mjs";
-import { focusState, readsSummary } from "./focus.mjs";
+import { caresState, readsSummary } from "./cares.mjs";
 import { formatDay, stageName } from "./workflow.mjs";
 
 const PRIORITY_LABELS = ["Very high", "High", "Medium", "Low"];
@@ -60,7 +60,7 @@ export function urgentReminder(plan, checkedKeys) {
 
 export function sourceLabel(item) {
   const source = item?.source || {};
-  if (source.type === "focus_match") return `Focus match · “${source.quote || ""}”`;
+  if (source.type === "cares_match") return `Cares match · “${source.quote || ""}”`;
   return `Board signal · ${source.evidence || "board record"}`;
 }
 
@@ -77,10 +77,10 @@ export function planSubtitle(plan) {
 }
 
 export function staleBannerText(plan) {
-  const focus = plan?.focus || {};
-  if (!focus.stale) return "";
-  if (focus.stale_days != null) return `Your focus note is ${focus.stale_days} days old. Treat matches as weaker, or edit it before applying.`;
-  return "Your focus note is stale (older than 7 days). Treat matches as weaker, or edit it before applying.";
+  const cares = plan?.cares || {};
+  if (!cares.stale) return "";
+  if (cares.stale_days != null) return `Your cares are ${cares.stale_days} days old. Treat matches as weaker, or edit them before applying.`;
+  return "Your cares are stale (older than 7 days). Treat matches as weaker, or edit them before applying.";
 }
 
 export function planMemoryNote(plan) {
@@ -88,10 +88,10 @@ export function planMemoryNote(plan) {
   const projects = Number(board.projects) || 0;
   const open = Number(board.open_tasks) || 0;
   const urgent = (plan?.urgent || []).length;
-  if (!plan?.focus?.present) {
-    return `No focus note — planning from board signals, history and dependencies only. Scanned ${open} open task${open === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"}; ${urgent} deterministic urgent signal${urgent === 1 ? "" : "s"} cannot be suppressed.`;
+  if (!plan?.cares?.present) {
+    return `No cares yet — planning from board signals, history and dependencies only. Scanned ${open} open task${open === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"}; ${urgent} deterministic urgent signal${urgent === 1 ? "" : "s"} cannot be suppressed.`;
   }
-  return `Combined your focus with the whole board: ${open} open task${open === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} scanned; ${urgent} deterministic urgent signal${urgent === 1 ? "" : "s"} pinned independently and never suppressed. Missing, conflicting or stale items are flagged.`;
+  return `Combined your cares with the whole board: ${open} open task${open === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} scanned; ${urgent} deterministic urgent signal${urgent === 1 ? "" : "s"} pinned independently and never suppressed. Missing, conflicting or stale items are flagged.`;
 }
 
 export function buildPlanView(plan, checkedKeys, { replaceRelated = false, needsReplace = false } = {}) {
@@ -113,22 +113,22 @@ export function buildPlanView(plan, checkedKeys, { replaceRelated = false, needs
       dueLabel: item.deadline ? `Due ${formatDay(item.deadline)}` : "",
       isSubtask: Boolean(item.parent_id),
       sourceText: sourceLabel(item),
-      sourceClass: item.source?.type === "focus_match" ? "focus-match" : "board-signal",
+      sourceClass: item.source?.type === "cares_match" ? "cares-match" : "board-signal",
       allocLabel: formatSuggestedHours(entry.hours),
     };
   };
   const urgent = entries.filter((entry) => entry.kind === "urgent").map(decorate);
   const candidates = entries.filter((entry) => entry.kind === "candidate").map(decorate);
-  const focus = focusState({ text: plan?.focus?.text || "", updated_at: plan?.focus?.updated_at || null });
+  const cares = caresState({ text: plan?.cares?.text || "", updated_at: plan?.cares?.updated_at || null });
   const selectionBlocked = summary.count === 0 || summary.over || (needsReplace && !replaceRelated);
   return {
     subtitle: planSubtitle(plan),
-    focus: {
-      present: Boolean(plan?.focus?.present),
-      text: plan?.focus?.text || "",
-      metaLabel: focus.hasFocus ? focus.metaLabel : "Not written yet",
-      stale: Boolean(plan?.focus?.stale),
-      staleDays: plan?.focus?.stale_days ?? null,
+    cares: {
+      present: Boolean(plan?.cares?.present),
+      text: plan?.cares?.text || "",
+      metaLabel: cares.hasCares ? cares.metaLabel : "Not written yet",
+      stale: Boolean(plan?.cares?.stale),
+      staleDays: plan?.cares?.stale_days ?? null,
     },
     reads: readsSummary(plan?.reads),
     memoryNote: planMemoryNote(plan),
@@ -192,7 +192,7 @@ export function createTodayPlanner({
   plan = (payload, options) => planToday(payload, options),
   previewPrompt = (kind, request, options) => previewAiPrompt(kind, request, options),
   loadScan = () => api("/api/today-plan/scan"),
-  onEditFocus = () => {},
+  onEditCares = () => {},
   onApplied = () => {},
   notify = () => {},
 } = {}) {
@@ -202,7 +202,7 @@ export function createTodayPlanner({
   const retryButton = $("today-plan-retry"), retryRow = $("today-plan-retry-row");
   const subtitleNode = $("today-plan-subtitle"), statusNode = $("today-plan-status");
   const errorNode = $("today-plan-error"), content = $("today-plan-content");
-  const focusStrip = $("today-plan-focus-strip"), staleNode = $("today-plan-stale"), memoryNode = $("today-plan-memory");
+  const caresStrip = $("today-plan-cares-strip"), staleNode = $("today-plan-stale"), memoryNode = $("today-plan-memory");
   const warningsNode = $("today-plan-warnings"), urgentBox = $("today-plan-urgent"), urgentList = $("today-plan-urgent-list");
   const urgentNote = $("today-plan-urgent-note"), summaryNode = $("today-plan-summary");
   const candidatesNode = $("today-plan-candidates"), emptyNode = $("today-plan-empty");
@@ -289,26 +289,26 @@ export function createTodayPlanner({
     ]);
   }
 
-  function renderFocusStrip(view) {
-    focusStrip.replaceChildren();
-    focusStrip.className = view.focus.present ? "focus-strip" : "focus-strip is-empty";
-    const editButton = el("button", { class: "fs-edit", type: "button" }, [view.focus.present ? "Edit" : "Add focus"]);
+  function renderCaresStrip(view) {
+    caresStrip.replaceChildren();
+    caresStrip.className = view.cares.present ? "cares-strip" : "cares-strip is-empty";
+    const editButton = el("button", { class: "fs-edit", type: "button" }, [view.cares.present ? "Edit" : "Add cares"]);
     editButton.addEventListener("click", () => {
       close();
-      onEditFocus();
+      onEditCares();
     });
-    const head = el("div", { class: "fs-head" }, [el("span", { class: "eyebrow" }, ["Your focus · all projects"])]);
-    if (view.focus.present) {
-      head.append(el("span", { class: `fs-meta${view.focus.stale ? " warn" : ""}` }, [view.focus.metaLabel]));
+    const head = el("div", { class: "fs-head" }, [el("span", { class: "eyebrow" }, ["Your cares · all projects"])]);
+    if (view.cares.present) {
+      head.append(el("span", { class: `fs-meta${view.cares.stale ? " warn" : ""}` }, [view.cares.metaLabel]));
       head.append(editButton);
-      focusStrip.append(head, el("p", { class: "fs-raw" }, [view.focus.text]));
-      focusStrip.append(el("p", { class: "fs-read" }, [
+      caresStrip.append(head, el("p", { class: "fs-raw" }, [view.cares.text]));
+      caresStrip.append(el("p", { class: "fs-read" }, [
         el("b", {}, ["AI reads"]),
         ` · ${view.reads || "No short reads returned."}`,
       ]));
     } else {
       head.append(editButton);
-      focusStrip.append(head, el("p", { class: "fs-empty" }, ["No focus note yet. Planning from board signals, history and dependencies only."]));
+      caresStrip.append(head, el("p", { class: "fs-empty" }, ["No cares yet. Planning from board signals, history and dependencies only."]));
     }
   }
 
@@ -334,7 +334,7 @@ export function createTodayPlanner({
   function render() {
     const view = currentPlan ? buildPlanView(currentPlan, checked, { replaceRelated, needsReplace }) : null;
     subtitleNode.textContent = view ? view.subtitle
-      : loading ? "Reading all projects, Today allocations and your focus…"
+      : loading ? "Reading all projects, Today allocations and your cares…"
         : errorMessage ? "Today plan could not be prepared." : "Preparing your plan…";
     statusNode.textContent = loading ? "Preparing your plan across all projects…" : "";
     statusNode.hidden = !loading;
@@ -351,7 +351,7 @@ export function createTodayPlanner({
       renderPrompt();
       return;
     }
-    renderFocusStrip(view);
+    renderCaresStrip(view);
     staleNode.textContent = view.staleText;
     staleNode.hidden = !view.staleText;
     memoryNode.textContent = view.memoryNote;
@@ -437,7 +437,7 @@ export function createTodayPlanner({
     try {
       const result = await plan(payload, { signal: requestController.signal });
       if (sequence !== planSequence || !dialog?.open) return;
-      if (!result || result.schema_version !== 1 || result.request_id !== payload.request_id) {
+      if (!result || result.schema_version !== 2 || result.request_id !== payload.request_id) {
         throw new Error("The AI returned an unexpected Today plan response.");
       }
       currentPlan = result;

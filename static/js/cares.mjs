@@ -1,42 +1,42 @@
-/** Board-wide Focus note: pure view/editor helpers plus the native dialog adapter. */
+/** Board-wide Cares note: pure view/editor helpers plus the native dialog adapter. */
 import { openDialog, showError } from "./ui.mjs";
 import { historyRows } from "./history.mjs";
 
-export const FOCUS_STALE_DAYS = 7;
-export const FOCUS_MAX_LENGTH = 8000;
+export const CARES_STALE_DAYS = 7;
+export const CARES_MAX_LENGTH = 8000;
 
-export function focusState(focus, now = new Date()) {
-  const raw = typeof focus?.text === "string" ? focus.text : "";
+export function caresState(cares, now = new Date()) {
+  const raw = typeof cares?.text === "string" ? cares.text : "";
   const text = raw.trim() ? raw : "";
-  const hasFocus = Boolean(text.trim());
+  const hasCares = Boolean(text.trim());
   let updated = null;
-  if (typeof focus?.updated_at === "string" && focus.updated_at.trim()) {
-    const parsed = new Date(focus.updated_at);
+  if (typeof cares?.updated_at === "string" && cares.updated_at.trim()) {
+    const parsed = new Date(cares.updated_at);
     if (Number.isFinite(parsed.getTime())) updated = parsed;
   }
   const elapsed = updated ? Math.max(0, Math.floor((now.getTime() - updated.getTime()) / 86400000)) : null;
-  const days = hasFocus ? elapsed : null;
-  const stale = Boolean(hasFocus && days !== null && days >= FOCUS_STALE_DAYS);
-  const metaLabel = !hasFocus ? "Not written yet"
+  const days = hasCares ? elapsed : null;
+  const stale = Boolean(hasCares && days !== null && days >= CARES_STALE_DAYS);
+  const metaLabel = !hasCares ? "Not written yet"
     : days === null ? "Updated date unknown"
       : days === 0 ? "Updated just now"
         : `Updated ${days}d ago`;
   return {
     text,
-    hasFocus,
-    updated_at: hasFocus && typeof focus?.updated_at === "string" ? focus.updated_at : null,
+    hasCares,
+    updated_at: hasCares && typeof cares?.updated_at === "string" ? cares.updated_at : null,
     days,
     stale,
     metaLabel,
-    title: hasFocus
-      ? `Focus note · applies to all projects · ${metaLabel}`
-      : "Focus note · applies to all projects · Add a note",
+    title: hasCares
+      ? `Cares · applies to all projects · ${metaLabel}`
+      : "Cares · applies to all projects · Add a note",
   };
 }
 
-export function focusEntryView(focus, now = new Date()) {
-  const state = focusState(focus, now);
-  return { label: "Focus", title: state.title, hasFocus: state.hasFocus, stale: state.stale };
+export function caresEntryView(cares, now = new Date()) {
+  const state = caresState(cares, now);
+  return { label: "Cares", title: state.title, hasCares: state.hasCares, stale: state.stale };
 }
 
 export function readsSummary(reads) {
@@ -50,7 +50,7 @@ export function readsSummary(reads) {
 }
 
 /** Pure single-field editor state: cancel never saves; clear saves an empty note. */
-export function createFocusEditor({ getText = () => "", onSave = async () => ({}) } = {}) {
+export function createCaresEditor({ getText = () => "", onSave = async () => ({}) } = {}) {
   let draft = "";
   let open = false;
   return {
@@ -78,31 +78,31 @@ export function createFocusEditor({ getText = () => "", onSave = async () => ({}
   };
 }
 
-export const FOCUS_HISTORY_FILTER = { entity_type: "focus", entity_id: "global" };
+export const CARES_HISTORY_FILTER = { entity_type: "cares", entity_id: "global" };
 
-export function focusHistoryView(events = []) {
+export function caresHistoryView(events = []) {
   return {
     eyebrow: "GLOBAL · ALL PROJECTS",
-    title: "Focus note · history",
+    title: "Cares · history",
     note: "One board-wide note shared by every project. Saved changes, newest first.",
     rows: historyRows(events),
   };
 }
 
-export function createFocusDialog({ store, onHistory = () => {} } = {}) {
+export function createCaresDialog({ store, onHistory = () => {} } = {}) {
   const $ = (id) => document.getElementById(id);
-  const dialog = $("focus-dialog"), form = $("focus-form"), input = $("focus-input");
-  const closeButton = $("focus-close"), cancelButton = $("focus-cancel"), clearButton = $("focus-clear"), historyButton = $("focus-history");
+  const dialog = $("cares-dialog"), form = $("cares-form"), input = $("cares-input");
+  const closeButton = $("cares-close"), cancelButton = $("cares-cancel"), clearButton = $("cares-clear"), historyButton = $("cares-history");
   let busy = false;
 
-  const editor = createFocusEditor({
-    getText: () => store?.state?.focus?.text ?? "",
-    onSave: async (text) => store.mutate("/api/focus", { method: "PUT", body: { text } }),
+  const editor = createCaresEditor({
+    getText: () => store?.state?.cares?.text ?? "",
+    onSave: async (text) => store.mutate("/api/cares", { method: "PUT", body: { text } }),
   });
 
   function setBusy(value) {
     busy = value;
-    for (const button of [closeButton, cancelButton, clearButton, historyButton, $("focus-done")]) {
+    for (const button of [closeButton, cancelButton, clearButton, historyButton, $("cares-done")]) {
       if (button) button.disabled = value;
     }
     if (form) form.dataset.busy = value ? "true" : "false";
@@ -111,21 +111,21 @@ export function createFocusDialog({ store, onHistory = () => {} } = {}) {
   function close() {
     if (busy) return;
     editor.cancel();
-    showError("focus-error");
+    showError("cares-error");
     if (dialog?.open) dialog.close();
   }
 
   async function persist(text, { restore = null } = {}) {
     if (busy) return;
     setBusy(true);
-    showError("focus-error");
+    showError("cares-error");
     try {
-      await store.mutate("/api/focus", { method: "PUT", body: { text } });
+      await store.mutate("/api/cares", { method: "PUT", body: { text } });
       editor.cancel();
       if (dialog?.open) dialog.close();
     } catch (error) {
       if (restore !== null && input) input.value = restore;
-      showError("focus-error", error?.message || String(error));
+      showError("cares-error", error?.message || String(error));
     } finally {
       setBusy(false);
     }
@@ -160,7 +160,7 @@ export function createFocusDialog({ store, onHistory = () => {} } = {}) {
   dialog?.addEventListener("close", () => {
     if (!busy) {
       editor.cancel();
-      showError("focus-error");
+      showError("cares-error");
     }
   });
 
@@ -168,8 +168,8 @@ export function createFocusDialog({ store, onHistory = () => {} } = {}) {
     open() {
       const value = editor.open();
       if (input) input.value = value;
-      showError("focus-error");
-      openDialog("focus-dialog");
+      showError("cares-error");
+      openDialog("cares-dialog");
       input?.focus();
     },
     close,

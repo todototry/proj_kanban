@@ -28,7 +28,7 @@ export function historyValue(field, value, row = null) {
     const parent = [change?.old_parent, change?.new_parent].find(item => item?.id === value);
     return parent?.title ? `${parent.title} (${parent.id})` : value;
   }
-  if (field === "Focus note" && (value == null || value === "") && row?.focus_cleared) return "Cleared";
+  if (field === "Cares" && (value == null || value === "") && row?.cares_cleared) return "Cleared";
   if (field === "attention_action") return value == null || value === "" ? "Not specified (legacy)" : ATTENTION_ACTIONS.find(item => item.id === value)?.label || value;
   if (field === "stress_type") return value == null || value === "" ? "" : ATTENTION_ACTIONS.find(item => item.id === attentionActionOf(value))?.label || value;
   if (field === "delivery_risk") return value == null || value === "" ? "" : value === true || value === "True" || value === "true" ? "Flagged" : value === false || value === "False" || value === "false" ? "Not flagged" : value;
@@ -50,7 +50,7 @@ export function eventRow(item) {
   if (!item.event_type) return item;
   const payload = item.payload || {}, metadata = item.metadata || {};
   const names = { today_entered: "Today entry", today_left: "Today exit", today_transferred: "Today transfer",
-    bandwidth_changed: "Bandwidth", today_reviewed: "Today review", entity_deleted: "Deleted", focus_changed: "Focus note" };
+    bandwidth_changed: "Bandwidth", today_reviewed: "Today review", entity_deleted: "Deleted", cares_changed: "Cares" };
   const legacy = metadata.legacy_row;
   if (item.event_type === "artifact_adopted") {
     const artifact = payload || {};
@@ -97,7 +97,7 @@ export function eventRow(item) {
     evidence: metadata.evidence || legacy?.evidence, reason: metadata.reason || legacy?.reason,
     followed_parent_id: metadata.followed_parent_id, followed_parent_title: metadata.followed_parent_title,
     parent_change: metadata.parent_change || legacy?.parent_change,
-    focus_cleared: Boolean(metadata.focus_cleared || legacy?.focus_cleared) };
+    cares_cleared: Boolean(metadata.cares_cleared || legacy?.cares_cleared) };
 }
 
 export function agreementHistoryRows(log = []) {

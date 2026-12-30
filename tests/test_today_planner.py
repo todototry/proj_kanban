@@ -1,4 +1,4 @@
-"""Focus note, deterministic Today planning scan, AI plan contract and atomic apply."""
+"""Cares note, deterministic Today planning scan, AI plan contract and atomic apply."""
 
 import copy
 import json
@@ -12,6 +12,8 @@ from unittest.mock import patch
 import httpx
 
 import ai_settings
+import history_store
+import json_store
 import main
 import task_enrichment
 import today_planner
@@ -119,97 +121,97 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
     def client(self):
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://127.0.0.1:12345")
 
-    # ----- Focus -----
-    async def test_focus_defaults_migrate_with_backup_and_saves_without_task_history_or_plate_changes(self):
+    # ----- Cares -----
+    async def test_cares_defaults_migrate_with_backup_and_saves_without_task_history_or_plate_changes(self):
         data = board()
         self.write(data)
         original = main.DATA_PATH.read_bytes()
-        self.assertEqual(main.read_state()["focus"], {"text": "", "updated_at": None})
+        self.assertEqual(main.read_state()["cares"], {"text": "", "updated_at": None})
         daily = next(main.BACKUP_DIR.glob("daily-*.json"))
         self.assertEqual(daily.read_bytes(), original)
         before_state = copy.deepcopy(main.read_state())
         before_tasks = copy.deepcopy(before_state["projects"][0]["tasks"])
         before_plate = copy.deepcopy(before_state["projects"][0]["plate"])
         async with self.client() as client:
-            saved = await client.put("/api/focus", json={"text": "  先把影子验证跑通\n权限申请拖太久  "})
+            saved = await client.put("/api/cares", json={"text": "  先把影子验证跑通\n权限申请拖太久  "})
             self.assertEqual(saved.status_code, 200)
             state = saved.json()
-            self.assertEqual(state["focus"]["text"], "先把影子验证跑通\n权限申请拖太久")
-            self.assertTrue(state["focus"]["updated_at"])
+            self.assertEqual(state["cares"]["text"], "先把影子验证跑通\n权限申请拖太久")
+            self.assertTrue(state["cares"]["updated_at"])
             self.assertEqual(state["projects"][0]["tasks"], before_tasks)
             self.assertEqual(state["projects"][0]["plate"], before_plate)
-            self.assertEqual(main.read_state()["focus"], state["focus"])
-            cleared = await client.put("/api/focus", json={"text": ""})
+            self.assertEqual(main.read_state()["cares"], state["cares"])
+            cleared = await client.put("/api/cares", json={"text": ""})
             self.assertEqual(cleared.status_code, 200)
-            self.assertEqual(cleared.json()["focus"], {"text": "", "updated_at": None})
+            self.assertEqual(cleared.json()["cares"], {"text": "", "updated_at": None})
             self.assertEqual(cleared.json()["projects"][0]["tasks"], before_tasks)
-            too_long = await client.put("/api/focus", json={"text": "x" * (today_planner.FOCUS_MAX_LENGTH + 1)})
+            too_long = await client.put("/api/cares", json={"text": "x" * (today_planner.CARES_MAX_LENGTH + 1)})
             self.assertIn(too_long.status_code, (400, 422))
-            rejected = await client.put("/api/focus", json={"text": "ok", "unknown": True})
+            rejected = await client.put("/api/cares", json={"text": "ok", "unknown": True})
             self.assertIn(rejected.status_code, (400, 422))
         self.assertEqual(main.read_state()["projects"][0]["tasks"], before_tasks)
 
-    async def test_focus_history_works_across_legacy_split_and_projects_without_task_history(self):
+    async def test_cares_history_works_across_legacy_split_and_projects_without_task_history(self):
         data = board()
         self.write(data)
         main.read_state()
         for project_id, path in [(item["id"], f"/api/state?project_id={item['id']}") for item in data["projects"]]:
             state = main.read_state()
-            self.assertEqual(state["focus"], {"text": "", "updated_at": None})
+            self.assertEqual(state["cares"], {"text": "", "updated_at": None})
         async with self.client() as client:
-            first = await client.put("/api/focus", json={"text": "First global focus"})
+            first = await client.put("/api/cares", json={"text": "First global cares"})
             self.assertEqual(first.status_code, 200)
-            self.assertEqual(len(first.json()["focus_history"]), 1)
-            self.assertEqual(first.json()["focus_history"][0]["origin_state"], "")
-            self.assertEqual(first.json()["focus_history"][0]["new_state"], "First global focus")
-            second = await client.put("/api/focus", json={"text": "Second global focus"})
+            self.assertEqual(len(first.json()["cares_history"]), 1)
+            self.assertEqual(first.json()["cares_history"][0]["origin_state"], "")
+            self.assertEqual(first.json()["cares_history"][0]["new_state"], "First global cares")
+            second = await client.put("/api/cares", json={"text": "Second global cares"})
             self.assertEqual(second.status_code, 200)
-            self.assertEqual([row["new_state"] for row in second.json()["focus_history"]], ["Second global focus", "First global focus"])
+            self.assertEqual([row["new_state"] for row in second.json()["cares_history"]], ["Second global cares", "First global cares"])
             self.assertEqual(second.json()["projects"][0]["tasks"], first.json()["projects"][0]["tasks"])
             # Reads through the portable history API in legacy mode, and explicit convenience route.
-            legacy_history = await client.get("/api/history", params={"entity_type": "focus", "entity_id": "global"})
+            legacy_history = await client.get("/api/history", params={"entity_type": "cares", "entity_id": "global"})
             self.assertEqual(legacy_history.status_code, 200)
-            focus_events = [event for event in legacy_history.json()["events"] if event["entity_type"] == "focus"]
-            self.assertEqual(len(focus_events), 2)
-            self.assertEqual(focus_events[0]["payload"], {"field": "Focus note", "before": "First global focus", "after": "Second global focus"})
-            self.assertEqual(focus_events[1]["payload"], {"field": "Focus note", "before": "", "after": "First global focus"})
-            shortcut = await client.get("/api/focus/history")
+            cares_events = [event for event in legacy_history.json()["events"] if event["entity_type"] == "cares"]
+            self.assertEqual(len(cares_events), 2)
+            self.assertEqual(cares_events[0]["payload"], {"field": "Cares", "before": "First global cares", "after": "Second global cares"})
+            self.assertEqual(cares_events[1]["payload"], {"field": "Cares", "before": "", "after": "First global cares"})
+            shortcut = await client.get("/api/cares/history")
             self.assertEqual(shortcut.status_code, 200)
-            self.assertEqual([e["id"] for e in shortcut.json()["events"] if e["entity_type"] == "focus"], [e["id"] for e in focus_events])
-            # No task history events were added by Focus saves.
+            self.assertEqual([e["id"] for e in shortcut.json()["events"] if e["entity_type"] == "cares"], [e["id"] for e in cares_events])
+            # No task history events were added by Cares saves.
             task_events = (await client.get("/api/history", params={"entity_type": "task"})).json()["events"]
             self.assertEqual(task_events, [])
             migrated = await client.post("/api/history/migrate")
             self.assertEqual(migrated.status_code, 200)
         migrated_data = json.loads(main.DATA_PATH.read_text())
-        self.assertNotIn("focus_history", migrated_data)
-        self.assertEqual(migrated_data["focus"]["text"], "Second global focus")
+        self.assertNotIn("cares_history", migrated_data)
+        self.assertEqual(migrated_data["cares"]["text"], "Second global cares")
         split_history = json.loads(main.DATA_PATH.with_name("history.json").read_text())
-        focus_split = [event for event in split_history["events"] if event["entity_type"] == "focus"]
-        self.assertEqual(len(focus_split), 2)
-        self.assertEqual([event["payload"]["after"] for event in focus_split], ["First global focus", "Second global focus"])
+        cares_split = [event for event in split_history["events"] if event["entity_type"] == "cares"]
+        self.assertEqual(len(cares_split), 2)
+        self.assertEqual([event["payload"]["after"] for event in cares_split], ["First global cares", "Second global cares"])
         task_event_count = len([event for event in split_history["events"] if event["entity_type"] == "task"])
         async with self.client() as client:
-            third = await client.put("/api/focus", json={"text": "Third global focus"})
+            third = await client.put("/api/cares", json={"text": "Third global cares"})
             self.assertEqual(third.status_code, 200)
-            self.assertNotIn("focus_history", third.json())
-            cleared = await client.put("/api/focus", json={"text": ""})
+            self.assertNotIn("cares_history", third.json())
+            cleared = await client.put("/api/cares", json={"text": ""})
             self.assertEqual(cleared.status_code, 200)
-            response = await client.get("/api/history", params={"entity_type": "focus", "entity_id": "global"})
+            response = await client.get("/api/history", params={"entity_type": "cares", "entity_id": "global"})
             events = response.json()["events"]
-            self.assertEqual(events[1]["payload"]["before"], "Second global focus")
-            self.assertEqual(events[1]["payload"]["after"], "Third global focus")
-            self.assertEqual(events[0]["payload"]["before"], "Third global focus")
+            self.assertEqual(events[1]["payload"]["before"], "Second global cares")
+            self.assertEqual(events[1]["payload"]["after"], "Third global cares")
+            self.assertEqual(events[0]["payload"]["before"], "Third global cares")
             self.assertEqual(events[0]["payload"]["after"], "")
-            self.assertTrue(events[0]["metadata"]["focus_cleared"])
+            self.assertTrue(events[0]["metadata"]["cares_cleared"])
             task_after = (await client.get("/api/history", params={"entity_type": "task"})).json()["events"]
             self.assertEqual(len(task_after), task_event_count)
         split_after = json.loads(main.DATA_PATH.with_name("history.json").read_text())
-        self.assertEqual(split_after["events"][-2]["entity_type"], "focus")
+        self.assertEqual(split_after["events"][-2]["entity_type"], "cares")
         self.assertEqual(split_after["events"][-2]["entity_id"], "global")
 
     # ----- Deterministic scan -----
-    async def test_scan_is_whole_board_shared_bandwidth_and_urgent_is_independent_of_focus(self):
+    async def test_scan_is_whole_board_shared_bandwidth_and_urgent_is_independent_of_cares(self):
         data = board()
         data["projects"][0]["tasks"].append({
             "id": "parent-near", "title": "Parent near", "status": "defining", "priority": 1,
@@ -222,7 +224,7 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
         fixed_now = datetime.fromisoformat("2026-01-10T10:00:00+08:00")
         empty = today_planner.scan_board(data, now=fixed_now)
         focused_data = copy.deepcopy(data)
-        focused_data["focus"] = {"text": "想把影子验证完整跑通，但权限卡住了", "updated_at": "2026-01-09T09:00:00+08:00"}
+        focused_data["cares"] = {"text": "想把影子验证完整跑通，但权限卡住了", "updated_at": "2026-01-09T09:00:00+08:00"}
         focused = today_planner.scan_board(focused_data, now=fixed_now)
         self.assertEqual([item["task_id"] for item in empty["urgent"]], [item["task_id"] for item in focused["urgent"]])
         urgent_ids = {item["task_id"] for item in focused["urgent"]}
@@ -244,7 +246,7 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("low-note", {item["task_id"] for item in empty["notices"]})
         self.assertIn("blocks 1 task", next(item for item in empty["all_items"] if item["task"]["id"] == "blocker")["evidence_list"])
 
-    async def test_scan_surfaces_deadlines_priority_urgent_wording_and_milestones_outside_focus(self):
+    async def test_scan_surfaces_deadlines_priority_urgent_wording_and_milestones_outside_cares(self):
         data = {
             "settings": {**main.DEFAULT_SETTINGS, "daily_bandwidth": 6.0},
             "projects": [{
@@ -278,8 +280,8 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("normal", urgent_by_id)
         self.assertEqual(scan["milestone_notices"][0]["title"], "Release gate")
         self.assertEqual(scan["milestone_notices"][0]["evidence"], "Milestone due in 2d")
-        # Focus is irrelevant: the same board signals appear with an unrelated Focus note.
-        data["focus"] = {"text": "Only normal work matters", "updated_at": "2026-01-09T09:00:00+08:00"}
+        # Cares is irrelevant: the same board signals appear with an unrelated Cares note.
+        data["cares"] = {"text": "Only normal work matters", "updated_at": "2026-01-09T09:00:00+08:00"}
         focused = today_planner.scan_board(data, now=datetime.fromisoformat("2026-01-10T10:00:00+08:00"))
         self.assertEqual([item["task_id"] for item in focused["urgent"]], [item["task_id"] for item in scan["urgent"]])
         prepared = today_planner.build_plan_prompt(data, now=datetime.fromisoformat("2026-01-10T10:00:00+08:00"))
@@ -288,9 +290,9 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
         response = today_planner.build_plan_response({"reads": {}, "candidates": [], "decisions": []}, prepared, "rid")
         self.assertTrue(any(item["kind"] == "milestone" and item["title"] == "Release gate" for item in response["beyond"]))
 
-    async def test_scan_route_is_read_only_even_before_focus_migration(self):
+    async def test_scan_route_is_read_only_even_before_cares_migration(self):
         data = board()
-        data.pop("focus", None)
+        data.pop("cares", None)
         self.write(data)
         before = main.DATA_PATH.read_bytes()
         self.assertFalse(main.BACKUP_DIR.exists())
@@ -299,14 +301,14 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 200)
             payload = response.json()
             self.assertGreaterEqual(payload["urgent_count"], 1)
-            self.assertNotIn("text", payload["focus"])
+            self.assertNotIn("text", payload["cares"])
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
         self.assertFalse(main.BACKUP_DIR.exists())
 
     # ----- Prompt / preview / generation -----
     async def test_prompt_preview_is_exact_and_writes_nothing(self):
         data = board()
-        data.pop("focus", None)
+        data.pop("cares", None)
         self.write(data)
         before = main.DATA_PATH.read_bytes()
         llm = FakeLlm(result={"candidates": [], "reads": {}, "decisions": []})
@@ -326,19 +328,19 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_plan_route_pins_urgent_drops_invalid_candidates_and_never_writes_state(self):
         data = board()
-        data["focus"] = {"text": "想把影子验证跑通，权限申请拖太久", "updated_at": "2026-01-09T09:00:00+08:00"}
+        data["cares"] = {"text": "想把影子验证跑通，权限申请拖太久", "updated_at": "2026-01-09T09:00:00+08:00"}
         self.write(data)
         before = main.DATA_PATH.read_bytes()
         llm = FakeLlm(result={
             "reads": {"cares": ["ship shadow validation"], "worries": ["slow access"], "hopes": ["first comparison"], "open_questions": ["who owns access?"]},
             "candidates": [
                 {"task_id": "low-note", "hours": 1.5, "reason": "Addresses the stale card.",
-                 "source": {"type": "focus_match", "quote": "影子验证"}},
+                 "source": {"type": "cares_match", "quote": "影子验证"}},
                 {"task_id": "blocker", "hours": 2, "reason": "Blocks another task.",
                  "source": {"type": "board_signal", "evidence": "Status in_progress"}},
                 {"task_id": "blocker", "hours": 2, "reason": "Duplicate should be dropped."},
                 {"task_id": "plain-note", "hours": 1, "reason": "Invented quote should downgrade.",
-                 "source": {"type": "focus_match", "quote": "not in focus"}},
+                 "source": {"type": "cares_match", "quote": "not in cares"}},
                 {"task_id": "overdue1", "hours": 1, "reason": "Urgent duplicates must not be candidates."},
                 {"task_id": "missing", "hours": 1, "reason": "Unknown id."},
                 {"task_id": "today1", "hours": 1, "reason": "Already in Today."},
@@ -371,18 +373,18 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("missing", candidate_ids)
         self.assertEqual(candidate_ids.count("low-note"), 1)
         low = next(item for item in body["candidates"] if item["task_id"] == "low-note")
-        self.assertEqual(low["source"], {"type": "focus_match", "quote": "影子验证"})
+        self.assertEqual(low["source"], {"type": "cares_match", "quote": "影子验证"})
         self.assertEqual(low["hours"], 1.5)
         plain = next(item for item in body["candidates"] if item["task_id"] == "plain-note")
         self.assertEqual(plain["source"]["type"], "board_signal")
         self.assertTrue(plain["source"]["evidence"])
-        self.assertEqual(body["focus"]["present"], True)
+        self.assertEqual(body["cares"]["present"], True)
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
         self.assertFalse(main.BACKUP_DIR.exists())
 
-    async def test_plan_route_failure_categories_and_stale_focus(self):
+    async def test_plan_route_failure_categories_and_stale_cares(self):
         data = board()
-        data["focus"] = {"text": "Old focus", "updated_at": "2025-12-01T09:00:00+08:00"}
+        data["cares"] = {"text": "Old cares", "updated_at": "2025-12-01T09:00:00+08:00"}
         self.write(data)
         before = main.DATA_PATH.read_bytes()
         main.AI_SERVICE = task_enrichment.EnrichmentService(client=FakeLlm(error=AiError("timeout", "Timed out", 504)))
@@ -398,7 +400,8 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(invalid.status_code, 502)
             self.assertEqual(invalid.json()["detail"]["code"], "invalid_output")
             preview = await client.post("/api/ai/prompt-preview", json={"kind": "today_plan", "request": {"schema_version": 1, "request_id": "r2"}})
-            self.assertTrue(preview.json()["focus"] if "focus" in preview.json() else True)
+            self.assertIn('"cares"', preview.json()["user_prompt"])
+            self.assertNotIn('"focus"', preview.json()["user_prompt"])
             self.assertIn("stale", preview.json()["warnings"][0].lower())
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
         self.assertFalse(main.BACKUP_DIR.exists())
@@ -523,6 +526,98 @@ class TodayPlannerBackendTests(unittest.IsolatedAsyncioTestCase):
                 {"task_id": "low-note", "project_id": "p1", "bandwidth": 5},
             ]})
             self.assertEqual(unchecked.status_code, 200)
+
+    # ----- Legacy focus → cares migration -----
+    async def test_legacy_focus_state_and_embedded_history_migrate_on_load(self):
+        data = board()
+        data["focus"] = {"text": "Legacy focus", "updated_at": iso(1)}
+        data["focus_history"] = [
+            {"field_name": "Focus note", "origin_state": "Legacy focus", "new_state": "", "timestamp": "2026-01-09 10:00", "focus_cleared": True},
+            {"field_name": "Focus note", "origin_state": "", "new_state": "Legacy focus", "timestamp": "2026-01-08 10:00", "focus_cleared": False},
+        ]
+        self.write(data)
+        original = main.DATA_PATH.read_bytes()
+        state = main.read_state()
+        self.assertEqual(state["cares"], {"text": "Legacy focus", "updated_at": iso(1)})
+        self.assertNotIn("focus", state)
+        self.assertNotIn("focus_history", state)
+        self.assertEqual([row["field_name"] for row in state["cares_history"]], ["Cares", "Cares"])
+        self.assertTrue(state["cares_history"][0]["cares_cleared"])
+        self.assertFalse(state["cares_history"][1]["cares_cleared"])
+        daily = next(main.BACKUP_DIR.glob("daily-*.json"))
+        self.assertEqual(daily.read_bytes(), original)
+        async with self.client() as client:
+            cares = await client.get("/api/cares")
+            self.assertEqual(cares.json(), {"text": "Legacy focus", "updated_at": iso(1)})
+            history = await client.get("/api/cares/history")
+            events = history.json()["events"]
+            self.assertEqual(len(events), 2)
+            self.assertEqual(events[0]["entity_type"], "cares")
+            self.assertEqual(events[0]["event_type"], "cares_changed")
+            self.assertEqual(events[0]["payload"], {"field": "Cares", "before": "Legacy focus", "after": ""})
+            self.assertTrue(events[0]["metadata"]["cares_cleared"])
+
+    async def test_legacy_split_focus_events_migrate_with_backup_and_keep_ids(self):
+        history = history_store.empty_history("board_test")
+        event = history_store.append_event(
+            history, entity_type="focus", entity_id="global", project_id="board",
+            entity_title="Global focus note", event_type="focus_changed",
+            payload={"field": "Focus note", "before": "Old", "after": ""},
+            when=iso(1), metadata={"focus_cleared": True, "legacy_source": "focus_history/0"},
+        )
+        event_id = event["id"]
+        data = {"projects": [], "focus": {"text": "", "updated_at": None}, "history_ref": json_store.history_reference(history)}
+        main.DATA_PATH.write_text(json_store.encode(data).decode("utf-8"), encoding="utf-8")
+        main.DATA_PATH.with_name("history.json").write_bytes(json_store.encode(history))
+        state = main.read_state()
+        self.assertEqual(state["cares"], {"text": "", "updated_at": None})
+        self.assertNotIn("focus", state)
+        migrated_history = json.loads(main.DATA_PATH.with_name("history.json").read_text())
+        self.assertGreaterEqual(migrated_history["revision"], history["revision"] + 1)
+        self.assertEqual(len(migrated_history["events"]), 1)
+        migrated = migrated_history["events"][0]
+        self.assertEqual(migrated["id"], event_id)
+        self.assertEqual(migrated["entity_type"], "cares")
+        self.assertEqual(migrated["entity_title"], "Global cares note")
+        self.assertEqual(migrated["event_type"], "cares_changed")
+        self.assertEqual(migrated["payload"]["field"], "Cares")
+        self.assertTrue(migrated["metadata"]["cares_cleared"])
+        self.assertNotIn("focus_cleared", migrated["metadata"])
+        self.assertEqual(migrated["metadata"]["legacy_source"], "focus_history/0")
+        daily = main.BACKUP_DIR / f"daily-{main.today_iso()}"
+        self.assertTrue((daily / "history.json").is_file())
+        self.assertIn('"focus"', (daily / "data.json").read_text())
+        before = (main.DATA_PATH.read_bytes(), main.DATA_PATH.with_name("history.json").read_bytes())
+        main.read_state()
+        self.assertEqual(before, (main.DATA_PATH.read_bytes(), main.DATA_PATH.with_name("history.json").read_bytes()))
+
+    async def test_import_migrates_legacy_bundle_names(self):
+        self.write({"projects": []})
+        main.read_state()
+        history = history_store.empty_history("board_import")
+        event = history_store.append_event(
+            history, entity_type="focus", entity_id="global", project_id="board",
+            entity_title="Global focus note", event_type="focus_changed",
+            payload={"field": "Focus note", "before": "", "after": "Imported"},
+            when=iso(1), metadata={"focus_cleared": False},
+        )
+        data = {"projects": [], "focus": {"text": "Imported", "updated_at": iso(1)},
+                "history_ref": json_store.history_reference(history)}
+        expected = json_store.digest(main.DATA_PATH.read_bytes())
+        async with self.client() as client:
+            response = await client.post("/api/import", json={
+                "schema_version": 1, "data": data, "history": history, "expected_state_sha256": expected,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        imported = json.loads(main.DATA_PATH.read_text())
+        self.assertEqual(imported["cares"]["text"], "Imported")
+        self.assertNotIn("focus", imported)
+        imported_history = json.loads(main.DATA_PATH.with_name("history.json").read_text())
+        imported_event = imported_history["events"][0]
+        self.assertEqual(imported_event["id"], event["id"])
+        self.assertEqual(imported_event["entity_type"], "cares")
+        self.assertEqual(imported_event["event_type"], "cares_changed")
+        self.assertEqual(imported_event["payload"]["field"], "Cares")
 
 
 if __name__ == "__main__":

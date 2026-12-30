@@ -285,14 +285,25 @@ def ensure_data_unlocked() -> None:
         DATA_PATH.write_text('{"projects": []}\n', encoding="utf-8")
 
 
-def load_unlocked(persist_focus: bool = True) -> dict:
+def load_unlocked(persist_cares: bool = True) -> dict:
     store = json_store.JsonStore(DATA_PATH)
     ensure_data_unlocked()
     try:
-        data, _history = store.load()
+        data, history = store.load()
     except json_store.StoreError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     ensure_daily_backup_unlocked()
+    if history is not None:
+        migrated_state = today_planner.normalize_cares(data)
+        migrated_history = history_store.migrate_legacy_cares(history)
+        if migrated_history:
+            history["revision"] += 1
+            data["history_ref"] = json_store.history_reference(history)
+        if migrated_state or migrated_history:
+            try:
+                store.commit(data, history)
+            except (json_store.StoreError, OSError, ValueError) as exc:
+                raise HTTPException(status_code=500, detail=f"The cares migration could not finish. Original backups are retained: {exc}") from exc
     for project in data["projects"]:
         project.setdefault("tasks", [])
     changed = migrate_state(data)
@@ -300,7 +311,7 @@ def load_unlocked(persist_focus: bool = True) -> dict:
     settings_of(data)
     if data["settings"] != before_settings:
         changed = True
-    if today_planner.normalize_focus(data) and persist_focus:
+    if today_planner.normalize_cares(data) and persist_cares:
         changed = True
     for project in data["projects"]:
         if not isinstance(project.get("plate"), dict):
@@ -445,7 +456,7 @@ def planning_state_readonly() -> dict:
             project.setdefault("tasks", [])
         migrate_state(data)
         settings_of(data)
-        today_planner.normalize_focus(data)
+        today_planner.normalize_cares(data)
         for project in data.get("projects", []):
             plate_of(project)
         return data
@@ -453,7 +464,7 @@ def planning_state_readonly() -> dict:
 
 def update_state(mutator) -> dict:
     with LOCK:
-        data = load_unlocked(persist_focus=False)
+        data = load_unlocked(persist_cares=False)
         request = MUTATION_REQUEST.get()
         if "history_ref" in data and request:
             receipt = data.get("mutation_receipt") or {}
@@ -1920,45 +1931,45 @@ def get_state() -> dict:
     return read_state()
 
 
-class FocusIn(BaseModel):
+class CaresIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: str = Field(default="", max_length=today_planner.FOCUS_MAX_LENGTH)
+    text: str = Field(default="", max_length=today_planner.CARES_MAX_LENGTH)
 
     @field_validator("text")
     @classmethod
     def clean_text(cls, value: str) -> str:
-        return today_planner.validate_focus_text(value)
+        return today_planner.validate_cares_text(value)
 
 
-@app.get("/api/focus")
-def get_focus() -> dict:
-    return today_planner.focus_of(read_state())
+@app.get("/api/cares")
+def get_cares() -> dict:
+    return today_planner.cares_of(read_state())
 
 
-@app.put("/api/focus")
-def put_focus(body: FocusIn) -> dict:
-    text = today_planner.validate_focus_text(body.text)
+@app.put("/api/cares")
+def put_cares(body: CaresIn) -> dict:
+    text = today_planner.validate_cares_text(body.text)
 
     def mutate(data: dict) -> None:
-        previous = today_planner.focus_of(data)
+        previous = today_planner.cares_of(data)
         old_text = previous["text"]
-        data["focus"] = {"text": text, "updated_at": now_iso() if text else None}
+        data["cares"] = {"text": text, "updated_at": now_iso() if text else None}
         if text != old_text and "history_ref" not in data:
-            data.setdefault("focus_history", []).insert(0, {
-                "field_name": "Focus note",
+            data.setdefault("cares_history", []).insert(0, {
+                "field_name": "Cares",
                 "origin_state": old_text,
                 "new_state": text,
                 "timestamp": human_now(),
-                "focus_cleared": bool(old_text and not text),
+                "cares_cleared": bool(old_text and not text),
             })
 
     return update_state(mutate)
 
 
-@app.get("/api/focus/history")
-def get_focus_history(before: int | None = Query(default=None, ge=1),
+@app.get("/api/cares/history")
+def get_cares_history(before: int | None = Query(default=None, ge=1),
                       limit: int = Query(default=100, ge=1, le=500)) -> dict:
-    return get_history(entity_type=history_store.FOCUS_ENTITY_TYPE, entity_id=history_store.FOCUS_ENTITY_ID,
+    return get_history(entity_type=history_store.CARES_ENTITY_TYPE, entity_id=history_store.CARES_ENTITY_ID,
                        before=before, limit=limit)
 
 
@@ -1977,11 +1988,11 @@ def today_plan_scan() -> dict:
         "missing_hours": scan["missing_hours"],
         "urgent_count": len(scan["urgent"]),
         "urgent": scan["urgent"],
-        "focus": {
-            "present": scan["focus"]["present"],
-            "updated_at": scan["focus"]["updated_at"],
-            "stale": scan["focus"]["stale"],
-            "stale_days": scan["focus"]["stale_days"],
+        "cares": {
+            "present": scan["cares"]["present"],
+            "updated_at": scan["cares"]["updated_at"],
+            "stale": scan["cares"]["stale"],
+            "stale_days": scan["cares"]["stale_days"],
         },
     }
 
@@ -1997,6 +2008,7 @@ def migrate_history() -> dict:
             data, history = store.load()
             if history is not None:
                 return {"migrated": False, "events": len(history["events"]), "store_id": history["store_id"]}
+            today_planner.normalize_cares(data)
             prepared, history, report = history_migration.migrate(data, migrate_state)
             report["source_records_verified"] = history_migration.audit(data, history)
             # Retain the original daily bytes; add an independent immutable cutover backup.
@@ -2052,6 +2064,13 @@ def import_data(body: HistoryImport) -> dict:
                 for task in project.get("tasks", []):
                     if task.get("status") not in TRANSITIONS or "history_summary" not in task or "resume_stage" not in task:
                         raise ValueError("Imported tasks need canonical status and operational history summaries")
+            data, history = copy.deepcopy(body.data), copy.deepcopy(body.history)
+            migrated = today_planner.normalize_cares(data)
+            migrated = history_store.migrate_legacy_cares(history) or migrated
+            if migrated:
+                history["revision"] += 1
+                data["history_ref"] = json_store.history_reference(history)
+                json_store.validate_pair(data, history)
             store = json_store.JsonStore(DATA_PATH)
             store.recover()
             ensure_data_unlocked()
@@ -2060,8 +2079,8 @@ def import_data(body: HistoryImport) -> dict:
                 raise HTTPException(status_code=409, detail="The board changed since import confirmation. Export or review the latest data before retrying.")
             target = BACKUP_DIR / f"before-import-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:8]}"
             store.backup(target, extra_files=backup_dispatch_ledger_unlocked)
-            store.commit(copy.deepcopy(body.data), copy.deepcopy(body.history))
-            return {"imported": True, "backup": str(target.relative_to(DATA_PATH.parent)), "events": len(body.history["events"])}
+            store.commit(data, history)
+            return {"imported": True, "backup": str(target.relative_to(DATA_PATH.parent)), "events": len(history["events"])}
         except HTTPException:
             raise
         except (ValueError, OSError, TypeError) as exc:

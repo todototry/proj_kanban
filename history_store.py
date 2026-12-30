@@ -9,9 +9,9 @@ from datetime import datetime
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 SCHEMA_VERSION = 1
-FOCUS_ENTITY_TYPE = "focus"
-FOCUS_ENTITY_ID = "global"
-FOCUS_PROJECT_ID = "board"
+CARES_ENTITY_TYPE = "cares"
+CARES_ENTITY_ID = "global"
+CARES_PROJECT_ID = "board"
 AGREEMENT_FIELDS = {"class", "who", "scope", "deliverable", "criteria", "finish"}
 ALIGNMENT_FIELDS = {"Agreement alignment", "Work agreement confirmation", "Scope confirmation"}
 AGREEMENT_HISTORY_FIELDS = AGREEMENT_FIELDS | ALIGNMENT_FIELDS | {"Change", "Trade", "Confirm"}
@@ -151,6 +151,30 @@ def query(history, *, entity_type=None, entity_id=None, project_id=None, before=
                and (before is None or item["sequence"] < before)]
     page = matches[:limit]
     return {"events": copy.deepcopy(page), "next_before": page[-1]["sequence"] if len(matches) > limit else None}
+
+
+def migrate_legacy_cares(history):
+    """Rename legacy focus-note events to cares naming while keeping event identities."""
+    changed = False
+    for item in history["events"]:
+        if item.get("entity_type") == "focus":
+            item["entity_type"] = CARES_ENTITY_TYPE
+            changed = True
+        if item.get("entity_title") == "Global focus note":
+            item["entity_title"] = "Global cares note"
+            changed = True
+        if item.get("event_type") == "focus_changed":
+            item["event_type"] = "cares_changed"
+            changed = True
+        payload = item.get("payload")
+        if isinstance(payload, dict) and payload.get("field") == "Focus note":
+            payload["field"] = "Cares"
+            changed = True
+        metadata = item.get("metadata")
+        if isinstance(metadata, dict) and "focus_cleared" in metadata:
+            metadata["cares_cleared"] = metadata.pop("focus_cleared")
+            changed = True
+    return changed
 
 
 def validate_history(history):

@@ -86,7 +86,7 @@ def document_digest(document):
 
 def validate_pair(data, history):
     validate_state(data)
-    if "focus_history" in data:
+    if "focus_history" in data or "cares_history" in data:
         raise StoreError("Split state must not contain historical arrays")
     history_store.validate_history(history)
     if data.get("history_ref") != history_reference(history):
