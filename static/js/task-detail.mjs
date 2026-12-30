@@ -168,7 +168,10 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
       dialog.close();
       if (restoreFocus) {
         const discussion = document.querySelector(`#discussion-workspace:not([hidden]) [data-discussion-task-id="${CSS.escape(id)}"]`);
-        (discussion || document.querySelector(`.card[data-task-id="${CSS.escape(id)}"]`))?.focus({ preventScroll: true });
+        const target = discussion
+          || document.querySelector(`.card[data-task-id="${CSS.escape(id)}"]`)
+          || document.querySelector(`.plan-details[data-plan-details="${CSS.escape(id)}"]`);
+        target?.focus({ preventScroll: true });
       }
       return true;
     } finally {

@@ -101,6 +101,7 @@ const todayPlanner = createTodayPlanner({
   store,
   onEditCares: () => caresDialog.open(),
   onApplied: () => { folded = false; remember(KEYS.today, "open"); applyFold(); },
+  onOpenTask: (id) => safe(() => detail.open(id)),
 });
 document.addEventListener("kanban:open-agent-run", (event) => {
   if (!event.detail?.runId) return;

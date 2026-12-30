@@ -1506,7 +1506,11 @@ dialog.today-plan-dialog { width: min(720px, calc(100vw - 32px)); max-width: 720
 .today-plan-body .plan-card input[type="checkbox"]::after { content: ""; width: 8px; height: 4.5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: rotate(-45deg) translateY(-1px); opacity: 0; }
 .today-plan-body .plan-card input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
 .today-plan-body .plan-card input[type="checkbox"]:checked::after { opacity: 1; }
+.today-plan-body .plan-card .plan-select { flex: 1; min-width: 0; display: flex; flex-direction: row; align-items: center; gap: 8px; cursor: pointer; font-size: inherit; font-weight: inherit; }
 .today-plan-body .plan-card .main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.today-plan-body .plan-card .plan-details { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--faint); cursor: pointer; opacity: .55; transition: color .12s, background .12s, opacity .12s; }
+.today-plan-body .plan-card:hover .plan-details, .today-plan-body .plan-card:focus-within .plan-details { opacity: 1; }
+.today-plan-body .plan-card .plan-details:hover, .today-plan-body .plan-card .plan-details:focus-visible { color: var(--accent-dark); background: var(--accent-soft); opacity: 1; }
 .plan-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .plan-title { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 550; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .plan-row .alloc { flex: none; color: var(--muted); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; }

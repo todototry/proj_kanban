@@ -1,7 +1,7 @@
 /** Today Planner view model, dialog wiring and explicit apply helper. */
 import { api } from "./api.mjs";
 import { planToday, previewAiPrompt } from "./ai-api.mjs";
-import { el, openDialog } from "./ui.mjs";
+import { el, icon, openDialog } from "./ui.mjs";
 import { caresState, readsSummary } from "./cares.mjs";
 import { formatDay, stageName, localDay, overdue } from "./workflow.mjs";
 
@@ -252,6 +252,7 @@ export function createTodayPlanner({
   loadScan = () => api("/api/today-plan/scan"),
   onEditCares = () => {},
   onApplied = () => {},
+  onOpenTask = () => {},
   notify = () => {},
 } = {}) {
   const $ = (id) => document.getElementById(id);
@@ -338,15 +339,27 @@ export function createTodayPlanner({
       ...entry.chips.map((chip) => el("span", { class: `plan-chip ${chip.cls}` }, [chip.text])),
       el("span", { class: `plan-source ${entry.sourceClass}` }, [entry.sourceCompact]),
     ];
-    return el("label", { class: `plan-card ${entry.priorityClass}${entry.off ? " is-off" : ""}`, title: entry.item.reason || entry.item.title || "" }, [
-      checkbox,
-      el("div", { class: "main" }, [
-        el("div", { class: "plan-row" }, [
-          el("span", { class: "plan-title" }, [entry.item.title]),
-          el("span", { class: "alloc", title: "Suggested hours" }, [entry.allocLabel]),
+    const details = el("button", {
+      type: "button", class: "plan-details", "data-plan-details": entry.item.task_id,
+      "aria-label": `Open task details for ${entry.item.title}`, title: "Open task details",
+    }, [icon("info", 14)]);
+    details.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenTask(entry.item.task_id, entry.item);
+    });
+    return el("div", { class: `plan-card ${entry.priorityClass}${entry.off ? " is-off" : ""}`, "data-task-id": entry.item.task_id, title: entry.item.reason || entry.item.title || "" }, [
+      el("label", { class: "plan-select" }, [
+        checkbox,
+        el("div", { class: "main" }, [
+          el("div", { class: "plan-row" }, [
+            el("span", { class: "plan-title" }, [entry.item.title]),
+            el("span", { class: "alloc", title: "Suggested hours" }, [entry.allocLabel]),
+          ]),
+          el("div", { class: "plan-meta" }, meta),
         ]),
-        el("div", { class: "plan-meta" }, meta),
       ]),
+      details,
     ]);
   }
 
