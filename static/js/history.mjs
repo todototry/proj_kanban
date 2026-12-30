@@ -117,9 +117,10 @@ export function historyTable(rows, label = "Change history") {
   const bodyRows = rows.map((row) => {
     const field = el("td", {}, [historyFieldName(row)]);
     const runCell = el("td", { class: "history-agent-run-cell" });
+    const evidence = Array.isArray(row.evidence) ? row.evidence.filter((item) => typeof item === "string" && item.trim()) : [];
     if (row.agent_run_id) {
       const template = row.agent_template_label || row.agent_template_id;
-      const details = [actionLabel(row), template, row.change_kind, ...(row.evidence || [])].filter(Boolean);
+      const details = [actionLabel(row), template, row.change_kind, ...evidence].filter(Boolean);
       const source = el("button", {
         type: "button",
         class: "text-button history-agent-source history-agent-run",
@@ -132,6 +133,9 @@ export function historyTable(rows, label = "Change history") {
       runCell.append(source);
     } else {
       runCell.textContent = "—";
+    }
+    if (evidence.length) {
+      runCell.append(el("div", { class: "history-evidence-list", "aria-label": "Evidence" }, evidence.map((item) => el("code", { class: "history-evidence" }, [item]))));
     }
     return el("tr", {}, [el("td", {}, [row.timestamp ?? "—"]), field, ...(showRun ? [runCell] : []),
       ...[row.origin_state, row.new_state].map((value) => {

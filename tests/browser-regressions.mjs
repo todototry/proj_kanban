@@ -1101,7 +1101,7 @@ test("Decide has exactly three choices, even when saving a draft", () => {
   form.remove();
 });
 
-let writes = [], failSave = false, histories = [], attentionHistoryRequests = [], milestoneActions = [], stakeholderActions = [];
+let writes = [], failSave = false, histories = [], attentionHistoryRequests = [], milestoneActions = [], stakeholderActions = [], agentHistoryActions = [];
 const aiTest = { projection: null, generator: null, planGenerator: null, aliasGenerator: null, previewPrompt: null, promptSettingsCalls: 0, openSettingsCalls: 0, loadSettings: null };
 const store = {
   state: { projects: [structuredClone(initial)] }, workflow: rules,
@@ -1133,7 +1133,7 @@ const store = {
     return this.state;
   },
 };
-const detail = createTaskDetail({ store, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => { detailCatalogs.open(projectId, "scenes"); }, onOpenAiSettings: () => { aiTest.openSettingsCalls += 1; }, onOpenPromptSettings: () => { aiTest.promptSettingsCalls += 1; }, aiLoadSettings: (...args) => aiTest.loadSettings ? aiTest.loadSettings(...args) : Promise.resolve(aiTest.projection), aiGenerate: (...args) => aiTest.generator(...args), aiPlanSubtasks: (...args) => aiTest.planGenerator(...args), aiPreviewPrompt: (...args) => aiTest.previewPrompt ? aiTest.previewPrompt(...args) : Promise.resolve({ schema_version: 1, kind: args[0], prompt_version: "task-enrich-v2", prompt_revision: "fallback", system_prompt: "SYSTEM", user_prompt: "USER", endpoint: null, content_language: "English", target_fields: [], warnings: [], prompt_path: "prompts/task-ai-enrichment.json" }), aiGenerateAlias: (...args) => aiTest.aliasGenerator ? aiTest.aliasGenerator(...args) : Promise.resolve({ alias: "" }) });
+const detail = createTaskDetail({ store, onHistory: (id, field) => { histories.push(id); attentionHistoryRequests.push({ id, field }); }, onAgentHistory: (id) => agentHistoryActions.push(id), onMilestone: (projectId, milestoneId) => milestoneActions.push({ projectId, milestoneId }), onManageStakeholders: (projectId) => { stakeholderActions.push(projectId); detailCatalogs.open(projectId, "stakeholders"); }, onManageMeetings: (projectId) => { detailCatalogs.open(projectId, "scenes"); }, onOpenAiSettings: () => { aiTest.openSettingsCalls += 1; }, onOpenPromptSettings: () => { aiTest.promptSettingsCalls += 1; }, aiLoadSettings: (...args) => aiTest.loadSettings ? aiTest.loadSettings(...args) : Promise.resolve(aiTest.projection), aiGenerate: (...args) => aiTest.generator(...args), aiPlanSubtasks: (...args) => aiTest.planGenerator(...args), aiPreviewPrompt: (...args) => aiTest.previewPrompt ? aiTest.previewPrompt(...args) : Promise.resolve({ schema_version: 1, kind: args[0], prompt_version: "task-enrich-v2", prompt_revision: "fallback", system_prompt: "SYSTEM", user_prompt: "USER", endpoint: null, content_language: "English", target_fields: [], warnings: [], prompt_path: "prompts/task-ai-enrichment.json" }), aiGenerateAlias: (...args) => aiTest.aliasGenerator ? aiTest.aliasGenerator(...args) : Promise.resolve({ alias: "" }) });
 const detailCatalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 aiTest.setFailSave = (value) => { failSave = value; };
 aiTest.getWrites = () => writes;
@@ -2275,6 +2275,16 @@ test("History tables handle empty, cleared and literal multiline states", () => 
   equal(table.querySelectorAll("tbody td")[4].textContent, "—");
   assert(!table.querySelector("b"), "History must not interpret user text as HTML");
 });
+test("Adopted field evidence is visible in history tables, not only a tooltip", () => {
+  const table = historyTable([{
+    timestamp: "2026-12-29T10:00:00Z", field_name: "scope", origin_state: "", new_state: "Scope",
+    agent_run_id: "run-9", agent_template_label: "Define task", human_action: "adopt_result",
+    evidence: ["a.py:12", "commit abc123"],
+  }]);
+  const evidenceCodes = [...table.querySelectorAll(".history-evidence")].map((node) => node.textContent);
+  equal(evidenceCodes, ["a.py:12", "commit abc123"]);
+  assert(table.querySelector(".history-agent-run")?.textContent === "run-9", "agent run link should stay intact beside evidence");
+});
 
 test("Opening Current history commits and refreshes the latest saved change", async () => {
   await detail.open("a");
@@ -2973,19 +2983,36 @@ test("Task detail loads adopted artifacts from the run endpoint and artifact pop
         location: "4a91c2e", summary: "", metrics: [], tags: [], attrs: {}, raw_kind: "screenshot", run_id: "run-9",
         template_id: "start-development", adopted_at: "2026-12-29T10:00:00Z", source: "agent_result" },
     ];
+    store.history = async () => [{
+      entity_id: "a", sequence: 1, event_type: "field_changed", time_text: "2026-12-29T10:00:00Z",
+      payload: { field: "description", before: "Old", after: "New" },
+      metadata: { agent_run_id: "run-9", agent_template_label: "Start development", human_action: "adopt_result", evidence: ["a.py:12"] },
+    }];
+    agentHistoryActions = [];
     await detail.open("a");
     const section = document.querySelector(".detail-artifacts");
     assert(section && section.textContent.includes("Artifacts / Evidence (2)"), "Task detail artifacts section/count missing");
+    const evidenceRow = section.querySelector('[data-evidence-field="description"]');
+    assert(evidenceRow && evidenceRow.textContent.includes("a.py:12") && evidenceRow.textContent.includes("run-9"), "task detail should show adopted field evidence with its source run");
     const leftColumn = section.closest(".detail-properties");
     const description = leftColumn?.querySelector(".detail-description-field");
     assert(leftColumn && description && description.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING, "artifacts section should scroll in the left column after description");
     assert(section.textContent.includes("benchmark / failure_rate") && section.textContent.includes("Benchmark run") && section.textContent.includes("failure_rate = 0 ratio"), "artifact card content missing");
     assert(section.textContent.includes("run: run-9") && section.textContent.includes("source: agent_result"), "artifact card provenance missing");
+    const historyEntry = section.querySelector('[data-agent-history="true"]');
+    assert(historyEntry && historyEntry.textContent.includes("Agent run history"), "task artifact header should expose the agent run history entry");
+    agentHistoryActions = [];
+    historyEntry.click();
+    await pause(60);
+    equal(agentHistoryActions, ["a"]);
+    assert(!document.getElementById("task-detail").open, "agent run history entry should close and save task detail first");
+    await detail.open("a");
+    const reopenedSection = document.querySelector(".detail-artifacts");
     const originalClipboard = navigator.clipboard;
     let copied = null;
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value) => { copied = value; } } });
     try {
-      section.querySelector('[data-artifact-id="artifact_run-9_0"]').click();
+      reopenedSection.querySelector('[data-artifact-id="artifact_run-9_0"]').click();
       const pop = document.querySelector("dialog.artifact-popover");
       assert(pop && pop.open, "artifact detail popover did not open");
       for (const value of ["benchmark / failure_rate", "Benchmark run", "Failure rate dropped", "https://example.com/bench.json", "failure_rate = 0 ratio", "run-9", "start-development", "agent_result"]) {
@@ -3001,7 +3028,7 @@ test("Task detail loads adopted artifacts from the run endpoint and artifact pop
     } finally {
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
     }
-    section.querySelector('[data-artifact-id="artifact_run-9_1"]').click();
+    reopenedSection.querySelector('[data-artifact-id="artifact_run-9_1"]').click();
     const popover = document.querySelector("dialog.artifact-popover");
     assert(popover.textContent.includes("other") && popover.textContent.includes("raw: screenshot"), "raw_kind provenance missing for other artifact");
     assert(!popover.querySelector("[data-artifact-open-link]"), "non-URL location must not show Open link");
@@ -3015,11 +3042,12 @@ test("Task detail loads adopted artifacts from the run endpoint and artifact pop
     // Direct card run link also opens source run review.
     let linked = null;
     document.addEventListener("kanban:open-agent-run", (event) => { linked = event.detail; }, { once: true });
-    section.querySelector('[data-artifact-id="artifact_run-9_1"] [data-artifact-run]').click();
+    reopenedSection.querySelector('[data-artifact-id="artifact_run-9_1"] [data-artifact-run]').click();
     await pause(60);
     assert(linked && linked.runId === "run-9" && linked.focusArtifact === "artifact_run-9_1", "card run link wrong");
   } finally {
     delete store.artifacts;
+    delete store.history;
     store.state.projects[0].tasks = originalTasks;
     await detail.close();
   }
@@ -3117,9 +3145,17 @@ registerGanttTests(test, assert, equal);
 
 async function run() {
   const results = [];
-  for (const { name, run } of tests) {
-    try { await run(); results.push({ name, passed: true }); }
-    catch (error) { results.push({ name, passed: false, error: error.message, stack: error.stack }); }
+  if (innerWidth < 1280 || innerHeight < 900) {
+    results.push({
+      name: "Browser regression viewport",
+      passed: false,
+      error: `Desktop layout assertions require at least a 1280x900 viewport (1440x1100 recommended); current viewport is ${innerWidth}x${innerHeight}. Resize the browser window and reload /__tests__.`,
+    });
+  } else {
+    for (const { name, run } of tests) {
+      try { await run(); results.push({ name, passed: true }); }
+      catch (error) { results.push({ name, passed: false, error: error.message, stack: error.stack }); }
+    }
   }
   tooltips.hide();
   const summary = { passed: results.filter((result) => result.passed).length, total: results.length, results };

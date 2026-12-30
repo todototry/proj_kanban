@@ -1,7 +1,7 @@
 import { el, icon, choiceField } from "./ui.mjs";
 import { COLUMNS, PRIORITIES, QUESTIONS, stageName, priorityOf, stressOf, stressLevel, progressOf, progressState, questionsFor, checkPreview, detailCheckRequirement, detailCheckState, questionField, readChecks, canAddSubtask, subtaskSummary, executionComplete, transitionAllowed } from "./workflow.mjs";
 import { ATTENTION_ACTIONS, attentionState, attentionNotePrompt } from "./attention.mjs";
-import { historyRows, historyTable } from "./history.mjs";
+import { historyRows, historyTable, historyFieldName } from "./history.mjs";
 import { createScopePanel } from "./scope-panel.mjs";
 import { AGREEMENT_FIELDS, agreementState, agreementValues, alignmentNote } from "./scope.mjs";
 import { associations } from "./schedule.mjs";
@@ -92,7 +92,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, onOpenPromptSettings = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiPreviewPrompt = undefined, aiPlanSubtasks = undefined, aiGenerateAlias = generateTaskAlias }) {
+export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, onOpenPromptSettings = () => {}, onAgentHistory = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiPreviewPrompt = undefined, aiPlanSubtasks = undefined, aiGenerateAlias = generateTaskAlias }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -240,72 +240,109 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
     const properties = el("section", { class: "detail-properties", "aria-label": "Task properties" });
     const checkSection = el("section", { class: "detail-checks", "aria-label": "All task checks" });
     form.append(el("div", { class: "detail-layout" }, [properties, checkSection]));
-    const openArtifactSource = (runId, artifact = null) => {
+    const openRunSource = (runId, { artifact = null, field = null } = {}) => {
       if (!runId) return;
       const fire = () => document.dispatchEvent(new CustomEvent("kanban:open-agent-run", {
         bubbles: true,
-        detail: { runId, taskId: id, focusArtifact: artifact?.id || null, view: "review", historyOpen: true },
+        detail: { runId, taskId: id, focusArtifact: artifact?.id || null, focusField: field, view: "review", historyOpen: true },
       }));
       Promise.resolve(close({ restoreFocus: false })).then(fire, fire);
     };
+    const openArtifactSource = (runId, artifact = null) => openRunSource(runId, { artifact });
+    const evidenceRowsFrom = (rows) => historyRows(rows || []).map((row) => ({
+      row,
+      evidence: Array.isArray(row?.evidence) ? row.evidence.filter((item) => typeof item === "string" && item.trim()) : [],
+    })).filter((item) => item.evidence.length);
+    let artifactRecords = Array.isArray(embeddedArtifacts) ? embeddedArtifacts : [];
+    let evidenceRows = evidenceRowsFrom(task.action_log);
     const artifactSection = el("section", { class: "detail-section detail-artifacts", "aria-label": "Artifacts and evidence" });
-    const renderArtifactCards = (records) => {
-      const artifactCards = (Array.isArray(records) ? records : []).filter((artifact) => artifact && typeof artifact === "object");
+    const renderArtifactCards = () => {
+      const artifactCards = artifactRecords.filter((artifact) => artifact && typeof artifact === "object");
+      const historyButton = el("button", {
+        type: "button", class: "text-button artifact-history-entry", "data-agent-history": "true",
+        "aria-label": "Open agent run history for this task", title: "Task history and agent runs",
+      }, [icon("history", 14), "Agent run history"]);
+      historyButton.addEventListener("click", () => afterClose(() => onAgentHistory(id)));
       artifactSection.replaceChildren(
-        el("h3", {}, [`Artifacts / Evidence (${artifactCards.length})`]),
-        el("p", { class: "field-hint" }, ["采纳自 Agent result 的交付物；点击查看详情或打开来源 run。"]),
+        el("div", { class: "detail-section-heading detail-artifacts-heading" }, [
+          el("h3", {}, [`Artifacts / Evidence (${artifactCards.length})`]),
+          historyButton,
+        ]),
+        el("p", { class: "field-hint" }, ["采纳自 Agent result 的交付物；字段采纳的 evidence 一并保留在下方。点击查看详情或打开来源 run。"]),
       );
       if (!artifactCards.length) {
         artifactSection.append(el("div", { class: "artifacts-empty" }, ["No adopted artifacts yet. Adopted artifacts from Result review appear here."]));
-        return;
+      } else {
+        artifactSection.append(el("div", { class: "artifact-card-list" }, artifactCards.map((artifact) => {
+          const kind = artifact.kind || "other";
+          const subtype = artifact.subtype ? ` / ${artifact.subtype}` : "";
+          const metrics = Array.isArray(artifact.metrics) ? artifact.metrics : [];
+          const metricsNode = metrics.length
+            ? el("div", { class: "metrics" }, metrics.map((metric) => el("span", { class: "metric" }, [
+              `${metric.name} = ${metric.value}${metric.unit ? ` ${metric.unit}` : ""}`,
+            ])))
+            : null;
+          const runButton = el("button", { type: "button", class: "link artifact-run-link", "data-artifact-run": artifact.run_id || "" }, ["打开 run review"]);
+          runButton.addEventListener("click", (event) => {
+            event.stopPropagation();
+            openArtifactSource(artifact.run_id, artifact);
+          });
+          const card = el("div", {
+            class: "artifact-card", tabindex: "0", role: "button",
+            "aria-label": `Artifact ${artifact.label || kind}. Open details`,
+            "data-artifact-id": artifact.id || "",
+          }, [
+            el("div", { class: "artifact-card-head" }, [
+              el("span", { class: "chip artifact" }, [`${kind}${subtype}`]),
+              el("strong", {}, [artifact.label || "(untitled)"]),
+              el("span", { class: "badge" }, [`source: ${artifact.source || "agent_result"}`]),
+              artifact.run_id ? el("span", { class: "badge mono" }, [`run: ${artifact.run_id}`]) : null,
+            ].filter(Boolean)),
+            el("div", { class: "muted artifact-card-summary" }, [artifact.summary || "—"]),
+            el("div", { class: "artifact-card-location-row" }, [
+              el("span", { class: "mono artifact-card-location" }, [artifact.location || "—"]),
+              metricsNode,
+            ].filter(Boolean)),
+            el("div", { class: "field-hint artifact-card-provenance" }, [
+              `template: ${artifact.template_id || "—"} · adopted_at: ${artifact.adopted_at || "—"} · `,
+              runButton,
+            ]),
+          ].filter(Boolean));
+          const openDetails = () => openArtifactDetail(artifact, {
+            taskId: id, runId: artifact.run_id || null, anchor: card,
+            onOpenRun: (runId) => openArtifactSource(runId, artifact),
+          });
+          card.addEventListener("click", openDetails);
+          card.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openDetails(); }
+          });
+          return card;
+        })));
       }
-      artifactSection.append(el("div", { class: "artifact-card-list" }, artifactCards.map((artifact) => {
-        const kind = artifact.kind || "other";
-        const subtype = artifact.subtype ? ` / ${artifact.subtype}` : "";
-        const metrics = Array.isArray(artifact.metrics) ? artifact.metrics : [];
-        const metricsNode = metrics.length
-          ? el("div", { class: "metrics" }, metrics.map((metric) => el("span", { class: "metric" }, [
-            `${metric.name} = ${metric.value}${metric.unit ? ` ${metric.unit}` : ""}`,
-          ])))
-          : null;
-        const runButton = el("button", { type: "button", class: "link artifact-run-link", "data-artifact-run": artifact.run_id || "" }, ["打开 run review"]);
-        runButton.addEventListener("click", (event) => {
-          event.stopPropagation();
-          openArtifactSource(artifact.run_id, artifact);
-        });
-        const card = el("div", {
-          class: "artifact-card", tabindex: "0", role: "button",
-          "aria-label": `Artifact ${artifact.label || kind}. Open details`,
-          "data-artifact-id": artifact.id || "",
-        }, [
-          el("div", { class: "artifact-card-head" }, [
-            el("span", { class: "chip artifact" }, [`${kind}${subtype}`]),
-            el("strong", {}, [artifact.label || "(untitled)"]),
-            el("span", { class: "badge" }, [`source: ${artifact.source || "agent_result"}`]),
-            artifact.run_id ? el("span", { class: "badge mono" }, [`run: ${artifact.run_id}`]) : null,
-          ].filter(Boolean)),
-          el("div", { class: "muted artifact-card-summary" }, [artifact.summary || "—"]),
-          el("div", { class: "artifact-card-location-row" }, [
-            el("span", { class: "mono artifact-card-location" }, [artifact.location || "—"]),
-            metricsNode,
-          ].filter(Boolean)),
-          el("div", { class: "field-hint artifact-card-provenance" }, [
-            `template: ${artifact.template_id || "—"} · adopted_at: ${artifact.adopted_at || "—"} · `,
-            runButton,
-          ]),
-        ].filter(Boolean));
-        const openDetails = () => openArtifactDetail(artifact, {
-          taskId: id, runId: artifact.run_id || null, anchor: card,
-          onOpenRun: (runId) => openArtifactSource(runId, artifact),
-        });
-        card.addEventListener("click", openDetails);
-        card.addEventListener("keydown", (event) => {
-          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openDetails(); }
-        });
-        return card;
-      })));
+      if (evidenceRows.length) {
+        artifactSection.append(el("div", { class: "artifact-evidence-block" }, [
+          el("h4", {}, [`Adopted field evidence (${evidenceRows.length})`]),
+          ...evidenceRows.map(({ row, evidence }) => {
+            const runButton = row.agent_run_id
+              ? el("button", { type: "button", class: "link artifact-evidence-run", "data-evidence-run": row.agent_run_id }, [row.agent_run_id])
+              : null;
+            if (runButton) runButton.addEventListener("click", (event) => {
+              event.stopPropagation();
+              openRunSource(row.agent_run_id, { field: row.field_name });
+            });
+            return el("div", { class: "artifact-evidence-row", "data-evidence-field": row.field_name || "" }, [
+              el("div", { class: "artifact-evidence-head" }, [
+                el("span", { class: "chip field" }, [historyFieldName(row)]),
+                runButton,
+                el("span", { class: "muted" }, [row.timestamp || "—"]),
+              ].filter(Boolean)),
+              el("div", { class: "evidence" }, evidence.map((text) => el("code", {}, [text]))),
+            ]);
+          }),
+        ]));
+      }
     };
-    renderArtifactCards(embeddedArtifacts);
+    renderArtifactCards();
     const planningProject = store.state.projects.find((item) => item.tasks?.some((t) => t.id === id));
     const linked = associations(planningProject, id);
     const tools = el("div", { class: "detail-tools" });
@@ -784,11 +821,17 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
     });
     dialog.showModal();
     refreshResetSize();
-    if (typeof store.artifacts === "function") {
-      try {
-        const loaded = await store.artifacts(id);
-        if (taskId === id && dialog.open) renderArtifactCards(loaded);
-      } catch { /* Keep embedded fallback when the run store is unavailable. */ }
+    if (typeof store.artifacts === "function" || typeof store.history === "function") {
+      const artifactsTask = typeof store.artifacts === "function"
+        ? Promise.resolve(store.artifacts(id)).catch(() => null) : Promise.resolve(null);
+      const historyTask = typeof store.history === "function"
+        ? Promise.resolve(store.history({ entity_type: "task", entity_id: id })).catch(() => null) : Promise.resolve(null);
+      const [loadedArtifacts, loadedEvents] = await Promise.all([artifactsTask, historyTask]);
+      if (taskId === id && dialog.open) {
+        if (Array.isArray(loadedArtifacts)) artifactRecords = loadedArtifacts;
+        if (Array.isArray(loadedEvents) && loadedEvents.length) evidenceRows = evidenceRowsFrom(loadedEvents);
+        renderArtifactCards();
+      }
     }
     if (!initial.alias.trim()) {
       const requestTitle = readForm().title.trim();

@@ -17,7 +17,7 @@ let planNumber = 0, rejectMutation = false, detail, detailsById = {}, templates,
 const historyEvents = [
   { event_type: "field_changed", time_text: "2026-12-28T10:15:00Z", occurred_at: "2026-12-28T10:15:00Z", entity_id: "t",
     payload: { field: "scope", before: "", after: "Only parser" },
-    metadata: { agent_run_id: "run-old", agent_template_id: "define-task", agent_template_label: "Define task", human_action: "adopt_result" } },
+    metadata: { agent_run_id: "run-old", agent_template_id: "define-task", agent_template_label: "Define task", human_action: "adopt_result", evidence: ["a.py:1"] } },
   { event_type: "artifact_adopted", time_text: "2026-12-28T10:15:05Z", occurred_at: "2026-12-28T10:15:05Z", entity_id: "t",
     payload: { id: "artifact_run-old_0", kind: "note", subtype: "decision", label: "Work agreement", location: "data.json · task fields", summary: "Aligned", metrics: [], run_id: "run-old", template_id: "define-task" },
     metadata: { agent_run_id: "run-old", agent_template_id: "define-task", agent_template_label: "Define task", human_action: "adopt_artifact" } },
@@ -403,7 +403,7 @@ test("history dock opens left of panel, switches runs read-only, timeline links 
   document.querySelector('#dispatch-run-dialog [data-history-tab="timeline"]').click();
   await until(() => document.querySelector('#dispatch-run-dialog [data-history-body]').textContent.includes("Updated Scope") || document.querySelector('#dispatch-run-dialog [data-history-body]').textContent.includes("Updated"));
   const timelineText = document.querySelector('#dispatch-run-dialog [data-history-body]').textContent;
-  for (const value of ["Launch", "Define task", "Adopted Work agreement (note)", "Updated"]) assert(timelineText.includes(value), `timeline missing: ${value}`);
+  for (const value of ["Launch", "Define task", "Adopted Work agreement (note)", "Updated", "a.py:1"]) assert(timelineText.includes(value), `timeline missing: ${value}`);
   const timelineLink = document.querySelector('#dispatch-run-dialog .timeline-run-link[data-open-run="run-test"]');
   assert(timelineLink, "timeline run link missing");
   timelineLink.click();
@@ -501,6 +501,7 @@ test("portable history renders artifact_adopted and run source links open Result
   assert(host.querySelectorAll("th").length === 5 && host.querySelectorAll("th")[2].textContent === "Agent run", "history columns replaced");
   const link = host.querySelector('[data-agent-run-id="run-test"]');
   assert(link && link.textContent === "run-test", "clickable run ID missing");
+  assert(host.querySelector(".history-evidence")?.textContent === "a.py:1" && host.textContent.includes("a.py:1"), "adopted field evidence should be visibly rendered in the history table");
   assert(host.textContent.includes("Adopted artifact Work agreement (note)"), "artifact_adopted event not rendered");
   let source;
   document.addEventListener("kanban:open-agent-run", (e) => { source = e.detail; }, { once: true });

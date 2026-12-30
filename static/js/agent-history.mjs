@@ -130,6 +130,7 @@ export function timelineItems(runs = [], events = []) {
         field: payload.field || payload.field_name || "field",
         before: payload.before,
         after: payload.after,
+        evidence: Array.isArray(metadata.evidence) ? metadata.evidence.filter((item) => typeof item === "string" && item.trim()) : [],
         event,
       });
     } else if (event.event_type === "artifact_adopted") {

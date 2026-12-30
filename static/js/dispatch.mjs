@@ -543,6 +543,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
                   type: "button", class: "link mono timeline-run-link", "data-open-run": item.runId,
                   title: "Open result review",
                 }, [item.runId]) : null,
+                (item.evidence || []).length ? el("div", { class: "evidence timeline-evidence", "aria-label": "Evidence" }, item.evidence.map((text) => el("code", {}, [text]))) : null,
                 run ? el("div", { class: "field-hint" }, [`${runTemplateName(run)}${run.template_stage ? ` · ${run.template_stage}` : ""}`]) : null,
               ]);
               const activate = () => {

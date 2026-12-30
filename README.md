@@ -212,7 +212,7 @@ For native DOM regressions and safe manual browser checks:
 .venv/bin/python tests/browser_server.py
 ```
 
-Open http://127.0.0.1:12346/__tests__ for the automated browser results. Open http://127.0.0.1:12346/ to test real mouse dragging and responsive layouts. This server creates isolated temporary task data and never reads or writes personal `data.json`.
+Open http://127.0.0.1:12346/__tests__ for the automated browser results. Run it in a desktop browser viewport of at least 1280×900 (1440×1100 recommended): these regressions assert desktop board, dialog and Gantt layout, and a narrower viewport fails fast with a clear viewport message instead of layout false negatives. Open http://127.0.0.1:12346/ to test real mouse dragging and responsive layouts. This server creates isolated temporary task data and never reads or writes personal `data.json`.
 
 For focused milestone/Gantt browser checks, open http://127.0.0.1:12346/__tests__/gantt-checks.html on that same isolated server.
 

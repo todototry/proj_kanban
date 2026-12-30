@@ -61,7 +61,7 @@ test("timeline merges ledger run projections and history events newest first", (
     {
       event_type: "field_changed", occurred_at: "2026-12-28T10:15:00Z", time_text: "2026-12-28T10:15:00Z",
       payload: { field: "scope", before: "", after: "Scope" },
-      metadata: { agent_run_id: "run-1", human_action: "adopt_result" },
+      metadata: { agent_run_id: "run-1", human_action: "adopt_result", evidence: ["a.py:1", " ", 3] },
     },
   ];
   const items = timelineItems(runs, events);
@@ -74,6 +74,7 @@ test("timeline merges ledger run projections and history events newest first", (
   assert.equal(timelineItemText(artifact), "Adopted Work agreement (note)");
   const field = items.find((item) => item.type === "field_changed");
   assert.equal(field.runId, "run-1");
+  assert.deepEqual(field.evidence, ["a.py:1"]);
   assert.equal(timelineItemText(field), "Updated Scope · before/after recorded");
   assert.equal(latestPendingRun([{ id: "run-x", decision_status: "pending", result_parsed: true }]).id, "run-x");
 });
