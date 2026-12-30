@@ -22,13 +22,15 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 import agent_workflow
 import ai_prompts
 import ai_settings
+import ask_ai
+import ask_store
 import history_store
 import history_migration
 import json_store
@@ -1622,12 +1624,17 @@ class TaskPatch(BaseModel):
 async def lifespan(_app: FastAPI):
     with LOCK:
         ensure_data_unlocked()
+    try:
+        ask_store.recover_interrupted(ask_directory())
+    except Exception:
+        LOGGER.warning("Ask AI history recovery skipped", exc_info=True)
     yield
 
 
 app = FastAPI(title="Project board", version="1.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 AI_SERVICE = task_enrichment.EnrichmentService()
+ASK_SERVICE = ask_ai.AskService()
 
 
 @app.middleware("http")
@@ -1801,6 +1808,141 @@ async def ai_today_plan(request: Request, body: dict = Body(...)) -> dict:
         return await await_ai_request(request, AI_SERVICE.plan_today(body, planning_state_readonly))
     except task_enrichment.AiError as exc:
         raise ai_failure(exc) from exc
+
+
+class AskQuickRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    thread_id: str | None = Field(default=None, max_length=64, pattern=r"^ask_[0-9a-f]{12}$")
+    question: str = Field(min_length=1, max_length=ask_ai.MAX_QUESTION_LENGTH)
+
+    @field_validator("thread_id", mode="before")
+    @classmethod
+    def blank_thread_id(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
+
+    @field_validator("question", mode="before")
+    @classmethod
+    def clean_question(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+def ask_directory() -> Path:
+    return DATA_PATH.parent / ".ask_ai"
+
+
+def ask_sse(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+@app.get("/api/ask/history")
+def ask_history(request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        return {"threads": ask_store.list_threads(ask_directory())}
+    except ask_store.AskStoreError as exc:
+        raise HTTPException(status_code=500, detail={"code": "store_failed", "message": str(exc)}) from exc
+
+
+@app.get("/api/ask/threads/{thread_id}")
+def ask_get_thread(thread_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        thread = ask_store.get_thread(ask_directory(), thread_id)
+    except ask_store.AskStoreError as exc:
+        raise HTTPException(status_code=500, detail={"code": "store_failed", "message": str(exc)}) from exc
+    if thread is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Conversation not found."})
+    return {"thread": thread}
+
+
+@app.delete("/api/ask/threads/{thread_id}")
+def ask_delete_thread(thread_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        deleted = ask_store.delete_thread(ask_directory(), thread_id)
+    except ask_store.AskStoreError as exc:
+        raise HTTPException(status_code=500, detail={"code": "store_failed", "message": str(exc)}) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Conversation not found."})
+    return {"deleted": True, "thread_id": thread_id}
+
+
+@app.post("/api/ask/quick/stream")
+async def ask_quick_stream(request: Request, body: AskQuickRequest) -> StreamingResponse:
+    require_ai_request(request)
+    directory = ask_directory()
+    try:
+        profile = ASK_SERVICE.load_profile()
+        prepared = ASK_SERVICE.prepare(directory, body.model_dump())
+    except task_enrichment.AiError as exc:
+        raise ai_failure(exc) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "invalid_request", "message": str(exc)}) from exc
+    except ask_store.AskStoreError as exc:
+        raise HTTPException(status_code=500, detail={"code": "store_failed", "message": str(exc)}) from exc
+    thread_id = prepared["thread_id"]
+    message_id = prepared["message_id"]
+    messages = prepared["messages"]
+
+    async def events():
+        parts = []
+        finalized = False
+        last_flush = 0.0
+        yield ask_sse("meta", {"thread_id": thread_id, "message_id": message_id, "model": profile.get("model")})
+
+        async def save(status: str, error: str | None = None):
+            nonlocal finalized
+            ask_store.update_assistant(directory, thread_id, message_id, content="".join(parts), status=status, error=error)
+            finalized = True
+
+        try:
+            async for delta in ASK_SERVICE.stream(profile, messages):
+                parts.append(delta)
+                now = asyncio.get_running_loop().time()
+                if now - last_flush >= 0.25:
+                    ask_store.update_assistant(directory, thread_id, message_id, content="".join(parts), status="streaming")
+                    last_flush = now
+                yield ask_sse("delta", {"text": delta})
+                if await request.is_disconnected():
+                    raise asyncio.CancelledError()
+            await save("done")
+            yield ask_sse("done", {"thread_id": thread_id, "message_id": message_id, "status": "done"})
+        except asyncio.CancelledError:
+            if not finalized:
+                try:
+                    await save("cancelled", "Stopped")
+                except Exception:
+                    LOGGER.warning("Ask AI partial response could not be saved", exc_info=True)
+            raise
+        except task_enrichment.AiError as exc:
+            if not finalized:
+                try:
+                    await save("failed", exc.message)
+                except Exception:
+                    LOGGER.warning("Ask AI failed response could not be saved", exc_info=True)
+            yield ask_sse("error", {"code": exc.code, "message": exc.message, "thread_id": thread_id, "message_id": message_id})
+        except Exception:
+            LOGGER.warning("Ask AI stream failed", exc_info=True)
+            message = "The AI request could not be completed."
+            if not finalized:
+                try:
+                    await save("failed", message)
+                except Exception:
+                    LOGGER.warning("Ask AI failed response could not be saved", exc_info=True)
+            yield ask_sse("error", {"code": "ask_failed", "message": message, "thread_id": thread_id, "message_id": message_id})
+        finally:
+            if not finalized:
+                try:
+                    ask_store.update_assistant(directory, thread_id, message_id, content="".join(parts), status="cancelled", error="Stopped")
+                except Exception:
+                    LOGGER.warning("Ask AI partial response could not be saved", exc_info=True)
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @app.get("/api/ai/settings")

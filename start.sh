@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 PORT="${PORT:-12345}"
 
+kill $(lsof -tiTCP:"$PORT" -sTCP:LISTEN) 2>/dev/null || true
+
 if [[ ! -x .venv/bin/uvicorn ]]; then
   python3 -m venv .venv
   .venv/bin/pip install -r requirements.txt

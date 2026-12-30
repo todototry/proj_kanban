@@ -21,6 +21,7 @@ import { createAgentTemplates } from "./agent-templates.mjs";
 import { createRecentRuns } from "./recent-runs.mjs";
 import { createCaresDialog, caresEntryView, caresHistoryView, CARES_HISTORY_FILTER } from "./cares.mjs";
 import { createTodayPlanner } from "./today-planner.mjs";
+import { createAskAi } from "./ask-ai.mjs";
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { project: "proj_kanban_project", backlog: "proj_kanban_backlog", archive: "proj_kanban_archive", today: "proj_kanban_plate", status: "proj_kanban_status" };
@@ -75,6 +76,7 @@ const board = createBoard({ board: $("board"), todayList: $("today-list"), today
 let detail;
 const aiSettings = createAiSettings({ onChange: () => detail?.refreshAi?.() });
 const aiPromptSettings = createAiPromptSettings({ onChange: () => { detail?.refreshAi?.(); } });
+createAskAi({ onOpenAiSettings: () => aiSettings.open() });
 const agentTemplates = createAgentTemplates({
   onChange: (saved) => dispatch?.syncTemplateConfig?.(saved),
   onNavigate: (tab) => safe(() => dispatch.openFlowTab(tab)),

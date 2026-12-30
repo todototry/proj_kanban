@@ -30,3 +30,5 @@ backups/
 # END AI-NATIVE-DEV SDLC OUTPUTS
 
 .worktrees/
+
+/.ask_ai/

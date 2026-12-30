@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import json
 import re
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 import ai_settings
 
 MAX_RESPONSE_BYTES = 128 * 1024
+STREAM_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+STREAM_MAX_RECEIVED_BYTES = 16 * 1024 * 1024
 CONNECT_TIMEOUT_SECONDS = 5.0
 GENERATION_TIMEOUT_SECONDS = 60.0
 TEST_TIMEOUT_SECONDS = 15.0
@@ -61,6 +65,28 @@ class HttpxTransport:
                             raise AiError("invalid_output", "The AI response was too large to review safely.", 502)
                         chunks.append(chunk)
                     return TransportResponse(response.status_code, b"".join(chunks), dict(response.headers))
+        except AiError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise AiError("timeout", "The AI request timed out. Your draft is still here; try again when the proxy is ready.", 504) from exc
+        except httpx.RequestError as exc:
+            raise AiError("proxy_offline", "The local AI proxy is unavailable. Check that CC Switch and its local proxy are running.", 503) from exc
+
+    @asynccontextmanager
+    async def stream(self, url: str, headers: dict, payload: dict, *, timeout: float):
+        import httpx
+
+        limits = httpx.Limits(max_connections=1, max_keepalive_connections=0)
+        timeout_config = httpx.Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=timeout, write=timeout, pool=CONNECT_TIMEOUT_SECONDS)
+        try:
+            async with httpx.AsyncClient(
+                follow_redirects=False,
+                trust_env=False,
+                timeout=timeout_config,
+                limits=limits,
+            ) as client:
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
+                    yield response
         except AiError:
             raise
         except httpx.TimeoutException as exc:
@@ -121,6 +147,48 @@ def request_for(profile: dict, system_prompt: str, user_prompt: str, token: str 
         }
     else:
         raise AiError("invalid_configuration", "Choose a supported AI protocol.", 400)
+    return endpoint_for(profile), headers, payload
+
+
+def messages_request_for(profile: dict, system_prompt: str, messages: list[dict], token: str | None,
+                         *, stream: bool = False, max_tokens: int = 4096) -> tuple[str, dict, dict]:
+    protocol = profile["protocol"]
+    model = profile["model"]
+    clean = [{"role": item["role"], "content": item["content"]} for item in messages
+             if isinstance(item, dict) and item.get("role") in {"user", "assistant"}
+             and isinstance(item.get("content"), str) and item["content"].strip()]
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}
+    if protocol == "anthropic":
+        headers["anthropic-version"] = "2023-06-01"
+        if token:
+            headers["x-api-key"] = token
+        payload = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "system": system_prompt,
+            "messages": clean,
+        }
+    elif protocol == "openai_responses":
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        payload = {
+            "model": model,
+            "instructions": system_prompt,
+            "input": clean,
+            "max_output_tokens": max_tokens,
+        }
+    elif protocol == "openai_chat":
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        payload = {
+            "model": model,
+            "messages": [{"role": "system", "content": system_prompt}, *clean],
+            "max_tokens": max_tokens,
+        }
+    else:
+        raise AiError("invalid_configuration", "Choose a supported AI protocol.", 400)
+    if stream:
+        payload["stream"] = True
     return endpoint_for(profile), headers, payload
 
 
@@ -228,6 +296,130 @@ def strict_json_object(text: str) -> dict:
     raise AiError("invalid_output", "The AI did not return one JSON object. Regenerate and review the next result.", 502)
 
 
+def _parse_sse_block(raw: str) -> dict | None:
+    event = "message"
+    data_lines = []
+    for line in re.split(r"\r?\n", raw):
+        if not line or line.startswith(":"):
+            continue
+        field, separator, value = line.partition(":")
+        if separator and value.startswith(" "):
+            value = value[1:]
+        if field == "event":
+            event = value
+        elif field == "data":
+            data_lines.append(value)
+    if not data_lines:
+        return None
+    return {"event": event, "data": "\n".join(data_lines)}
+
+
+async def _iter_sse_events(chunks):
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    buffer = ""
+    async for chunk in chunks:
+        if not isinstance(chunk, (bytes, bytearray)):
+            chunk = str(chunk).encode("utf-8")
+        buffer += decoder.decode(bytes(chunk))
+        while True:
+            match = re.search(r"\r?\n\r?\n", buffer)
+            if not match:
+                break
+            raw = buffer[:match.start()]
+            buffer = buffer[match.end():]
+            parsed = _parse_sse_block(raw)
+            if parsed:
+                yield parsed
+    buffer += decoder.decode(b"", final=True)
+    if buffer.strip():
+        parsed = _parse_sse_block(buffer)
+        if parsed:
+            yield parsed
+
+
+def _content_parts(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if not isinstance(value, list):
+        return []
+    parts = []
+    for item in value:
+        if isinstance(item, dict) and item.get("type") in {"text", "output_text"} and isinstance(item.get("text"), str):
+            parts.append(item["text"])
+    return parts
+
+
+def _stream_event_delta(protocol: str, event: dict) -> tuple[str | None, bool]:
+    """Return (text delta, finished) for one provider SSE event."""
+    name = event.get("event") or "message"
+    data = event.get("data") or ""
+    stripped = data.strip()
+    if stripped == "[DONE]":
+        return None, True
+    try:
+        payload = json.loads(stripped) if stripped else {}
+    except (ValueError, TypeError) as exc:
+        raise AiError("invalid_output", "The local AI proxy returned an unexpected stream event.", 502) from exc
+    if not isinstance(payload, dict):
+        raise AiError("invalid_output", "The local AI proxy returned an unexpected stream event.", 502)
+    if protocol == "anthropic":
+        kind = payload.get("type") or name
+        if kind == "error":
+            raise AiError("upstream_error", "The local AI proxy could not complete the request. Try again, then check the proxy profile.", 502)
+        if kind == "content_block_delta":
+            delta = payload.get("delta")
+            if isinstance(delta, dict) and delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
+                return delta["text"], False
+        if kind == "content_block_start":
+            block = payload.get("content_block")
+            if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+                return block["text"], False
+        if kind == "message_stop":
+            return None, True
+        return None, False
+    if protocol == "openai_chat":
+        if isinstance(payload.get("error"), (dict, str)):
+            raise AiError("upstream_error", "The local AI proxy could not complete the request. Try again, then check the proxy profile.", 502)
+        choices = payload.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return None, False
+        choice = choices[0]
+        delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
+        text = "".join(_content_parts(delta.get("content")))
+        if text:
+            return text, False
+        message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+        text = "".join(_content_parts(message.get("content")))
+        return (text or None), False
+    if protocol == "openai_responses":
+        kind = payload.get("type") or name
+        if kind in {"error", "response.failed"} or isinstance(payload.get("error"), (dict, str)):
+            raise AiError("upstream_error", "The local AI proxy could not complete the request. Try again, then check the proxy profile.", 502)
+        if kind == "response.output_text.delta":
+            delta = payload.get("delta")
+            if isinstance(delta, str):
+                return delta, False
+        if kind == "response.completed":
+            return None, True
+        return None, False
+    raise AiError("invalid_configuration", "Choose a supported AI protocol.", 400)
+
+
+def _status_error(status: int) -> None:
+    if 300 <= status < 400:
+        raise AiError("unsupported_route_model", "The local proxy redirected the AI request. Check the protocol, base URL and model in Settings → AI.", 502)
+    if status in {401, 403}:
+        raise AiError("upstream_auth", "The local proxy rejected authentication. Check the proxy profile or set KANBAN_AI_API_KEY for the server.", 502)
+    if status == 404:
+        raise AiError("unsupported_route_model", "The selected protocol, route or model is not supported by this proxy.", 502)
+    if status == 429:
+        raise AiError("busy", "The AI provider is busy or rate-limited. Wait, then retry explicitly.", 429)
+    if 400 <= status < 500:
+        raise AiError("unsupported_route_model", "The local proxy rejected the selected protocol, route or model.", 502)
+    if status < 200 or status >= 300:
+        raise AiError("upstream_error", "The local AI proxy could not complete the request. Try again, then check the proxy profile.", 502)
+
+
 class LlmClient:
     def __init__(self, transport=None, max_concurrency: int = MAX_CONCURRENT_REQUESTS):
         if not isinstance(max_concurrency, int) or max_concurrency < 1:
@@ -302,5 +494,78 @@ class LlmClient:
                         + "Return only one complete strict JSON object now, with no prose, Markdown or code fences. "
                         + "Keep summary and reasons concise so the JSON is not truncated."
                     )
+        finally:
+            self._active -= 1
+
+    async def stream_text(self, profile: dict, system_prompt: str, messages: list[dict], *, timeout: float,
+                          max_response_bytes: int = STREAM_MAX_RESPONSE_BYTES,
+                          max_received_bytes: int = STREAM_MAX_RECEIVED_BYTES):
+        """Yield free-form text deltas from the configured local AI endpoint."""
+        if self._active >= self.max_concurrency:
+            raise AiError("busy", "Too many AI requests are still running. Wait for one to finish, then try again.", 429)
+        self._active += 1
+        try:
+            url, headers, payload = messages_request_for(profile, system_prompt, messages, ai_settings.auth_token(), stream=True)
+            stream_method = getattr(self.transport, "stream", None)
+            if stream_method is None:
+                response = await self.transport.post(url, {**headers, "Accept": "application/json"},
+                                                     {**payload, "stream": False}, timeout=timeout)
+                _status_error(response.status_code)
+                content = response.content if isinstance(response.content, (bytes, bytearray)) else b""
+                if len(content) > max_received_bytes:
+                    raise AiError("invalid_output", "The AI response was too large to display. Try a narrower question.", 502)
+                try:
+                    envelope = json.loads(content.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError, TypeError) as exc:
+                    raise AiError("invalid_output", "The local AI proxy returned an unexpected response.", 502) from exc
+                text = _response_text(profile["protocol"], envelope)
+                if len(text.encode("utf-8")) > max_response_bytes:
+                    raise AiError("invalid_output", "The AI response was too large to display. Try a narrower question.", 502)
+                if text:
+                    yield text
+                return
+            async with stream_method(url, headers, payload, timeout=timeout) as response:
+                _status_error(response.status_code)
+                response_headers = {str(key).lower(): str(value) for key, value in dict(response.headers or {}).items()}
+                content_type = response_headers.get("content-type", "").lower()
+                if "text/event-stream" not in content_type:
+                    chunks, size = [], 0
+                    async for chunk in response.aiter_bytes():
+                        data = bytes(chunk)
+                        size += len(data)
+                        if size > max_received_bytes:
+                            raise AiError("invalid_output", "The AI response was too large to display. Try a narrower question.", 502)
+                        chunks.append(data)
+                    try:
+                        envelope = json.loads(b"".join(chunks).decode("utf-8"))
+                    except (UnicodeDecodeError, ValueError, TypeError) as exc:
+                        raise AiError("invalid_output", "The local AI proxy returned an unexpected response.", 502) from exc
+                    text = _response_text(profile["protocol"], envelope)
+                    if len(text.encode("utf-8")) > max_response_bytes:
+                        raise AiError("invalid_output", "The AI response was too large to display. Try a narrower question.", 502)
+                    if text:
+                        yield text
+                    return
+                received = 0
+                emitted = 0
+
+                async def checked_chunks():
+                    nonlocal received
+                    async for chunk in response.aiter_bytes():
+                        data = bytes(chunk)
+                        received += len(data)
+                        if received > max_received_bytes:
+                            raise AiError("invalid_output", "The AI response was too large to display. Try a narrower question.", 502)
+                        yield data
+
+                async for event in _iter_sse_events(checked_chunks()):
+                    delta, finished = _stream_event_delta(profile["protocol"], event)
+                    if delta:
+                        emitted += len(delta.encode("utf-8"))
+                        if emitted > max_response_bytes:
+                            raise AiError("invalid_output", "The AI response was too large to display. Try a narrower question.", 502)
+                        yield delta
+                    if finished:
+                        break
         finally:
             self._active -= 1

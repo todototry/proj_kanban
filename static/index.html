@@ -646,6 +646,47 @@
   <dialog id="confirm-dialog" aria-labelledby="confirm-title" class="form-dialog">
     <form id="confirm-form" class="dialog-shell"><header class="dialog-header"><h2 id="confirm-title">Delete task?</h2></header><div class="dialog-body"><p id="confirm-note" class="dialog-note"></p><p id="confirm-error" class="form-error" role="alert" hidden></p></div><footer class="dialog-actions"><button class="button secondary" type="button" data-dismiss="confirm-dialog">Keep it</button><button class="button danger" type="submit">Delete</button></footer></form>
   </dialog>
+  <button id="open-ask-ai" class="ask-ai-launcher" type="button" aria-haspopup="dialog" aria-controls="ask-ai-panel" aria-expanded="false" title="Ask AI"><span class="ask-ai-launcher-icon" aria-hidden="true"></span><span>Ask AI</span></button>
+  <section id="ask-ai-panel" class="ask-ai-panel" role="dialog" aria-labelledby="ask-ai-title" hidden>
+    <header class="ask-ai-header">
+      <div class="ask-ai-heading">
+        <span class="ask-ai-mark" aria-hidden="true">✦</span>
+        <h2 id="ask-ai-title">Ask AI</h2>
+        <span class="ask-ai-mode">Quick</span>
+      </div>
+      <div class="ask-ai-header-actions">
+        <button id="ask-ai-pin" class="button quiet ask-ai-pin" type="button" aria-label="Pin panel" aria-pressed="true" title="Pin panel">Pinned</button>
+        <button id="ask-ai-close" class="icon-button" type="button" aria-label="Close Ask AI" title="Close Ask AI">×</button>
+      </div>
+    </header>
+    <div class="ask-ai-body">
+      <aside class="ask-ai-history" aria-label="Ask AI history">
+        <div class="ask-ai-history-head">
+          <span class="ask-ai-history-label">History</span>
+          <button id="ask-ai-new" class="text-button ask-ai-new" type="button">New chat</button>
+        </div>
+        <div id="ask-ai-history-list" class="ask-ai-history-list"></div>
+        <p id="ask-ai-history-empty" class="field-hint ask-ai-history-empty">No conversations yet</p>
+      </aside>
+      <div class="ask-ai-chat">
+        <div id="ask-ai-messages" class="ask-ai-messages" role="log" aria-live="polite" aria-label="Conversation" hidden></div>
+        <div id="ask-ai-empty" class="ask-ai-empty">
+          <strong>Ask anything</strong>
+          <p class="field-hint">Quick answers using your configured AI endpoint.</p>
+        </div>
+        <p id="ask-ai-error" class="form-error ask-ai-error" role="alert" hidden></p>
+        <form id="ask-ai-form" class="ask-ai-composer">
+          <textarea id="ask-ai-input" rows="2" maxlength="20000" placeholder="Ask anything..." aria-label="Ask AI question" spellcheck="true"></textarea>
+          <div class="ask-ai-composer-actions">
+            <span class="field-hint ask-ai-composer-hint">Enter to send · Shift+Enter new line</span>
+            <button id="ask-ai-settings" class="text-button" type="button" hidden>Open AI settings</button>
+            <button id="ask-ai-stop" class="button secondary" type="button" hidden>Stop</button>
+            <button id="ask-ai-send" class="button primary" type="submit" disabled>Send</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
   <noscript><p class="notice">Enable JavaScript to use your local project board.</p></noscript>
 </body>
 </html>

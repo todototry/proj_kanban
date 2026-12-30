@@ -8,7 +8,7 @@ A local, calm workspace for projects, stage questions, and today's focus. FastAP
 ./start.sh
 ```
 
-Open http://127.0.0.1:12345. Alternatively, use `just run`. Change the port with `PORT=8080 ./start.sh`. The first launch creates `.venv` and installs the Python requirements.
+Open http://127.0.0.1:12345. Alternatively, use `just run`. Change the port with `PORT=8080 ./start.sh`; it stops an existing listener on that port before starting. The first launch creates `.venv` and installs the Python requirements.
 
 **After upgrading an already-running board, stop and restart the server, then refresh the browser.** Existing data stays supported. To explicitly separate history, choose **Settings → Separate history**; a byte-preserving migration backup is created first. Never let an older server write a migrated store. See [Portable history](docs/portable-history.md).
 
@@ -97,6 +97,7 @@ user edits. See [draft format and mappings](.agents/skills/kanban-task-create/re
 - **Settings:** stage questions may be required or optional; this does not enable arbitrary stage skipping. Settings also contains capacity/force controls, complete backups/export, explicit history separation, and confirmed complete-package import (replacement, not merge).
 - **AI task enrichment:** each eligible text field has a compact **✨** button for single-field improvement, and **✨ AI improve task** runs a whole-task review. Every entry opens a small popup and generates immediately using the whole current task context and field shadow comments. UI chrome, tooltips and model summary/reason/questions are English; suggested field content follows the task title language. The whole-task popup organizes improvement by horizontal **status tabs** (Backlog, Defining, In progress, Blocked, Delivering, Archived) and a vertical **field rail** for the active status defaults from `status_defaults`; opening selects the current task status and generates it immediately, while switching status uses session cache and ungenerated statuses offer **Generate N fields**. Only fields with suggestions carry an **OK** checkbox (wording/evidence start checked, proposals start unchecked); editing Suggested clears that field's OK. Each field detail shows field name/kind, the field's **question** before Current/Suggested, reason, and **Regenerate this field**. **Fields…** edits only the active status target set (Back discards, Reset defaults restores, Regenerate applies and requires fresh results); **Apply N fields** batches accepted fields across visited statuses through one guarded save and closes on success. Regenerate opens an instruction dialog and targets the current field, accepted fields or the single field using the previous comparison. **Settings → AI settings…** stores private loopback endpoints with a default endpoint and editable model aliases; connection tests are optional diagnostics and never gate generation. The popup header **⋯** menu offers **View prompt** (final rendered System/User prompt for current status targets with field questions, instructions, templates, locked contract and `prompt_revision`), **Prompt settings…** and **AI settings…**. Editable schema v2 prompt configuration lives in Git-tracked `prompts/task-ai-enrichment.json` with separate whole-task/single-field system prompts, global instructions, 18 field questions/instructions/templates and per-status defaults; v1 files migrate on read and the server always appends its locked JSON/safety contract. Private endpoints stay outside board state/backups/exports. AI never changes status, dates, links, Attention category, relationships or agreement confirmation. For subtasks, the bounded context sent with both whole-task and single-field requests includes the parent task definition and sibling subtask summaries; top-level tasks include key direct child summaries, guided by the editable system prompts. See [AI task enrichment](docs/task-ai-enrichment.md).
 - **AI subtask planning:** top-level tasks in Defining, In progress, Blocked or Delivering have an independent **✨ AI plan subtasks** action inside the **Subtasks** section. It first checks whether Pain, Value, Scope, Deliverable, Criteria and related definition fields are clear enough to split; unclear definitions show one numbered tab per unclear definition field (up to all 8) with a prefilled editable draft/question on the right and an **OK** checkbox at each tab's right end (plus **Accept all**). Accepted tabs are distinctly marked, the save button names how many accepted answers will be saved, and only accepted answers are applied before re-checking. A ready plan proposes at most six direct one-level subtasks as a compact title + one-line outcome checklist; each row's **Details** exposes editable description and key fields. The user edits, selects and explicitly creates them, and children inherit the parent's saved current stage and alias. AI field suggestions are encouraged to be concise (target 240 chars, hard cap 320) while still filling every shadow-comment slot. No board state is written by checking or planning. See [AI subtask planning](docs/subtask-planning.md).
+- **Ask AI quick panel:** a global floating **Ask AI** button opens a draggable, resizable, pin-able quick-chat panel on every view. It uses the saved default AI endpoint/model from **Settings → AI** and streams replies over SSE with incremental Markdown display, a **Stop** control that preserves partial output, and follow-up context within the conversation. The left **History** list shows each conversation's title and time, supports **New chat** and confirmed deletion, and persists history outside board state/export in the project-local ignored `.ask_ai/` directory (`index.json` plus `threads/<id>.json`), separate from `data.json`/`history.json`. All UI copy is English; only quick chat is included (no agent mode). Interrupted streams recover as cancelled after restart.
 
 ### Compact move confirmations
 
@@ -169,14 +170,17 @@ Stress appears in details with a score, band label and band-colored slider: **0�
 | `static/js/check-tooltip.mjs` | Shared top-layer check previews, hover/focus and dismissal |
 | `static/js/task-detail.mjs` | Draft sessions, autosave and explicit log commits |
 | `ai_settings.py` | Private loopback AI profile, sanitized projection and atomic test metadata |
+| `ask_store.py` | Private ignored `.ask_ai/` history store: index, threads, atomic writes and interrupted recovery |
+| `ask_ai.py` | Quick Ask AI prompt, request validation and streaming answer service |
 | `ai_prompts.py` | Git-tracked schema v2 prompt configuration, v1 migration, defaults, validation and revision |
 | `prompts/task-ai-enrichment.json` | Complete shipped v2 prompt defaults: system prompts, field questions/instructions/templates and status defaults |
 | `task_enrichment.py` | Field/whole-task contracts, config-driven prompts, locked safety contract, refinement and strict validation |
 | `today_planner.py` | Deterministic cross-project Today scan, bounded plan prompt and grounded output validation |
 | `static/js/cares.mjs` / `today-planner.mjs` | Global Cares editor/view helpers and Today Planner dialog/view model/apply wiring |
-| `llm_client.py` | Loopback protocol adapters, deadlines, concurrency and redacted failures |
+| `llm_client.py` | Loopback protocol adapters, SSE streaming, deadlines, concurrency and redacted failures |
 | `static/js/ai-api.mjs` | Dedicated AI metadata/generation requests outside board mutation queue |
 | `static/js/ai-settings.mjs` | Global AI settings: endpoints, default selection, model aliases and optional connection tests |
+| `static/js/ask-ai.mjs` / `ask-api.mjs` | Floating Ask AI panel, streaming chat UI, history list and SSE client helpers |
 | `static/js/ai-prompts.mjs` | Prompt settings v2 dialog: system prompts, field guides, status defaults, reset and locked rules |
 | `agent_workflow.py` / `agent_results.py` | Shared Agent template library, Request/Task/Output prompt rendering, configurable footer and `kanban.result.v1` parsing |
 | `config/agent-prompts.json` | Git-tracked flat shared template library and result schema |
@@ -242,6 +246,9 @@ For portable-history migration/import checks, start a fresh isolated server and 
 | POST | `/api/projects/{id}/plate/open` | Reopen Today |
 | PATCH | `/api/settings` | Update guidance and Today checks |
 | GET / PUT | `/api/ai/settings` | Sanitized local AI profile and contract including field questions and status defaults; save loopback-only configuration |
+| GET | `/api/ask/history` | List Ask AI conversation summaries from `.ask_ai/index.json` |
+| GET / DELETE | `/api/ask/threads/{id}` | Read or delete one Ask AI conversation |
+| POST | `/api/ask/quick/stream` | Stream a quick Ask AI reply as SSE (`meta`, `delta`, `done`, `error`) and persist partial/final content |
 | GET / PUT | `/api/ai/prompts` | Read/write v2 Git-tracked prompt config with v1 migration, defaults, validation and locked rules |
 | POST | `/api/ai/prompt-preview` | Render exact System/User prompt with prompt_revision for field/task enrichment or `today_plan`; no model call or board writes |
 | POST | `/api/ai/test` | Synthetic protocol/model connection test; does not save an unsaved candidate |
@@ -263,4 +270,4 @@ State-changing API responses return the complete state. Backup returns its relat
 
 `update_subtasks: true` is supported by parent status moves and combined Today entry/exit moves. Legacy `subtask_checks` payloads remain accepted (only for direct children), but do not modify child answers or add child gates. Independent subtask moves still require their own valid transitions and checks.
 
-`data.json`, `backups/`, `.venv/`, and `.env*` are not tracked. First launch copies `data.example.json` only when personal data does not already exist.
+`data.json`, `backups/`, `.venv/`, `.ask_ai/`, and `.env*` are not tracked. First launch copies `data.example.json` only when personal data does not already exist.
