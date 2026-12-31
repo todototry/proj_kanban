@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "run_id": "followup-browser-02",
+  "purpose": "Real browser insight creation reveals exact returned Backlog target and settings capture",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "spec.md \u00a7\u00a72.1,2.2,2.3,8"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "4b3c27b0578453cf8ccf40dad228bf56b1691087",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T09:38:46.831620+00:00",
+  "ended": "2026-12-31T09:38:47.128700+00:00",
+  "status": "failed",
+  "command": {
+    "argv": [
+      "/Users/I744932/workstreams/categorization/proj_kanban/.venv/bin/python",
+      "docs/sdlc/20261231-163935-ai-automation-design-restoration/runs/followup-browser-02/scripts/browser.py"
+    ],
+    "exit_code": 1,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "inputs/40948adf58bf-inbox-browser.mjs",
+      "sha256": "40948adf58bf09ac12c81392db1e2f25b004f431535090bf16669dcda53c4996",
+      "bytes": 17555
+    },
+    {
+      "path": "inputs/4f15da5c8658-automation-settings.mjs",
+      "sha256": "4f15da5c8658a8bef6c5edb2761677f01e636f042a9b5c8fa3f232759fbf78bd",
+      "bytes": 10894
+    },
+    {
+      "path": "inputs/8d8cda1e53eb-app.mjs",
+      "sha256": "8d8cda1e53ebc0e8218771f05c8c415fafd038abd5ac5c3557575d767305e923",
+      "bytes": 61455
+    },
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "4af047c1af0f559d6fce7ba01855d0948ff0922c1075db3eef679f5ffb0a9c4f",
+      "bytes": 1527
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/cleanup.json",
+      "sha256": "1ca053fc3e801b0b9eedb47a8dd5d0f3a7f44d4ec1bba0a72fcdb7589682b802",
+      "bytes": 40
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "0961b688b9c8a1854984a4ff93d5d270f7b20749eb7c0d852ed6dcf489e3d4e4",
+      "bytes": 376
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "scripts/9a88d579f7eb-server.py",
+      "sha256": "9a88d579f7eb4d2b79eaf6a5263f3d7f9bff984a6f72244ef0051bd8fba311f1",
+      "bytes": 2256
+    },
+    {
+      "path": "scripts/browser.py",
+      "sha256": "d30ec436068c0f610695890f82a6ffb38f74da88d43317a523220731d3a4ffed",
+      "bytes": 7935
+    },
+    {
+      "path": "scripts/d30ec436068c-browser.py",
+      "sha256": "d30ec436068c0f610695890f82a6ffb38f74da88d43317a523220731d3a4ffed",
+      "bytes": 7935
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    },
+    {
+      "path": "scripts/server.py",
+      "sha256": "9a88d579f7eb4d2b79eaf6a5263f3d7f9bff984a6f72244ef0051bd8fba311f1",
+      "bytes": 2256
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}

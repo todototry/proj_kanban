@@ -15,3 +15,16 @@ Status: implementation checkpoint, not release-ready complete acceptance. Date: 
 3. Add focused real-browser Insight creation/navigation, all six permission/notification paths, concurrent replacement/handling and dirty-navigation tests.
 4. Compare all settings/records layouts against the unchanged approved Demo, including narrow/keyboard/reduced-motion cases.
 5. Capture updated regression/browser evidence and refresh criterion-level conclusions. Commit/release remains a separate user decision.
+
+## Resumed worker checkpoint
+
+- Implemented: exact result/report/structured-result/artifact context through all requested preparation paths; frozen launch refusals and observer errors; result-identity retention across collector outages; honest manual Today receipts and process-local uncertainty fencing; exact returned Backlog target reveal for insight creation.
+- Current evidence: final backend run identified in results.md, Node `followup-node-02`, DOM `followup-browser-04/logs/dom.json` (151/151), and completed real-app/Demo capture `followup-browser-05`. Preserve all failed earlier follow-up runs.
+- Review/goal: author assessment only. Complete acceptance remains partial at verify.md A24–A28, especially visual parity, exhaustive real action/target interactions, keyboard focus, actual offline and OS reduced-motion scenarios.
+- Ownership: the worker did not commit or merge; coordinator baseline commit/merge was a separate authorized operation. Preserve independent Alias uniqueness and Service Overview work. Do not merge main into this dirty feature checkout without approval.
+- Runtime: fixed user-testing snapshot and PID 5184/port 12345 were untouched. Owned browser fixtures were disposable and all owned pages/servers were cleaned up. No real AI/Agent call or personal state/settings mutation.
+- Next work: resolve the recorded presentation/interaction gaps without removing approved features; then repeat only affected evidence and obtain actual review. Release, commit and deployment require their own authorization.
+
+Final checkpoint: backend `followup-backend-04` passed 684/684 after the last forged-before assertion; Node remains 223/223 and captured DOM 151/151. `followup-final-audit` validates all 14 preceding follow-up runs and selected-source freshness; its effective-ignore and diff-check evidence is in `logs/audit.json`. Run summaries are substantive and failed runs remain intact. The authorized follow-up implementation/reporting scope is complete; full approved acceptance is still not established.
+
+The user subsequently authorized committing this follow-up and merging into local main. Independent Alias/Service Overview changes are excluded, including Alias hunks in shared files. `commit-scope-check` exported the exact staged tree into an owned disposable directory: backend 680/680 and native modules 222/222 passed without the unrelated Alias additions. Commit/merge authorization does not authorize restarting the fixed testing snapshot or establish full visual acceptance.

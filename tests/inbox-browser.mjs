@@ -9,6 +9,63 @@ export function registerInboxTests(test, assert, equal) {
   const unavailable = async () => { throw new Error("Preloaded review must not request AI settings or generation"); };
   const context = { status: "defining", title: "Prepared task", description: "", checks: { scope: "Original", verify: "" } };
 
+  test("automation dirty navigation cancellation and failed save retain all six independent cells", async () => {
+    const host = document.createElement("section"); host.hidden = true; document.body.append(host);
+    const settings = { automation_enabled: false, startup_enabled: false, interval_enabled: false, task_change_enabled: false,
+      agent_result_enabled: false, scan_interval_minutes: 15, suggestion_types: ["draft"], project_scope: "all",
+      auto_execution: {}, auto_create_insight_tasks: false, insights_destination: "source", insights_project: "" };
+    const originalConfirm = window.confirm, confirms = [], saves = [];
+    window.confirm = (text) => { confirms.push(text); return false; };
+    const panel = createAutomationSettings({ host, settings: () => settings, projects: () => [{ id: "p1", name: "One" }, { id: "p2", name: "Two" }],
+      save: async (value) => { saves.push(value); throw new Error("Offline settings save"); } });
+    try {
+      panel.open();
+      [...host.querySelectorAll("nav button")].find((b) => b.textContent === "Automatic execution").click();
+      for (const cell of host.querySelectorAll('[data-project="p1"][name="auto_cell"]')) {
+        cell.checked = true; cell.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      equal(host.querySelectorAll('[data-project="p1"]:checked').length, 6);
+      equal(host.querySelectorAll('[data-project="p2"]:checked').length, 0);
+      assert(!panel.close(), "Dirty navigation can be cancelled");
+      assert(!host.hidden, "Cancellation keeps settings open");
+      equal(confirms.length, 1);
+      host.querySelector("form").requestSubmit();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      equal(saves[0].auto_execution.p1, ["draft", "split", "today", "agent", "launch_today", "insights"]);
+      assert(host.textContent.includes("Offline settings save"), "Failed save is visible");
+      equal(host.querySelectorAll('[data-project="p1"]:checked').length, 6);
+      [...host.querySelectorAll("nav button")].find((b) => b.textContent === "Suggestion types").click();
+      equal(host.querySelectorAll('[name="suggestion_types"]').length, 7);
+      assert(host.textContent.includes("Unsaved changes"), "Switching sections does not save or discard");
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Discard edits").click();
+      assert(panel.close(), "Explicit discard restores saved settings");
+    } finally { window.confirm = originalConfirm; host.remove(); }
+  });
+
+  test("all six execution notifications open exact returned targets without mutation or regeneration", async () => {
+    const calls = [];
+    const entries = [
+      { id: "draft", task_id: "task-draft", action: { type: "view_task" }, focus: { fields: ["title"] } },
+      { id: "split", task_id: "parent-exact", action: { type: "view_subtasks" }, focus: { task_ids: ["child-exact"] } },
+      { id: "today", project_id: "project-exact", action: { type: "view_today" }, focus: { task_ids: ["today-exact"] } },
+      { id: "agent", run_id: "run-exact", action: { type: "view_run" } },
+      { id: "launch_today", run_id: "ready-run-exact", action: { type: "view_run" } },
+      { id: "insights", task_id: "insight-exact", action: { type: "view_task" } },
+    ];
+    const projection = { settings: {}, summary: {}, items: entries.map((entry) => ({ ...entry, key: entry.id, kind: "execution_notification", state: "open", title: entry.id })) };
+    const inbox = createInbox({ api: { load: async () => structuredClone(projection) },
+      onOpenTask: (...args) => calls.push(["task", ...args]), onOpenRun: (...args) => calls.push(["run", ...args]),
+      onViewToday: (...args) => calls.push(["today", ...args]), onError: (e) => { throw e; } });
+    try {
+      await inbox.open();
+      for (const row of $("inbox-list").querySelectorAll(".inbox-row-action")) row.click();
+      equal(calls.map((call) => call.slice(0, 2)), [["task", "task-draft"], ["task", "parent-exact"], ["today", "project-exact"], ["run", "run-exact"], ["run", "ready-run-exact"], ["task", "insight-exact"]]);
+      equal(calls[1][2].notificationFocus.task_ids, ["child-exact"]);
+      assert(calls[1][2].notificationFocus.subtasks, "Split opens the subtask locator");
+      equal(calls[2][2].task_ids, ["today-exact"]);
+    } finally { inbox.close(); }
+  });
+
   test("automation settings workspace preserves independent permissions and does not trigger on save", async () => {
     const host = document.createElement("section"); host.hidden = true; document.body.append(host);
     let settings = { automation_enabled: false, startup_enabled: false, interval_enabled: false, task_change_enabled: false,

@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "run_id": "followup-browser-03",
+  "purpose": "Real browser insight exact-ID navigation and desktop/narrow settings on unused port",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "spec.md \u00a7\u00a72.1,2.2,2.3,8"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "4b3c27b0578453cf8ccf40dad228bf56b1691087",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T09:39:11.080719+00:00",
+  "ended": "2026-12-31T09:39:38.673830+00:00",
+  "status": "failed",
+  "command": {
+    "argv": [
+      "/Users/I744932/workstreams/categorization/proj_kanban/.venv/bin/python",
+      "docs/sdlc/20261231-163935-ai-automation-design-restoration/runs/followup-browser-03/scripts/browser.py"
+    ],
+    "exit_code": 1,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "inputs/40948adf58bf-inbox-browser.mjs",
+      "sha256": "40948adf58bf09ac12c81392db1e2f25b004f431535090bf16669dcda53c4996",
+      "bytes": 17555
+    },
+    {
+      "path": "inputs/4f15da5c8658-automation-settings.mjs",
+      "sha256": "4f15da5c8658a8bef6c5edb2761677f01e636f042a9b5c8fa3f232759fbf78bd",
+      "bytes": 10894
+    },
+    {
+      "path": "inputs/8d8cda1e53eb-app.mjs",
+      "sha256": "8d8cda1e53ebc0e8218771f05c8c415fafd038abd5ac5c3557575d767305e923",
+      "bytes": 61455
+    },
+    {
+      "path": "inputs/fixture/.kanban-dispatch/ledger.sqlite3",
+      "sha256": "871b8f4cc016629f3ba56c77abff68c6dd071e5a2862220d1fda847e9882c4e6",
+      "bytes": 40960
+    },
+    {
+      "path": "inputs/fixture/.kanban-dispatch/ledger.sqlite3-shm",
+      "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb",
+      "bytes": 32768
+    },
+    {
+      "path": "inputs/fixture/.kanban-dispatch/ledger.sqlite3-wal",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "inputs/fixture/.kanban-inbox/state.json",
+      "sha256": "2abe471d9c5b4374f7cb54e690cddd490b65e2491168d30c8c5f31d26e4690bb",
+      "bytes": 1856
+    },
+    {
+      "path": "inputs/fixture/backups/daily-2026-12-31.json",
+      "sha256": "f5cddbafaf9212c8b7a3bdd4dfa8cac20d988adba1bab1943118dabf204261cf",
+      "bytes": 5237
+    },
+    {
+      "path": "inputs/fixture/data.json",
+      "sha256": "eb95fbeb2dddf3f695118dd1615e7f72373def87c1e1c6069b846cfc86ae1c88",
+      "bytes": 10836
+    },
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "40af9a35c5e215cae07d1b1ca70cb1ca2c7a7a31782ed95ca784f122968b537a",
+      "bytes": 1527
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/browser-commands.json",
+      "sha256": "35331cc61e88ce33975437b94e0e54ba4b0d3727394b2e2926f92ad210f4e0a7",
+      "bytes": 11748
+    },
+    {
+      "path": "logs/cleanup.json",
+      "sha256": "7ac109000eaced41fb62e5e2062fd62332ab4b7e8731845996329193d1816cab",
+      "bytes": 120
+    },
+    {
+      "path": "logs/owned-page.json",
+      "sha256": "63023012fbe1be537f0bf93b16f7acd98784981ecbb11d9959b5a778e70e249a",
+      "bytes": 95
+    },
+    {
+      "path": "logs/server.log",
+      "sha256": "181b31b25db4f70df975f4f66f67e645929c10670fa7a110f9a138b7c3f2fee4",
+      "bytes": 417458
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "3b6350b95cfa6025d21d85aa5ebb6aed5fbb28824a344852bafc8bcff4ca7436",
+      "bytes": 938
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "scripts/56a42c2d0496-browser.py",
+      "sha256": "56a42c2d04960c34b90992ce5ef5de2953ea264520a1f9b0fbf8b0219be4b666",
+      "bytes": 7935
+    },
+    {
+      "path": "scripts/9a88d579f7eb-server.py",
+      "sha256": "9a88d579f7eb4d2b79eaf6a5263f3d7f9bff984a6f72244ef0051bd8fba311f1",
+      "bytes": 2256
+    },
+    {
+      "path": "scripts/browser.py",
+      "sha256": "56a42c2d04960c34b90992ce5ef5de2953ea264520a1f9b0fbf8b0219be4b666",
+      "bytes": 7935
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    },
+    {
+      "path": "scripts/server.py",
+      "sha256": "9a88d579f7eb4d2b79eaf6a5263f3d7f9bff984a6f72244ef0051bd8fba311f1",
+      "bytes": 2256
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}

@@ -35,6 +35,11 @@ PROMPT_VERSION = "inbox-scan-v1"
 MAX_ITEMS = 60
 AI_ITEM_LIMIT = 25
 MAX_PROMPT_BYTES = 48 * 1024
+_UNCERTAIN_DIRECTORIES = set()
+
+
+class ExecutionReceiptUnknown(InboxStoreError):
+    """The board/runner may have committed; private receipt failure is not a retry."""
 MAX_AI_WHY = 300
 MAX_AI_NEXT = 300
 AUTO_PREPARE_LIMIT = 2
@@ -1285,6 +1290,8 @@ async def enrich_items_with_ai(service, data: dict, raw_items: list[dict], scan:
 # ---------------------------------------------------------------------------
 
 def _error_dict(exc: Exception) -> dict:
+    if isinstance(exc, ExecutionReceiptUnknown):
+        return {"code": "outcome_unknown", "message": str(exc)}
     if isinstance(exc, AiError):
         return {"code": exc.code, "message": exc.message}
     if isinstance(exc, orca_dispatch.Refusal):
@@ -1336,7 +1343,7 @@ def append_execution_notification(state, run, result=None, error=None):
                f"Created task {task_id}" if run["kind"] == "create_task" else
                f"Added {summary.get('count', 0)} task(s) to Today")
     if error:
-        changes = "Execution failed; no successful change reported. " + error["message"]
+        changes = ("Execution outcome unknown; inspect task history/run details. " if error.get("code") == "outcome_unknown" else "Execution failed; no successful change reported. ") + error["message"]
         view, label = "view_execution", "View details"
     key = "notification:" + run["id"]
     notification = {
@@ -1372,7 +1379,7 @@ def freeze_operation(state, run, *, summary=None, error=None, result=None):
                          "action_scope": raw.get("task_id") or ("Current project" if raw.get("project_id") else "All projects"), "automatic": run["trigger"] != "manual" and run["kind"] in EXECUTION_VIEWS, "phase": "execute" if run["kind"] in EXECUTION_VIEWS else "prepare", "source_run_id": raw.get("source_run_id"), "changes": "Running"}
     record = run["record"]
     if error:
-        record["changes"] = f"Failed; no successful change reported. {error['message']}"
+        record["changes"] = ("Outcome unknown; inspect task history/run details. " if error.get("code") == "outcome_unknown" else "Failed; no successful change reported. ") + error["message"]
     elif summary is not None:
         if run["kind"] == "scan" and summary.get("projects"):
             record["project"] = ", ".join(summary["projects"])
@@ -1398,12 +1405,69 @@ def freeze_operation(state, run, *, summary=None, error=None, result=None):
             record["task_ids"] = value.get("task_ids") or []
 
 
+def record_observation_error(directory, exc, source=None):
+    """Observation failures are frozen facts, not result delivery or retry actions."""
+    source = source or {}
+    error = _error_dict(exc)
+    def record(state):
+        run = start_run(state, "scan", "results")
+        run["record"] = {"project": source.get("project_name", "All projects"), "project_id": source.get("project_id"),
+                         "action_type": "Observe Agent results", "action_scope": source.get("task_id") or "All projects",
+                         "phase": "observe", "automatic": False, "source_run_id": source.get("id"),
+                         "changes": "Observation failed; no result delivered. " + error["message"]}
+        finish_run(state, run["id"], "failed", error=error)
+    InboxStore(directory).mutate(record)
+
+
+def check_execution_certainty(directory):
+    if str(Path(directory).resolve()) in _UNCERTAIN_DIRECTORIES:
+        raise InboxStoreError("An earlier execution receipt failed; outcome is unknown. Inspect task history/run details; no further Inbox writes will execute in this process.")
+
+
+def receipt_uncertain(directory, exc):
+    _UNCERTAIN_DIRECTORIES.add(str(Path(directory).resolve()))
+    return ExecutionReceiptUnknown("Execution returned but its Inbox receipt could not be saved; outcome is unknown. Inspect task history/run details before retrying. Further Inbox execution is stopped in this process.")
+
+
+def begin_manual_today(directory, item_id=None):
+    check_execution_certainty(directory)
+    def begin(state):
+        raw = next((r for r in state.get("snapshot", {}).get("items", []) if r.get("id") == item_id), {})
+        key = raw.get("key")
+        if running_run_for_item(state, item_key=key) and key:
+            raise JobBusy(running_run_for_item(state, item_key=key))
+        run = start_run(state, "apply_today", "manual", item_key=key, item_id=item_id)
+        freeze_operation(state, run)
+        return run["id"]
+    return InboxStore(directory).mutate(begin)
+
+
+def finish_manual_today(directory, run_id, items=None, error=None, board=None):
+    def finish(state):
+        run = state["runs"][run_id]
+        value = {"task_ids": [item.task_id for item in items or []]}
+        summary = {"count": len(value["task_ids"])}
+        if board is not None:
+            project_ids = list(dict.fromkeys(item.project_id for item in items or []))
+            names = {p["id"]: p.get("name", p["id"]) for p in board.get("projects", [])}
+            run["record"].update(project=", ".join(names.get(pid, pid) for pid in project_ids) or "All projects", project_ids=project_ids,
+                                 task_ids=value["task_ids"], action_scope=", ".join(value["task_ids"]) or "All projects")
+        finish_run(state, run_id, "failed" if error else "succeeded", summary=summary, error=error)
+        freeze_operation(state, run, summary=summary if not error else None, result=value, error=error)
+    try:
+        InboxStore(directory).mutate(finish)
+    except Exception as exc:
+        raise receipt_uncertain(directory, exc) from exc
+
+
 async def execute_job(directory, kind: str, trigger: str, item_key, item_id, fn, *,
                       on_success=None, on_failure=None,
                       success_action=None, failure_action=None,
-                      success_detail=None, failure_detail=None):
+                      success_detail=None, failure_detail=None, record_context=None):
     store = InboxStore(directory)
     def begin(state):
+        if kind in EXECUTION_VIEWS:
+            check_execution_certainty(directory)
         if kind in EXECUTION_VIEWS and trigger != "manual":
             from inbox_automation import EXECUTION_ADMISSION
             admission = EXECUTION_ADMISSION.get()
@@ -1417,6 +1481,8 @@ async def execute_job(directory, kind: str, trigger: str, item_key, item_id, fn,
             raise JobBusy(existing)
         run = start_run(state, kind, trigger, item_key=item_key, item_id=item_id)
         freeze_operation(state, run)
+        if record_context:
+            run["record"].update(copy.deepcopy(record_context))
         return run
     run = store.mutate(begin)
     task = asyncio.current_task()
@@ -1466,7 +1532,12 @@ async def execute_job(directory, kind: str, trigger: str, item_key, item_id, fn,
             if success_action:
                 detail = success_detail(result) if callable(success_detail) else (success_detail or "")
                 append_audit(state, success_action, actor=actor, trigger=trigger, item_key=item_key, run_id=run["id"], detail=detail)
-        store.mutate(mark_success)
+        try:
+            store.mutate(mark_success)
+        except Exception as exc:
+            if kind in EXECUTION_VIEWS:
+                raise receipt_uncertain(directory, exc) from exc
+            raise
         return result
     finally:
         if _TASKS.get(run["id"]) is task:
@@ -2012,6 +2083,7 @@ def build_task_improve_payload(state: dict, project_id: str, task_id: str, reque
         "context": {
             "project_title": str(project.get("name") or "")[:200],
             "related": related_context(project, task),
+            **({"source_evidence": copy.deepcopy(state["_inbox_source_evidence"])} if state.get("_inbox_source_evidence") else {}),
         },
         "refinement": "",
         "previous_changes": [],
@@ -2113,7 +2185,7 @@ def _prepare_plan_sync(state_provider, dispatch_dir, runner_factory, item: dict)
         raise ValueError("Archived tasks cannot prepare an Agent plan.")
     config = orca_dispatch.load_local_config(dispatch_dir)
     template_id = _recommended_template_id(task.get("status"))
-    request = {"template_id": template_id, "board_source": "inbox"}
+    request = {"template_id": template_id, "board_source": "inbox", "source_evidence": state.get("_inbox_source_evidence")}
     runner = runner_factory() if callable(runner_factory) else runner_factory
     return orca_dispatch.prepare_plan(state, config, dispatch_dir, task_id, request, runner)
 

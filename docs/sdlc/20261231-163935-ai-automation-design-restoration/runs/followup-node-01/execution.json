@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "run_id": "followup-node-01",
+  "purpose": "Native module regression during isolated follow-up",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "spec.md \u00a78 frontend compatibility"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "4b3c27b0578453cf8ccf40dad228bf56b1691087",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T09:33:03.533986+00:00",
+  "ended": "2026-12-31T09:33:03.980802+00:00",
+  "status": "succeeded",
+  "command": {
+    "argv": [
+      "node",
+      "--test",
+      "tests/agent-history.test.mjs",
+      "tests/agent-run.test.mjs",
+      "tests/agent-templates.test.mjs",
+      "tests/ai-api.test.mjs",
+      "tests/ask-ai.test.mjs",
+      "tests/attention.test.mjs",
+      "tests/bandwidth.test.mjs",
+      "tests/collaboration.test.mjs",
+      "tests/dependencies.test.mjs",
+      "tests/dispatch.test.mjs",
+      "tests/frontend.test.mjs",
+      "tests/history-query.test.mjs",
+      "tests/history-state.test.mjs",
+      "tests/inbox.test.mjs",
+      "tests/markdown.test.mjs",
+      "tests/parent-history.test.mjs",
+      "tests/project-settings.test.mjs",
+      "tests/project-tabs.test.mjs",
+      "tests/schedule.test.mjs",
+      "tests/scope.test.mjs",
+      "tests/statuses.test.mjs",
+      "tests/subtask-plan.test.mjs",
+      "tests/subtasks.test.mjs",
+      "tests/task-alias.test.mjs",
+      "tests/task-delete.test.mjs",
+      "tests/task-enrich.test.mjs",
+      "tests/today-planner.test.mjs",
+      "tests/today-resize.test.mjs",
+      "tests/transfer.test.mjs"
+    ],
+    "exit_code": 0,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+      "bytes": 3
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "6c26c055af6f26b3da5fac5d9eb8c1888f656eff385268a36b698f11e93e94d1",
+      "bytes": 20076
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}

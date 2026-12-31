@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "run_id": "followup-backend-01",
+  "purpose": "Full backend regression after result evidence and outcomes follow-up",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "spec.md \u00a78 regression compatibility"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "4b3c27b0578453cf8ccf40dad228bf56b1691087",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T09:33:03.533986+00:00",
+  "ended": "2026-12-31T09:33:29.487351+00:00",
+  "status": "succeeded",
+  "command": {
+    "argv": [
+      "/Users/I744932/workstreams/categorization/proj_kanban/.venv/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-v"
+    ],
+    "exit_code": 0,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "inputs/13e4e2415fb8-inbox_automation.py",
+      "sha256": "13e4e2415fb81504a23f5c93bd774c88d58ceb6291c2aab3de6013d7835b71ba",
+      "bytes": 8241
+    },
+    {
+      "path": "inputs/197dc150e818-ai_inbox.py",
+      "sha256": "197dc150e8187ba6bcd2b2eb581fcf6d15d52a621859e7765a54ce2152f9a430",
+      "bytes": 161679
+    },
+    {
+      "path": "inputs/4b87e406858d-task_enrichment.py",
+      "sha256": "4b87e406858d12e2e0ceeb2d3a0429acea80053aa476f7b43adf0d8cf89219c1",
+      "bytes": 66283
+    },
+    {
+      "path": "inputs/85aca2f659c9-today_planner.py",
+      "sha256": "85aca2f659c9268a8c11b04696afa25ead34ebef34bf530564f0db13417176d3",
+      "bytes": 55071
+    },
+    {
+      "path": "inputs/9072c122b3d1-orca_dispatch.py",
+      "sha256": "9072c122b3d15620a114bf8885a80e83a47b3037c4039ca17033b77fddfd8b07",
+      "bytes": 85121
+    },
+    {
+      "path": "inputs/c740066746c3-agent_workflow.py",
+      "sha256": "c740066746c38dab80ee60cec7183b31bd4c29c13975f8ee1e086ddaa37a31d8",
+      "bytes": 22680
+    },
+    {
+      "path": "inputs/dc94a2a16eec-main.py",
+      "sha256": "dc94a2a16eec2ac26f81e2da01cda7097c5424958bcbaefd835bd140891549a9",
+      "bytes": 211340
+    },
+    {
+      "path": "inputs/e8b24fa2ce84-inbox_generation.py",
+      "sha256": "e8b24fa2ce84fbd347ee98976814572e2e0cdba244f3761431ac2ac3950df154",
+      "bytes": 23382
+    },
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "f55430327a8e4d8b918d5f4db2375ae9381b434fa8c333e9e7cb46c6ade89112",
+      "bytes": 2137
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "9189ff6cf1142ac7df6fda88f512d96c43d7476b8ecc89c8c09e05e9fea6f041",
+      "bytes": 114529
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "run_id": "followup-03",
+  "purpose": "Focused acceptance including all six exact permission cells and receipt uncertainty",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "spec.md \u00a7\u00a73.1,5.3,6,8"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "4b3c27b0578453cf8ccf40dad228bf56b1691087",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T09:35:41.859371+00:00",
+  "ended": "2026-12-31T09:35:43.773399+00:00",
+  "status": "succeeded",
+  "command": {
+    "argv": [
+      "/Users/I744932/workstreams/categorization/proj_kanban/.venv/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-p",
+      "test_inbox_followup.py",
+      "-v"
+    ],
+    "exit_code": 0,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "inputs/13e4e2415fb8-inbox_automation.py",
+      "sha256": "13e4e2415fb81504a23f5c93bd774c88d58ceb6291c2aab3de6013d7835b71ba",
+      "bytes": 8241
+    },
+    {
+      "path": "inputs/197c3ee4db7d-inbox_generation.py",
+      "sha256": "197c3ee4db7dbc4b4aab832d5fced13949d38c78c276da99e5c352d7621fca32",
+      "bytes": 23576
+    },
+    {
+      "path": "inputs/4b87e406858d-task_enrichment.py",
+      "sha256": "4b87e406858d12e2e0ceeb2d3a0429acea80053aa476f7b43adf0d8cf89219c1",
+      "bytes": 66283
+    },
+    {
+      "path": "inputs/85aca2f659c9-today_planner.py",
+      "sha256": "85aca2f659c9268a8c11b04696afa25ead34ebef34bf530564f0db13417176d3",
+      "bytes": 55071
+    },
+    {
+      "path": "inputs/9072c122b3d1-orca_dispatch.py",
+      "sha256": "9072c122b3d15620a114bf8885a80e83a47b3037c4039ca17033b77fddfd8b07",
+      "bytes": 85121
+    },
+    {
+      "path": "inputs/b8c33810bc70-test_inbox_followup.py",
+      "sha256": "b8c33810bc701431c00e41da87c21050aa6e5271ca5870f36d04c61c4f48e73a",
+      "bytes": 14784
+    },
+    {
+      "path": "inputs/c740066746c3-agent_workflow.py",
+      "sha256": "c740066746c38dab80ee60cec7183b31bd4c29c13975f8ee1e086ddaa37a31d8",
+      "bytes": 22680
+    },
+    {
+      "path": "inputs/fa240e017cc2-main.py",
+      "sha256": "fa240e017cc2211bdfaed8b574855ac3d5e9bb276e6c001af3a80af50f8c3fdb",
+      "bytes": 211353
+    },
+    {
+      "path": "inputs/fa796570186f-ai_inbox.py",
+      "sha256": "fa796570186fec721d2c66f37f79050287ab6536f9bfa7e8ed2601137429358c",
+      "bytes": 162806
+    },
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "e983215de0d5261d2cc97fdd21f624cdd81731e7c70d9e352d5c81a205204956",
+      "bytes": 2423
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "33783879e528c63c2c6a515b42c7108f3b04732a88b122c2418a9a9e95dc0dec",
+      "bytes": 3418
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}

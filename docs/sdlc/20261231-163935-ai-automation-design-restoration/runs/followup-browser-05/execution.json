@@ -1,0 +1,419 @@
+{
+  "schema_version": 1,
+  "run_id": "followup-browser-05",
+  "purpose": "Exact insight returned-ID navigation and unchanged Demo settings/Run details comparison",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "spec.md \u00a7\u00a72.1,2.2,2.3,8"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "4b3c27b0578453cf8ccf40dad228bf56b1691087",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T09:42:16.820381+00:00",
+  "ended": "2026-12-31T09:42:32.968904+00:00",
+  "status": "succeeded",
+  "command": {
+    "argv": [
+      "/Users/I744932/workstreams/categorization/proj_kanban/.venv/bin/python",
+      "docs/sdlc/20261231-163935-ai-automation-design-restoration/runs/followup-browser-05/scripts/browser.py"
+    ],
+    "exit_code": 0,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "artifacts/created-detail.png",
+      "sha256": "e4cd2760826f2bd4fa364461b2ea92cfe479f6a6e4a5487e349438e522648df3",
+      "bytes": 220211
+    },
+    {
+      "path": "artifacts/demo-desktop-automatic-execution.png",
+      "sha256": "97fd22748993f65cd16cb070e1b98c6766958ea7c17a3185efbb64b75fe7d33c",
+      "bytes": 204286
+    },
+    {
+      "path": "artifacts/demo-desktop-automatic-triggers.png",
+      "sha256": "8a33ddcf977f0838433c406b6c49bc21a0f8739e8703280b208f138630842cda",
+      "bytes": 159141
+    },
+    {
+      "path": "artifacts/demo-desktop-suggestion-types.png",
+      "sha256": "cca1e6a71c666a0881609a67276671ce05226318157c6621bab28b78085c8d7b",
+      "bytes": 136903
+    },
+    {
+      "path": "artifacts/demo-narrow-automatic-execution.png",
+      "sha256": "2b1cd492d65011db6ed57dfc1d6749ceb39905b9e9b9b8e00b753ee87a81e623",
+      "bytes": 77556
+    },
+    {
+      "path": "artifacts/demo-narrow-automatic-triggers.png",
+      "sha256": "dfc144a04e4551a31ce16dacd759f6c3e28ed7a5bde6307b9219833949331b95",
+      "bytes": 70800
+    },
+    {
+      "path": "artifacts/demo-narrow-suggestion-types.png",
+      "sha256": "15fb5e9ca5fc49fdefa36dd4838351b964f892910eacf9b20ff833aac634c2d0",
+      "bytes": 69907
+    },
+    {
+      "path": "artifacts/demo-run-details.png",
+      "sha256": "dd5575454ac3078f3a8417641c2dbc6274580f8bfd8f914e731110bbf9c1caa2",
+      "bytes": 91523
+    },
+    {
+      "path": "artifacts/desktop-automatic-execution.png",
+      "sha256": "f9186ff4d25ea99bea0686dd3540ea9008635763f8cc7442dda1aa034fba6d45",
+      "bytes": 138891
+    },
+    {
+      "path": "artifacts/desktop-automatic-triggers.png",
+      "sha256": "7ceef49789d8ece39b176e7d591c17e6fc73913268b7e118964ba561d40c4da0",
+      "bytes": 127635
+    },
+    {
+      "path": "artifacts/desktop-suggestion-types.png",
+      "sha256": "b33d6b30b75565020a9e412ba54a2adb827327bda85bc60311bd2a8bdc77e844",
+      "bytes": 115469
+    },
+    {
+      "path": "artifacts/insight-editor.png",
+      "sha256": "bdc22df44c954a1dea99ede1a5f448ee9c0790d0befd97040ed3ca5571e8b159",
+      "bytes": 169956
+    },
+    {
+      "path": "artifacts/narrow-automatic-execution.png",
+      "sha256": "2d3c4b172c680ef292f300358418c5bbe70321f16e0dbbc9e383f74ddaa0156f",
+      "bytes": 68121
+    },
+    {
+      "path": "artifacts/narrow-automatic-triggers.png",
+      "sha256": "e81e5960ec9c4fd142793ed5260a716429a13b7811078ca336b6a9bf115c011c",
+      "bytes": 63438
+    },
+    {
+      "path": "artifacts/narrow-suggestion-types.png",
+      "sha256": "2158b99874f64a38191e822e3b077d8fff1adbe168abd5f5972c950508a84054",
+      "bytes": 61953
+    },
+    {
+      "path": "artifacts/run-details.png",
+      "sha256": "61bb5807da8d287ae1d3e4a0aac35876a9c420b16d7f78436606683d1ec549b0",
+      "bytes": 68349
+    },
+    {
+      "path": "inputs/40948adf58bf-inbox-browser.mjs",
+      "sha256": "40948adf58bf09ac12c81392db1e2f25b004f431535090bf16669dcda53c4996",
+      "bytes": 17555
+    },
+    {
+      "path": "inputs/4f15da5c8658-automation-settings.mjs",
+      "sha256": "4f15da5c8658a8bef6c5edb2761677f01e636f042a9b5c8fa3f232759fbf78bd",
+      "bytes": 10894
+    },
+    {
+      "path": "inputs/6d0797ce2d70-ai-automation-demo.html",
+      "sha256": "6d0797ce2d702f788e3b499b3dc2e8aa40087fa215d56815b606079e43dcc3a4",
+      "bytes": 12214
+    },
+    {
+      "path": "inputs/8d8cda1e53eb-app.mjs",
+      "sha256": "8d8cda1e53ebc0e8218771f05c8c415fafd038abd5ac5c3557575d767305e923",
+      "bytes": 61455
+    },
+    {
+      "path": "inputs/9946d8975f7a-ai-automation-demo.mjs",
+      "sha256": "9946d8975f7a78565e87d56c927a3c05904eb1049ba48736d08fd27c9e6ac4f9",
+      "bytes": 48905
+    },
+    {
+      "path": "inputs/fixture/.kanban-dispatch/ledger.sqlite3",
+      "sha256": "871b8f4cc016629f3ba56c77abff68c6dd071e5a2862220d1fda847e9882c4e6",
+      "bytes": 40960
+    },
+    {
+      "path": "inputs/fixture/.kanban-dispatch/ledger.sqlite3-shm",
+      "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb",
+      "bytes": 32768
+    },
+    {
+      "path": "inputs/fixture/.kanban-dispatch/ledger.sqlite3-wal",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "inputs/fixture/.kanban-inbox/state.json",
+      "sha256": "c1daeb040bc18147b2ccb1e05c51e5d16319bb82418f8e9f8315f26e4f9b2f98",
+      "bytes": 3390
+    },
+    {
+      "path": "inputs/fixture/backups/daily-2026-12-31.json",
+      "sha256": "f5cddbafaf9212c8b7a3bdd4dfa8cac20d988adba1bab1943118dabf204261cf",
+      "bytes": 5237
+    },
+    {
+      "path": "inputs/fixture/data.json",
+      "sha256": "fe2ef39a0389c71523946a22ebf92af9689794d3da60d844089e3f8ae4b8553d",
+      "bytes": 13415
+    },
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "41db85ac3229730a2313a91e8f8df2cf96ff1f4d4baeeb107f5608710cf6d3ef",
+      "bytes": 2121
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/browser-commands.json",
+      "sha256": "1326416f921d88ed4fb3734cafdd1027f665e85d15bbe5f8b77e47025a97e2e6",
+      "bytes": 111349
+    },
+    {
+      "path": "logs/cleanup.json",
+      "sha256": "2f83f5e081fcda10e08de9d3a08d8b6fb7f1c27712f59efbb6a617b29aefcc14",
+      "bytes": 120
+    },
+    {
+      "path": "logs/created-detail-screenshot.json",
+      "sha256": "48ced777dd598f809635f0e183566d6d93ba952553ad9d2c6b8f15fa0abbf06c",
+      "bytes": 363
+    },
+    {
+      "path": "logs/created-detail.json",
+      "sha256": "ff047018e59586520fdc1fe68d7d983ff294495c262fe79d6dc913bd2e585b6b",
+      "bytes": 2361
+    },
+    {
+      "path": "logs/demo-desktop-automatic-execution-screenshot.json",
+      "sha256": "2d75d772ad43fd07794dfcdaf86900db059494eff78e8717af4e427197da6403",
+      "bytes": 363
+    },
+    {
+      "path": "logs/demo-desktop-automatic-execution.json",
+      "sha256": "3e74dcea919f337a85c780e65f17eba71edd0adba3a23d178d69a8e41633a4c9",
+      "bytes": 2683
+    },
+    {
+      "path": "logs/demo-desktop-automatic-triggers-screenshot.json",
+      "sha256": "27beae5fcbed7c25023c8c164ecb7c0c537ec9ed4b44feb236310be542bcd896",
+      "bytes": 363
+    },
+    {
+      "path": "logs/demo-desktop-automatic-triggers.json",
+      "sha256": "d2ff01f7f48c5bc81179274de63fbf07a84789408173f2a7661038028139f1c1",
+      "bytes": 1716
+    },
+    {
+      "path": "logs/demo-desktop-suggestion-types-screenshot.json",
+      "sha256": "b66ad8c1756f4864accb8951ffe499289bba11e3741aae1980cc0b4749d0a0a7",
+      "bytes": 363
+    },
+    {
+      "path": "logs/demo-desktop-suggestion-types.json",
+      "sha256": "feb038a2e55dd873645b8750f7aacaf164ee85bd9f51704c0c1901551e143c6b",
+      "bytes": 1321
+    },
+    {
+      "path": "logs/demo-narrow-automatic-execution-screenshot.json",
+      "sha256": "7bfcc0b5ed42f86300ac8a406326a6d9925b76dad60c0ff56e408b6efa53d9d2",
+      "bytes": 363
+    },
+    {
+      "path": "logs/demo-narrow-automatic-execution.json",
+      "sha256": "66deb280922c925bb4be7fcb81fc41aab256d4e5edfc691d06e6357e09661481",
+      "bytes": 2681
+    },
+    {
+      "path": "logs/demo-narrow-automatic-triggers-screenshot.json",
+      "sha256": "6ddb3b9998d9350e6032c863b1ee475ff3fc44380005bd81e438e8de255facd1",
+      "bytes": 363
+    },
+    {
+      "path": "logs/demo-narrow-automatic-triggers.json",
+      "sha256": "77e92d65ca918413b742f211385aeda9b52033e1c791ba3c2832ba69f907fb1e",
+      "bytes": 1714
+    },
+    {
+      "path": "logs/demo-narrow-suggestion-types-screenshot.json",
+      "sha256": "c674c22ff87f1b3fc4dec62afe1bfdc467faa27ddae86bd7d61258e1dd49dfbe",
+      "bytes": 363
+    },
+    {
+      "path": "logs/demo-narrow-suggestion-types.json",
+      "sha256": "1e94cb001916a2f2c1a988d4d8d31cbe173f7b8322ee7cbc1bda4d32f0f58d4d",
+      "bytes": 1319
+    },
+    {
+      "path": "logs/demo-run-details-screenshot.json",
+      "sha256": "c8aea23f9f9cc6c7cf2ee8fb67fb52dd933977efc51799f75621456c91c86f64",
+      "bytes": 363
+    },
+    {
+      "path": "logs/desktop-automatic-execution-screenshot.json",
+      "sha256": "a0b01cfd932c287eac3c109a74bf16c83e46a007b494bc1e7c28020b3cb3f0d8",
+      "bytes": 363
+    },
+    {
+      "path": "logs/desktop-automatic-execution.json",
+      "sha256": "f4152445f75b9e92ff43e37869fd4f974c30394ae5ef47b499640e762dc66779",
+      "bytes": 2838
+    },
+    {
+      "path": "logs/desktop-automatic-triggers-screenshot.json",
+      "sha256": "fc7c6ae4928a4d5670dc64ad7e57f4d628dc3aa3de9d542557b1a352e48a24fa",
+      "bytes": 363
+    },
+    {
+      "path": "logs/desktop-automatic-triggers.json",
+      "sha256": "f56b49a00b3c43e79310f6fc549517b74f3410ba5049b35021fc56cb5997981d",
+      "bytes": 1670
+    },
+    {
+      "path": "logs/desktop-suggestion-types-screenshot.json",
+      "sha256": "16adf1847b97baa62bbe00696c9fee7f424456eaa3f55b37f7f304068da0fc90",
+      "bytes": 363
+    },
+    {
+      "path": "logs/desktop-suggestion-types.json",
+      "sha256": "72ee0a092c3ea0adad5abb96c5d4e99c643cdb5bbd59811a4c7b2311169ea54c",
+      "bytes": 1454
+    },
+    {
+      "path": "logs/dom-reference.json",
+      "sha256": "75dc581ff9c504627583541cd62340e5330f874cd605841bd75173453e386863",
+      "bytes": 169
+    },
+    {
+      "path": "logs/insight-created.json",
+      "sha256": "fe94ff8298063c82e49d65a3ddd74885fceac06bd1149820a724734c69747536",
+      "bytes": 2819
+    },
+    {
+      "path": "logs/insight-editor-screenshot.json",
+      "sha256": "8eac5df54678d03b1d309f203ddf7c5fc729599bd71ae7aa030ab212bdaea755",
+      "bytes": 363
+    },
+    {
+      "path": "logs/insight-editor.json",
+      "sha256": "6e8eacdb9d38d084879580702cac75bb7e77579eaa917e12a2eae7fe7895d6f0",
+      "bytes": 622
+    },
+    {
+      "path": "logs/narrow-automatic-execution-screenshot.json",
+      "sha256": "07f70ad2b0a7b71619e320af2f6b05b617c6a76bcc8c9a21e0d48b9377e3b6a9",
+      "bytes": 363
+    },
+    {
+      "path": "logs/narrow-automatic-execution.json",
+      "sha256": "bb2e7ce1ec8df496944dd5fe82193bccf58cc28c37e27b499d2489c6166b866b",
+      "bytes": 2836
+    },
+    {
+      "path": "logs/narrow-automatic-triggers-screenshot.json",
+      "sha256": "c32d768c776eba16ec3a74c20689fa7bccffb614006b86921da57e982ff44390",
+      "bytes": 363
+    },
+    {
+      "path": "logs/narrow-automatic-triggers.json",
+      "sha256": "440836c9b354e8d43bd77a52d86ee7e6d6ef7138a0d2d1cb5adca428f9b28f55",
+      "bytes": 1668
+    },
+    {
+      "path": "logs/narrow-suggestion-types-screenshot.json",
+      "sha256": "fc11dc2580aca75112672698f35565760a6d0b1a7c4cdcbf3b6299dcb43adfc3",
+      "bytes": 363
+    },
+    {
+      "path": "logs/narrow-suggestion-types.json",
+      "sha256": "7b3f0f5463108a9a3efc2cff5c8bf7eef3148e6fc61b591d391b2eccf6c5165b",
+      "bytes": 1452
+    },
+    {
+      "path": "logs/owned-page.json",
+      "sha256": "75514b41d05d347076eda05ca461ba798731aef716b2dd32be1d055ebdc2f980",
+      "bytes": 95
+    },
+    {
+      "path": "logs/run-details-screenshot.json",
+      "sha256": "721f2fdefef8af6e1d8753083e56efaf09e796b893ddd18b21eee204414329ac",
+      "bytes": 363
+    },
+    {
+      "path": "logs/run-details.json",
+      "sha256": "36895d262406e30eeef684f6de0a1f1418765954408d2cb5fd3f29f40f41cd39",
+      "bytes": 709
+    },
+    {
+      "path": "logs/server.log",
+      "sha256": "fb1d4bebeba0cb01f58152f55ef2b92e8f993bd0fbee4cbcd5b2c85c64d49291",
+      "bytes": 12104
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "scripts/browser.py",
+      "sha256": "df0456ac3808c7af111ca4113dd0deedd17afcbdda0466a64ecd9204f7c65551",
+      "bytes": 9959
+    },
+    {
+      "path": "scripts/dd631cce824e-server.py",
+      "sha256": "dd631cce824e8178fc7b45b01e3a3bd1b3a239eb92e98143cb186609f1746c15",
+      "bytes": 2455
+    },
+    {
+      "path": "scripts/df0456ac3808-browser.py",
+      "sha256": "df0456ac3808c7af111ca4113dd0deedd17afcbdda0466a64ecd9204f7c65551",
+      "bytes": 9959
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    },
+    {
+      "path": "scripts/server.py",
+      "sha256": "dd631cce824e8178fc7b45b01e3a3bd1b3a239eb92e98143cb186609f1746c15",
+      "bytes": 2455
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}

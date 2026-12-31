@@ -27,6 +27,7 @@ def scoped_snapshot(data, settings, task_id=None):
     scoped = copy.deepcopy(data)
     scoped["projects"] = [p for p in scoped.get("projects", []) if settings.get("project_scope", "all") in {"all", p["id"]}]
     if task_id:
+        scoped["_inbox_target_task_id"] = task_id
         scoped["projects"] = [p for p in scoped["projects"] if any(t.get("id") == task_id for t in p.get("tasks", []))]
         for p in scoped["projects"]:
             target = next(t for t in p["tasks"] if t.get("id") == task_id)
@@ -118,11 +119,20 @@ async def scan(directory, state_provider, service, *, trigger="manual", mode="ap
         provider = lambda: copy.deepcopy(data)
         deterministic = inbox.deterministic_scan(data, dispatch_dir=dispatch_dir)
         run_evidence = None
-        if source_run_id and dispatch_dir and task_id:
+        if source_run_id:
+            if not dispatch_dir or not task_id:
+                raise ValueError("Result preparation requires an exact task and dispatch source.")
             source_run = inbox.orca_dispatch.get_run_record(dispatch_dir, source_run_id)
-            if source_run and source_run.get("task_id") == task_id:
-                parsed, issue = inbox.orca_dispatch.parse_run_result(dispatch_dir, source_run)
-                run_evidence = {"run_id": source_run_id, "result": parsed, "issue": issue, "final_state": source_run.get("final_state")}
+            if not source_run or source_run.get("task_id") != task_id:
+                raise ValueError("Result source run does not belong to the direct task.")
+            parsed, issue = inbox.orca_dispatch.parse_run_result(dispatch_dir, source_run)
+            run_evidence = {"run_id": source_run_id, "task_id": task_id, "report": source_run.get("final_message") or "", "result": parsed,
+                            "artifacts": copy.deepcopy((parsed or {}).get("artifacts") or []), "issue": issue, "final_state": source_run.get("final_state")}
+            from task_enrichment import validate_source_evidence
+            validate_source_evidence(run_evidence, task_id)
+            data["_inbox_source_evidence"] = copy.deepcopy(run_evidence)
+        if task_id and not data["projects"]:
+            raise ValueError("Direct task is unavailable or outside the selected project scope; no project scan was performed.")
         sources = [r for r in deterministic["items"] if not task_id or r.get("task_id") == task_id]
         batch = uuid4().hex[:12]
         rows, ideas, outcomes, errors = [], [], [], []
@@ -281,7 +291,8 @@ async def scan(directory, state_provider, service, *, trigger="manual", mode="ap
         return value
     def failed(state, error):
         state.setdefault("snapshot", {}).setdefault("scan", {}).update(status="failed", error=error, finished_at=inbox.now_iso())
-    return await inbox.execute_job(directory, "scan", trigger, None, None, generate, on_success=done, on_failure=failed, success_action="scan_completed", failure_action="scan_failed")
+    return await inbox.execute_job(directory, "scan", trigger, None, None, generate, on_success=done, on_failure=failed, success_action="scan_completed", failure_action="scan_failed",
+                                   record_context={"source_run_id": source_run_id, "action_scope": task_id or ("Current project" if settings.get("project_scope") != "all" else "All projects")})
 
 
 async def apply_today(directory, row, state_provider, callback, trigger):

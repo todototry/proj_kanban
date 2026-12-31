@@ -432,7 +432,8 @@ $("create-form").addEventListener("submit", (event) => {
       const projection = await createInboxApi().load();
       const created = projection.items.find((item) => item.id === action.inboxIdea.id)?.result?.created_task;
       const target = (next.projects || []).find((item) => item.id === created?.project_id);
-      if (target && target.tasks.some((task) => task.id === created.task_id)) { currentId = target.id; clearFilters(); render(); inbox.reload(); return created.task_id; }
+      const task = target?.tasks.find((task) => task.id === created.task_id);
+      if (task) { currentId = target.id; clearFilters(); reveal(task.status); inbox.reload(); return created.task_id; }
       return false;
     }
     if (action.mode === "project") {
