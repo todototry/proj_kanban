@@ -12,7 +12,7 @@ export function registerInboxTests(test, assert, equal) {
   test("automation dirty navigation cancellation and failed save retain all six independent cells", async () => {
     const host = document.createElement("section"); host.hidden = true; document.body.append(host);
     const settings = { automation_enabled: false, startup_enabled: false, interval_enabled: false, task_change_enabled: false,
-      agent_result_enabled: false, scan_interval_minutes: 15, suggestion_types: ["draft"], project_scope: "all",
+      agent_result_enabled: false, scan_interval_minutes: 15, insights_interval_minutes: 1440, suggestion_types: ["draft"], project_scope: "all",
       auto_execution: {}, auto_create_insight_tasks: false, insights_destination: "source", insights_project: "" };
     const originalConfirm = window.confirm, confirms = [], saves = [];
     window.confirm = (text) => { confirms.push(text); return false; };
@@ -69,7 +69,7 @@ export function registerInboxTests(test, assert, equal) {
   test("automation settings workspace preserves independent permissions and does not trigger on save", async () => {
     const host = document.createElement("section"); host.hidden = true; document.body.append(host);
     let settings = { automation_enabled: false, startup_enabled: false, interval_enabled: false, task_change_enabled: false,
-      agent_result_enabled: false, scan_interval_minutes: 15, suggestion_types: ["draft"], project_scope: "all",
+      agent_result_enabled: false, scan_interval_minutes: 15, insights_interval_minutes: 1440, suggestion_types: ["draft"], project_scope: "all",
       auto_execution: {}, auto_create_insight_tasks: false, insights_destination: "source", insights_project: "" };
     const saves = [], visibility = [];
     const panel = createAutomationSettings({ host, settings: () => settings, projects: () => [{ id: "p1", name: "One" }, { id: "p2", name: "Two" }],

@@ -32,7 +32,8 @@ from llm_client import AiError
 
 SCHEMA_VERSION = 1
 PROMPT_VERSION = "inbox-scan-v1"
-MAX_ITEMS = 60
+MAX_INBOX_ITEMS = 10
+MAX_ITEMS = MAX_INBOX_ITEMS
 AI_ITEM_LIMIT = 25
 MAX_PROMPT_BYTES = 48 * 1024
 _UNCERTAIN_DIRECTORIES = set()
@@ -1043,6 +1044,31 @@ def _today_plan_raw_item(cached: dict) -> dict:
     }
 
 
+def _item_pending_rank(item: dict) -> int:
+    result = item.get("result") if isinstance(item.get("result"), dict) else {}
+    for name, states in (("draft", {"pending"}), ("split", {"pending"}), ("plan", {"prepared"})):
+        value = result.get(name)
+        if isinstance(value, dict) and value.get("state") in states and not value.get("stale"):
+            return 0
+    return 1
+
+
+def _cap_open_items(items: list[dict], limit: int = MAX_INBOX_ITEMS) -> list[dict]:
+    """Keep the public Open queue bounded while leaving handled history intact."""
+    open_items = [item for item in items if item.get("state") == "open"]
+    if len(open_items) <= limit:
+        return items
+    ranked = sorted(enumerate(open_items), key=lambda pair: (
+        0 if pair[1].get("kind") == "execution_notification" else 1,
+        _item_pending_rank(pair[1]),
+        SEVERITY_RANK.get(pair[1].get("severity"), 9),
+        -float(pair[1].get("score") or 0),
+        str(pair[1].get("key") or pair[1].get("id") or ""),
+    ))
+    keep = {(item.get("key") or item.get("id")) for _, item in ranked[:limit]}
+    return [item for item in items if item.get("state") != "open" or (item.get("key") or item.get("id")) in keep]
+
+
 def project_state(state: dict, now: datetime | None = None, dispatch_dir=None) -> dict:
     """Assemble the public Inbox projection from persisted store state."""
     now = now or datetime.now().astimezone()
@@ -1054,14 +1080,16 @@ def project_state(state: dict, now: datetime | None = None, dispatch_dir=None) -
     raw_items = [*raw_items, *retained, *state.get("notifications", [])]
     idea_raw = [_idea_raw_item(idea, raw_items) for idea in state.get("ideas", {}).values() if isinstance(idea, dict) and idea.get("key")]
     cached_today = state.get("today_plan") if isinstance(state.get("today_plan"), dict) and isinstance(state.get("today_plan", {}).get("result"), dict) else None
+    has_today_row = any(isinstance(row, dict) and (row.get("kind") == "today_plan" or row.get("suggestion_type") == "today") and isinstance(row.get("today_plan"), dict) for row in raw_items)
     extra_raw = [*idea_raw]
-    if cached_today and "today:ai_plan" not in current_keys:
+    if cached_today and not has_today_row:
         extra_raw.append(_today_plan_raw_item(cached_today))
     runs = list(state.get("runs", {}).values())
     items = [
         merge_item_view(raw, state.get("item_states", {}), state.get("results", {}), state.get("enrichment", {}), runs, now, dispatch_dir)
         for raw in [*raw_items, *extra_raw] if isinstance(raw, dict) and isinstance(raw.get("key"), str)
     ]
+    items = _cap_open_items(items)
     scan_meta = copy.deepcopy(snapshot.get("scan")) if isinstance(snapshot.get("scan"), dict) else {"status": "never", "ai": {"requested": False, "status": "skipped"}}
     if not isinstance(scan_meta.get("ai"), dict):
         scan_meta["ai"] = {"requested": False, "status": "skipped"}
@@ -1325,7 +1353,11 @@ def append_execution_notification(state, run, result=None, error=None):
     if run.get("trigger") == "manual" or run.get("kind") not in EXECUTION_VIEWS:
         return
     action_name, view, label = EXECUTION_VIEWS[run["kind"]]
-    source = next((row for row in project_state(state)["items"] if row.get("key") == run.get("item_key")), {})
+    source = next((row for row in state.get("snapshot", {}).get("items", []) if isinstance(row, dict) and row.get("key") == run.get("item_key")), None)
+    if source is None and run.get("item_key") in state.get("ideas", {}):
+        source = _idea_raw_item(state["ideas"][run["item_key"]], [])
+    if source is None:
+        source = next((row for row in project_state(state)["items"] if row.get("key") == run.get("item_key")), {})
     if source.get("suggestion_type") == "launch_today":
         action_name = "Launch ready Today tasks"
     result = result if isinstance(result, dict) else {}

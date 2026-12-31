@@ -145,6 +145,7 @@ class AutomationTests(unittest.IsolatedAsyncioTestCase):
         with patch("inbox_generation.generate_insights", AsyncMock(return_value=[{"title": "Insight", "project_id": "p1", "description": "Finding"}])), patch.object(ai_inbox, "create_task_job", AsyncMock()) as create:
             await self.scan(trigger="interval", create_task_callback=lambda item: item)
             create.assert_not_called()
+            self.store.mutate(lambda s: s.update(last_insights_at=(datetime.now().astimezone() - timedelta(days=2)).isoformat()))
             self.settings(auto_execution={"p2": ["insights"]})
             await self.scan(trigger="interval", create_task_callback=lambda item: item)
             create.assert_awaited_once()
@@ -153,6 +154,63 @@ class AutomationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(idea["destination_project_id"], "p2")
         projected = ai_inbox._idea_raw_item(idea, [])
         self.assertEqual(projected["destination_project_id"], "p2")
+
+    async def test_today_plan_is_one_global_item_for_all_projects(self):
+        self.settings(suggestion_types=["today"])
+        class Service:
+            async def plan_today(self, request, provider):
+                return {"schema_version": 2, "board": {"remaining": 6.0}, "urgent": [], "candidates": [
+                    {"task_id": "t1", "project_id": "p1", "hours": 1.0},
+                    {"task_id": "t2", "project_id": "p2", "hours": 2.0}]}
+        await automation.scan(self.directory, lambda: self.data, Service(), trigger="interval")
+        rows = [row for row in self.store.load()["snapshot"]["items"] if row.get("suggestion_type") == "today"]
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["project_id"])
+        self.assertEqual(rows[0]["project_name"], "All projects")
+        self.assertTrue(rows[0]["key"].startswith("today:all:"))
+        self.assertEqual({entry["project_id"] for entry in rows[0]["today_plan"]["candidates"]}, {"p1", "p2"})
+        projected = [item for item in ai_inbox.project_state(self.store.load())["items"]
+                     if item.get("suggestion_type") == "today"]
+        self.assertEqual(len(projected), 1)
+        self.assertEqual(projected[0]["project_name"], "All projects")
+
+    async def test_open_queue_is_capped_to_ten_items(self):
+        self.raw[:] = [{**self.raw[0], "id": f"item-{index}", "key": f"task:t{index}", "task_id": f"t{index}",
+                        "title": f"Task {index}"} for index in range(15)]
+        await self.scan(mode="replace")
+        self.assertEqual(len(self.store.load()["snapshot"]["items"]), 10)
+        await self.scan(mode="append")
+        rows = self.store.load()["snapshot"]["items"]
+        self.assertEqual(len(rows), 10)
+        projection = ai_inbox.project_state(self.store.load())
+        self.assertEqual(len([item for item in projection["items"] if item["state"] == "open"]), 10)
+        self.assertEqual(projection["summary"]["open"], 10)
+
+    async def test_projection_caps_preexisting_open_items_at_ten(self):
+        raw = [{"id": f"item-{index}", "key": f"task:t{index}", "kind": "task", "task_id": f"t{index}",
+                "project_id": "p1", "project_name": "One", "title": f"Task {index}",
+                "severity": "urgent" if index < 2 else "normal", "score": float(index),
+                "source_revision": "rev", "action": {"type": "open_task"}} for index in range(15)]
+        self.store.mutate(lambda state: state.update(snapshot={"items": raw}))
+        projection = ai_inbox.project_state(self.store.load())
+        open_items = [item for item in projection["items"] if item["state"] == "open"]
+        self.assertEqual(len(open_items), 10)
+        self.assertEqual(projection["summary"]["open"], 10)
+        self.assertEqual({item["key"] for item in open_items}, {"task:t0", "task:t1"} | {f"task:t{index}" for index in range(7, 15)})
+
+    async def test_insights_generation_is_limited_to_once_per_interval(self):
+        self.settings(suggestion_types=["insights"])
+        generate = AsyncMock(return_value=[])
+        with patch("inbox_generation.generate_insights", generate):
+            await self.scan(trigger="interval")
+            self.assertEqual(generate.await_count, 1)
+            await self.scan(trigger="interval")
+            self.assertEqual(generate.await_count, 1)
+            warnings = self.store.load()["snapshot"]["warnings"]
+            self.assertTrue(any("Insights generation is limited" in warning for warning in warnings))
+            self.store.mutate(lambda state: state.update(last_insights_at=(datetime.now().astimezone() - timedelta(hours=25)).isoformat()))
+            await self.scan(trigger="interval")
+            self.assertEqual(generate.await_count, 2)
 
     async def test_scheduler_startup_interval_and_direct_task_change(self):
         self.settings(startup_enabled=True, interval_enabled=True, task_change_enabled=True, scan_interval_minutes=1)

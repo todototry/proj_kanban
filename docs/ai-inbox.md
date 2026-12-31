@@ -18,9 +18,12 @@ Production now includes **execution-result notifications, view-only navigation a
 - Automation settings replaces the right workspace, retaining Inbox, project-view navigation and Today. Its three sections are Triggers, Suggestions and Automatic execution. Save and Discard preserve independent project × action cells. On compact screens the Inbox overlay closes when settings opens; Inbox can still be reopened or dismissed outside the panel / with Escape.
 - `inbox_automation.py` owns the production scan and process-local scheduler. Startup, interval, task-change and Agent-result triggers are independent opt-ins beneath Enable automation. The service observes changes every 15 seconds; intervals run on the next tick at or after their configured time. No automation runs while the service is stopped. Baseline observation and own automatic writes do not create task-change events.
 - Event scans prepare actions only for the directly related task. Their context is restricted to that task and, for a subtask, its parent and same-parent siblings. Project scope also applies.
+- The Open queue is capped at 10 messages. Generation reserves slots for the single global Today plan and due Insights, trims task/result suggestions to the remaining budget, and publication/projection hide older lower-priority Open rows while keeping handled history and notifications intact.
+- Today planning produces one global suggestion covering all projects (`today:all:<batch>`, `project_name: All projects`) instead of one per project. Each plan entry keeps its own `project_id` when applied; automatic Today execution only applies entries for projects currently allowed by the project × Today permission.
+- Insights generation is throttled to at most once per `insights_interval_minutes` (default 1440 minutes, i.e. daily) using the persisted `last_insights_at` timestamp. Other suggestion types keep their normal triggers.
 - Manual Refresh sends `mode: append` or `mode: replace` and never executes automatic writes. Only open, non-notification suggestions cause the Cancel / Append / Replace unhandled prompt. Failed generation retains the previous queue. Successful replacement retains handled records and notifications; automatic triggers always append distinct batch keys, without content deduplication.
 - Automatic applications recheck the current global switch and exact project/action cell after generation. Safe draft wording/evidence edits, ready subtask creation, Today additions, frozen Agent plans and ready-Today launch reuse existing operations. Requirement proposals and Agent result adoption stay manual. Active or unknown runs block another launch. Today additions respect prepared free bandwidth and the existing atomic capacity/ownership checks; unselected proposals remain available.
-- Insight generation is independent of task creation. Every prepared insight retains source and destination projects. Creation needs both the global Auto create insight tasks switch and the destination project's Create insight tasks cell. Source-project routing is the default; fixed routing requires an existing collection project. New tasks start in Backlog without Today membership or launch.
+- Insight generation is throttled by `insights_interval_minutes` (default 24 hours) and is independent of task creation. Every prepared insight retains source and destination projects. Creation needs both the global Auto create insight tasks switch and the destination project's Create insight tasks cell. Source-project routing is the default; fixed routing requires an existing collection project. New tasks start in Backlog without Today membership or launch.
 - The old scan helper/settings remain readable for compatibility. Requests without a simplified mode/settings retain their legacy preparation behavior, but manual HTTP refresh cannot invoke legacy automatic writes. The UI and service scheduler use only the simplified path.
 
 Tests: `tests/test_inbox_notifications.py`, `tests/inbox.test.mjs`, and the locator/notification cases in `tests/inbox-browser.mjs`. All new execution tests use temporary private state and fake callbacks, never real AI or Agents.
@@ -58,7 +61,7 @@ Every item carries:
 - `next_step` and `action` / `actions` — suggested action with a tier, eligibility and explicit approval requirement;
 - stable `id` / `key` (for example `task:<task_id>`, `milestone:<project>:<id>`, `today:capacity`, `cares:stale`) and `source_revision` so repeated scans do not duplicate items and stale drafts/plans are detected.
 
-Items are bounded (60) and sorted by severity/score. Lower-priority omissions are reported in snapshot warnings.
+Items are bounded (10) and sorted by severity/score. Lower-priority omissions are reported in snapshot warnings.
 
 ## Launcher UI and closed loop
 
@@ -159,6 +162,7 @@ Inbox settings live in the private ignored `.kanban-inbox/state.json`:
 - `auto_apply_safe_drafts` (default **false**): apply non-proposal draft field edits on Today tasks automatically; conflicts/stale values are still rejected and recorded.
 - `auto_launch_ready_today` (default **false**): auto-prepare and launch at most one ready Today Focus task per scan using the normal frozen-plan/dispatch safety checks; no active/unknown run duplicates.
 - `auto_create_insight_tasks` (default **false**): auto-create Backlog tasks in the dedicated insight project for new run-derived open-question insights.
+- `insights_interval_minutes` (default **1440**): minimum minutes between Insights generation runs (1–43200). The scan records `last_insights_at` and skips Insights with a warning until the interval elapses; other suggestion types continue normally.
 - `insight_project_name` (default **AI Inbox**): name of the project used for run-derived insight tasks; created on first use or reused if a project with that name exists.
 
 Manual **Refresh** runs a deterministic scan; if AI enrichment is enabled it also runs the AI pass. A manual scan never changes board data or creates backups (the read-only snapshot provider is used). Background or AI failures are recorded as failed runs while deterministic items remain visible and usable.

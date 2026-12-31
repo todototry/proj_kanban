@@ -7,7 +7,7 @@ import asyncio
 import copy
 import json
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import ai_inbox as inbox
@@ -88,6 +88,27 @@ async def generate_insights(service, data, *, task_id=None, source_run_id=None, 
     return output
 
 
+def _limit_open_rows(rows, item_states, results, limit=inbox.MAX_INBOX_ITEMS, preferred_keys=None):
+    """Bound the Open snapshot queue; handled history and notifications stay intact."""
+    open_indices = [index for index, row in enumerate(rows)
+                    if isinstance(row, dict) and item_states.get(row.get("key"), {}).get("status", "open") == "open"]
+    if len(open_indices) <= limit:
+        return rows
+    preferred = set(preferred_keys or ())
+    def rank(index):
+        row = rows[index]
+        result = results.get(row.get("key")) if isinstance(results.get(row.get("key")), dict) else {}
+        pending = 0 if any(
+            isinstance(result.get(name), dict) and result[name].get("state") in states and not result[name].get("stale")
+            for name, states in (("draft", {"pending"}), ("split", {"pending"}), ("plan", {"prepared"}))
+        ) else 1
+        return (pending, 0 if row.get("key") in preferred else 1,
+                inbox.SEVERITY_RANK.get(row.get("severity"), 9), -float(row.get("score") or 0), -index)
+    keep = {rows[index].get("key") for index in sorted(open_indices, key=rank)[:limit]}
+    return [row for index, row in enumerate(rows)
+            if index not in open_indices or (isinstance(row, dict) and row.get("key") in keep)]
+
+
 def record_preparation(state, raw, trigger, summary, error=None):
     run = start_run(state, "scan", trigger, item_key=raw["key"], item_id=raw["id"])
     run["record"] = {"project": raw.get("project_name", "All projects"), "project_id": raw.get("project_id"), "action_type": TYPE_LABELS.get(raw.get("suggestion_type"), "Generate suggestions"), "action_scope": raw.get("task_id") or ("Current project" if raw.get("project_id") else "All projects"), "changes": summary, "automatic": False, "phase": "prepare", "source_run_id": raw.get("source_run_id")}
@@ -136,11 +157,30 @@ async def scan(directory, state_provider, service, *, trigger="manual", mode="ap
         sources = [r for r in deterministic["items"] if not task_id or r.get("task_id") == task_id]
         batch = uuid4().hex[:12]
         rows, ideas, outcomes, errors = [], [], [], []
+        extra_warnings = []
+        now = datetime.now().astimezone()
         types = set(settings["suggestion_types"])
+
+        insights_due = False
+        if "insights" in types and data["projects"]:
+            latest = store.load()
+            last_insights = inbox._parse_datetime(latest.get("last_insights_at"))
+            insights_interval = int(settings.get("insights_interval_minutes") or 1440)
+            if last_insights is None or now - last_insights >= timedelta(minutes=insights_interval):
+                insights_due = True
+            else:
+                next_at = (last_insights + timedelta(minutes=insights_interval)).isoformat(timespec="seconds")
+                extra_warnings.append(f"Insights generation is limited to once every {insights_interval} minutes; next available after {next_at}.")
+
+        today_slot = 1 if "today" in types and data["projects"] else 0
+        insights_slot = 1 if insights_due else 0
+        task_budget = max(0, inbox.MAX_INBOX_ITEMS - today_slot - insights_slot)
+
+        candidates = []
         for source in sources:
             if source.get("kind") == "run_review":
                 if trigger == "manual" or trigger == "results" and source.get("run_id") == source_run_id or trigger == "startup" and settings.get("agent_result_enabled"):
-                    rows.append({**source, "suggestion_type": "result"})
+                    candidates.append({**source, "suggestion_type": "result"})
                 continue
             if source.get("kind") != "task":
                 continue
@@ -156,16 +196,21 @@ async def scan(directory, state_provider, service, *, trigger="manual", mode="ap
                 if kind == "follow":
                     action = inbox._task_action("draft", "Review blocker analysis", "draft")
                 if action:
-                    rows.append({**copy.deepcopy(source), "suggestion_type": kind, "action": action, "actions": [action]})
+                    candidates.append({**copy.deepcopy(source), "suggestion_type": kind, "action": action, "actions": [action]})
         if "launch_today" in types:
             for p in data["projects"]:
                 for t in p.get("tasks", []):
                     if (not task_id or t["id"] == task_id) and ready_today(p, t):
                         source = next((r for r in sources if r.get("task_id") == t["id"]), None)
                         if source is None:
-                            source = inbox._build_task_item({"in_today": True, "signals": [inbox._signal("ready_to_start", "Ready active Today task", 44, "notice")]}, p, t, p["tasks"], {}, "", datetime.now().astimezone())
+                            source = inbox._build_task_item({"in_today": True, "signals": [inbox._signal("ready_to_start", "Ready active Today task", 44, "notice")]}, p, t, p["tasks"], {}, "", now)
                         action = inbox._task_action("prepare_plan", "Launch ready Today task", "prepare_plan")
-                        rows.append({**copy.deepcopy(source), "suggestion_type": "launch_today", "title": f"Launch ready Today task: {t.get('title', '')}", "action": action, "actions": [action]})
+                        candidates.append({**copy.deepcopy(source), "suggestion_type": "launch_today", "title": f"Launch ready Today task: {t.get('title', '')}", "action": action, "actions": [action]})
+        candidates.sort(key=lambda row: (
+            inbox.SEVERITY_RANK.get(row.get("severity"), 9),
+            -float(row.get("score") or 0),
+        ))
+        rows = candidates[:task_budget]
         for row in rows:
             row.update(key=f"{row['key']}:{row['suggestion_type']}:{batch}", source_run_id=source_run_id, batch_id=batch)
             row["id"] = inbox._safe_id(row["key"])
@@ -195,19 +240,17 @@ async def scan(directory, state_provider, service, *, trigger="manual", mode="ap
                 except Exception as exc:
                     errors.append(inbox._error_dict(exc))
                     row["preparation_error"] = inbox._error_dict(exc)
-            if "today" in types and data["projects"]:
+            if today_slot:
                 try:
                     plan = await service.plan_today({"schema_version": 1, "request_id": uuid4().hex}, provider)
                     if not isinstance(plan, dict) or plan.get("schema_version") != 2:
                         raise ValueError("The AI did not return a valid Today plan.")
-                    for p in data["projects"]:
-                        prepared = copy.deepcopy(plan)
-                        for group in ("urgent", "candidates", "beyond"):
-                            prepared[group] = [e for e in plan.get(group, []) if e.get("project_id") == p["id"] and (not task_id or e.get("task_id") == task_id)]
-                        if not prepared["urgent"] and not prepared["candidates"]:
-                            continue
+                    prepared = copy.deepcopy(plan)
+                    for group in ("urgent", "candidates", "beyond"):
+                        prepared[group] = [e for e in plan.get(group, []) if not task_id or e.get("task_id") == task_id]
+                    if prepared["urgent"] or prepared["candidates"]:
                         row = inbox._today_plan_raw_item({"result": prepared})
-                        row.update(key=f"today:{p['id']}:{batch}", project_id=p["id"], project_name=p.get("name", ""), today_plan=prepared, suggestion_type="today", today_revision=today_revision(full, prepared), source_run_id=source_run_id)
+                        row.update(key=f"today:all:{batch}", project_id=None, project_name="All projects", today_plan=prepared, suggestion_type="today", today_revision=today_revision(full, prepared), source_run_id=source_run_id)
                         row["id"] = inbox._safe_id(row["key"])
                         prepared["inbox_item_id"] = row["id"]
                         rows.append(row)
@@ -220,11 +263,12 @@ async def scan(directory, state_provider, service, *, trigger="manual", mode="ap
                     raw["id"] = inbox._safe_id(raw["key"])
                     rows.append(raw)
                     stage.mutate(lambda s: record_preparation(s, raw, trigger, "Generation failed; no task added", inbox._error_dict(exc)))
-            if "insights" in types and data["projects"]:
+            if insights_due:
                 try:
                     candidates = await generate_insights(service, data, task_id=task_id, source_run_id=source_run_id, run_insights=[r for r in deterministic.get("run_insights", []) if r.get("source_run_id") == source_run_id] if source_run_id else [], run_evidence=run_evidence)
                     names = {p["id"]: p.get("name", "") for p in full["projects"]}
-                    for candidate in candidates:
+                    insight_budget = max(0, inbox.MAX_INBOX_ITEMS - len(rows))
+                    for candidate in candidates[:insight_budget]:
                         source = candidate["project_id"]
                         key = f"idea:{batch}:{len(ideas)}"
                         destination = settings["insights_project"] if settings["insights_destination"] == "fixed" else source
@@ -248,18 +292,51 @@ async def scan(directory, state_provider, service, *, trigger="manual", mode="ap
                 # durable operation records, without adding failed replacements.
                 incoming = rows if mode != "replace" or automatic or ready else []
                 combined = [r for r in previous if r["key"] not in remove] + incoming
-                inbox._apply_scan_snapshot(state, combined, deterministic["summary"], [*deterministic["warnings"], *(e["message"] for e in errors)], deterministic["scan"], trigger=trigger, now=datetime.now().astimezone(), run_id=run["id"], ai_meta={"requested": True, "status": "partial" if errors else "succeeded", "enriched": ready})
+                new_today = {r["key"] for r in rows if r.get("suggestion_type") == "today" and isinstance(r.get("today_plan"), dict)}
+                if new_today:
+                    combined = [r for r in combined if not (
+                        r.get("suggestion_type") == "today" and isinstance(r.get("today_plan"), dict)
+                        and r.get("key") not in new_today
+                        and state["item_states"].get(r.get("key"), {}).get("status", "open") == "open"
+                    )]
+                combined = _limit_open_rows(combined, state["item_states"], {**state.get("results", {}), **staged.get("results", {})},
+                                            preferred_keys={r.get("key") for r in incoming if isinstance(r, dict)})
+                inbox._apply_scan_snapshot(state, combined, deterministic["summary"], [*deterministic["warnings"], *extra_warnings, *(e["message"] for e in errors)], deterministic["scan"], trigger=trigger, now=now, run_id=run["id"], ai_meta={"requested": True, "status": "partial" if errors else "succeeded", "enriched": ready})
                 state["snapshot"]["scan"]["status"] = "running"
                 state["results"].update(staged["results"])
                 state["runs"].update(staged["runs"])
                 state["audit"].extend(staged["audit"])
                 if mode != "replace" or automatic or ready:
                     state["ideas"].update({i["key"]: i for i in ideas})
+                if insights_due:
+                    state["last_insights_at"] = inbox.now_iso()
             store.mutate(publish)
 
         for row in rows:
             kind, pid = row["suggestion_type"], row.get("project_id")
-            if row.get("preparation_error") or not authorize(pid, kind):
+            if row.get("preparation_error"):
+                continue
+            if kind == "today":
+                if not apply_today_callback:
+                    continue
+                current_settings = store.load()["settings"]
+                permitted = ({pid for pid, actions in current_settings.get("auto_execution", {}).items() if "today" in actions}
+                             if automatic and current_settings.get("automation_enabled") else set())
+                plan_projects = {entry.get("project_id") for group in ("urgent", "candidates")
+                                 for entry in (row.get("today_plan") or {}).get(group, []) if entry.get("project_id")}
+                allowed = permitted & plan_projects
+                if not allowed:
+                    continue
+                admission_pid = sorted(allowed)[0]
+                try:
+                    with automatic_origin(), execution_admission(admission_pid, kind):
+                        await apply_today(directory, row, state_provider, apply_today_callback, trigger, allowed_projects=allowed)
+                except InboxStoreError:
+                    raise
+                except Exception:
+                    continue  # Existing execution jobs retain actual failures.
+                continue
+            if not authorize(pid, kind):
                 continue
             try:
                 with automatic_origin(), execution_admission(pid, kind):
@@ -269,8 +346,6 @@ async def scan(directory, state_provider, service, *, trigger="manual", mode="ap
                         await inbox.apply_split_job(directory, row["id"], {"confirm": True}, apply_split_callback, trigger=trigger)
                     elif kind in {"agent", "launch_today"}:
                         await launch(directory, row["id"], state_provider, dispatch_dir, runner_factory, trigger)
-                    elif kind == "today" and apply_today_callback:
-                        await apply_today(directory, row, state_provider, apply_today_callback, trigger)
             except InboxStoreError:
                 raise
             except Exception:
@@ -295,18 +370,27 @@ async def scan(directory, state_provider, service, *, trigger="manual", mode="ap
                                    record_context={"source_run_id": source_run_id, "action_scope": task_id or ("Current project" if settings.get("project_scope") != "all" else "All projects")})
 
 
-async def apply_today(directory, row, state_provider, callback, trigger):
+async def apply_today(directory, row, state_provider, callback, trigger, allowed_projects=None):
     store = InboxStore(directory)
     async def apply(run):
         current = state_provider()
         if row["today_revision"] != today_revision(current, row["today_plan"]):
             raise ValueError("Today plan is stale; review a fresh plan before applying.")
+        allowed = set(allowed_projects) if allowed_projects is not None else None
+        if allowed is not None:
+            settings = store.load()["settings"]
+            permitted = ({pid for pid, actions in settings.get("auto_execution", {}).items() if "today" in actions}
+                         if settings.get("automation_enabled") else set())
+            allowed = allowed & permitted
         remaining = capacity(current)["remaining"]
         selected, seen = [], set()
         for entry in [*row["today_plan"]["urgent"], *row["today_plan"]["candidates"]]:
             hours = entry.get("hours")
+            project_id = entry.get("project_id") or row.get("project_id")
+            if allowed is not None and project_id not in allowed:
+                continue
             if entry.get("task_id") not in seen and isinstance(hours, (int, float)) and not isinstance(hours, bool) and 0 < hours <= remaining:
-                selected.append({"task_id": entry["task_id"], "project_id": row["project_id"], "bandwidth": float(hours)})
+                selected.append({"task_id": entry["task_id"], "project_id": project_id, "bandwidth": float(hours)})
                 seen.add(entry["task_id"])
                 remaining -= hours
         if not selected:

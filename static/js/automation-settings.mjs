@@ -15,6 +15,7 @@ export function createAutomationSettings({ host, projects, settings, save, onVis
     } else if (section === "Suggestion types") {
       draft.suggestion_types = [...form.querySelectorAll('[name="suggestion_types"]:checked')].map((n) => n.value);
       draft.project_scope = form.elements.project_scope.value;
+      draft.insights_interval_minutes = Number(form.elements.insights_interval_minutes.value);
     } else {
       draft.auto_execution = {};
       for (const input of form.querySelectorAll('[name="auto_cell"]:checked')) (draft.auto_execution[input.dataset.project] ||= []).push(input.value);
@@ -40,7 +41,9 @@ export function createAutomationSettings({ host, projects, settings, save, onVis
     if (section === "Suggestion types") body.append(
       el("label", {}, ["Project scope", el("select", { name: "project_scope" }, [el("option", { value: "all", selected: draft.project_scope === "all" }, ["All projects"]), ...projects().map((p) => el("option", { value: p.id, selected: draft.project_scope === p.id }, [p.name]))])]),
       el("div", { class: "automation-check-grid" }, Object.entries(SUGGESTION_TYPES).map(([id, label]) => el("label", { class: "checkbox-field automation-card" }, [el("input", { type: "checkbox", name: "suggestion_types", value: id, checked: draft.suggestion_types?.includes(id) }), label]))),
-      el("p", { class: "field-hint" }, ["Each trigger generates new suggestions without comparing older content. Blocker analysis prepares next-step field suggestions, not recurring reminders. Manual refresh only prepares suggestions."]));
+      el("label", {}, ["Insights interval (minutes)", el("input", { name: "insights_interval_minutes", type: "number", min: 1, max: 43200, step: 1, value: draft.insights_interval_minutes ?? 1440, required: true })]),
+      el("p", { class: "field-hint" }, ["Insights generation runs at most once per interval (default 1440 minutes = once a day). Other suggestion types continue on their normal triggers."]),
+      el("p", { class: "field-hint" }, ["Each trigger generates new suggestions without comparing older content. At most 10 open messages are shown at once; lower-priority items are hidden. Today planning is prepared once for all projects, not once per project. Blocker analysis prepares next-step field suggestions, not recurring reminders. Manual refresh only prepares suggestions."]));
     if (section === "Automatic execution") body.append(el("h3", {}, ["Project × action permissions"]),
       el("div", { class: "inbox-table-wrap" }, [el("table", { class: "inbox-run-table automation-matrix" }, [
         el("caption", {}, ["Checked: allow this action for this project. Unchecked: require manual review."]),
@@ -76,7 +79,7 @@ export function createAutomationSettings({ host, projects, settings, save, onVis
     form.onsubmit = async (event) => {
       event.preventDefault(); if (saving) return; capture(form); saving = true; error = ""; render();
       try {
-        const keys = ["automation_enabled", "startup_enabled", "interval_enabled", "task_change_enabled", "agent_result_enabled", "scan_interval_minutes", "suggestion_types", "project_scope", "auto_execution", "auto_create_insight_tasks", "insights_destination", "insights_project"];
+        const keys = ["automation_enabled", "startup_enabled", "interval_enabled", "task_change_enabled", "agent_result_enabled", "scan_interval_minutes", "insights_interval_minutes", "suggestion_types", "project_scope", "auto_execution", "auto_create_insight_tasks", "insights_destination", "insights_project"];
         await save(Object.fromEntries(keys.map((key) => [key, draft[key]])));
         draft = structuredClone(settings());
         dirty = false;

@@ -209,11 +209,11 @@ class RestorationTests(unittest.IsolatedAsyncioTestCase):
         self.today_fixture()
         self.settings(suggestion_types=["today"])
         await self.scan()
-        row = next(r for r in main.inbox_projection()["items"] if r.get("project_id") == "p1")
+        row = next(r for r in main.inbox_projection()["items"] if r.get("kind") == "today_plan")
         main.update_state(lambda d: None)  # Publish fixture migrations before byte-level mutation assertions.
         before = main.DATA_PATH.read_bytes()
         async with self.client() as client:
-            response = await client.post("/api/today-plan/apply", json={"inbox_item_id": row["id"], "items": [{"task_id": "other", "project_id": "p2", "bandwidth": 1.0}]})
+            response = await client.post("/api/today-plan/apply", json={"inbox_item_id": row["id"], "items": [{"task_id": "t1", "project_id": "p1", "bandwidth": 1.0}]})
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["detail"]["code"], "invalid_today_selection")
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
@@ -225,31 +225,46 @@ class RestorationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()["detail"]["code"], "stale_today_plan")
         self.assertEqual(main.DATA_PATH.read_bytes(), before)
 
+    async def test_today_global_plan_applies_selected_tasks_across_projects(self):
+        self.today_fixture()
+        self.settings(suggestion_types=["today"])
+        await self.scan()
+        row = next(r for r in main.inbox_projection()["items"] if r.get("kind") == "today_plan")
+        main.apply_today_plan(main.TodayPlanApply(inbox_item_id=row["id"], items=[
+            main.TodayPlanItem(task_id="t2", project_id="p1", bandwidth=1.0),
+            main.TodayPlanItem(task_id="other", project_id="p2", bandwidth=1.0)]))
+        data = main.planning_state_readonly()
+        self.assertEqual({e["task_id"] for e in data["projects"][0]["plate"]["entries"] if e["active"]}, {"t2"})
+        self.assertEqual({e["task_id"] for e in data["projects"][1]["plate"]["entries"] if e["active"]}, {"other"})
+        remaining = next(r for r in main.inbox_projection()["items"] if r["id"] == row["id"])
+        self.assertEqual(remaining["state"], "open")
+        self.assertEqual([e["task_id"] for e in remaining["today_plan"]["candidates"]], ["t3"])
+
     async def test_today_partial_application_preserves_unselected_and_other_project(self):
         self.today_fixture()
         self.settings(suggestion_types=["today"])
         await self.scan()
-        row = next(r for r in main.inbox_projection()["items"] if r.get("project_id") == "p1")
+        row = next(r for r in main.inbox_projection()["items"] if r.get("kind") == "today_plan")
         main.apply_today_plan(main.TodayPlanApply(inbox_item_id=row["id"], items=[main.TodayPlanItem(task_id="t2", project_id="p1", bandwidth=1.0)]))
         rows = main.inbox_projection()["items"]
         remaining = next(r for r in rows if r["id"] == row["id"])
         self.assertEqual(remaining["state"], "open")
-        self.assertEqual([e["task_id"] for e in remaining["today_plan"]["candidates"]], ["t3"])
+        self.assertEqual([e["task_id"] for e in remaining["today_plan"]["candidates"]], ["t3", "other"])
         self.assertTrue(remaining["today_stale"])
-        self.assertEqual(next(r for r in rows if r.get("project_id") == "p2")["state"], "open")
+        self.assertFalse(main.planning_state_readonly()["projects"][1]["plate"]["entries"])
 
     async def test_today_earlier_project_write_stales_later_frozen_plan(self):
         self.today_fixture()
-        self.settings(suggestion_types=["today"], auto_execution={"p1": ["today"], "p2": ["today"]})
+        self.settings(suggestion_types=["today"], auto_execution={"p1": ["today"]})
         await self.scan(trigger="interval", apply_today_callback=lambda body: main.apply_today_plan(main.TodayPlanApply(**body)))
         data = main.planning_state_readonly()
         self.assertEqual({e["task_id"] for e in data["projects"][0]["plate"]["entries"] if e["active"]}, {"t2", "t3"})
         self.assertFalse(data["projects"][1]["plate"]["entries"])
         rows = main.inbox_projection()["items"]
-        later = next(r for r in rows if r.get("project_id") == "p2" and r.get("kind") == "today_plan")
+        later = next(r for r in rows if r.get("kind") == "today_plan")
         self.assertEqual(later["state"], "open")
         self.assertTrue(later["today_stale"])
-        self.assertTrue(any(r["kind"] == "execution_notification" and r["execution"]["status"] == "failed" for r in rows))
+        self.assertEqual([e["task_id"] for e in later["today_plan"]["candidates"]], ["other"])
 
     async def test_execution_admission_rechecks_permission_after_outer_check(self):
         self.settings(suggestion_types=[], auto_execution={"p1": ["draft"]})

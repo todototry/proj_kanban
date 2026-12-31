@@ -43,6 +43,7 @@ DEFAULT_SETTINGS = {
     "simplified_configured": False,
     "background_scan_enabled": False,
     "scan_interval_minutes": 15,
+    "insights_interval_minutes": 1440,
     "ai_scan_enabled": False,
     "auto_prepare_agent": False,
     "auto_draft_tasks": False,
@@ -121,6 +122,9 @@ def normalize_settings(raw) -> dict:
     interval = raw.get("scan_interval_minutes")
     if isinstance(interval, int) and not isinstance(interval, bool) and 1 <= interval <= 1440:
         settings["scan_interval_minutes"] = interval
+    insights_interval = raw.get("insights_interval_minutes")
+    if isinstance(insights_interval, int) and not isinstance(insights_interval, bool) and 1 <= insights_interval <= 43200:
+        settings["insights_interval_minutes"] = insights_interval
     name = raw.get("insight_project_name")
     if isinstance(name, str):
         name = " ".join(name.split()).strip()[:80]
@@ -183,6 +187,11 @@ def validate_settings_update(current: dict, payload) -> dict:
         if isinstance(interval, bool) or not isinstance(interval, int) or not (1 <= interval <= 1440):
             raise ValueError("scan_interval_minutes must be an integer from 1 to 1440.")
         next_settings["scan_interval_minutes"] = interval
+    if "insights_interval_minutes" in payload:
+        interval = payload["insights_interval_minutes"]
+        if isinstance(interval, bool) or not isinstance(interval, int) or not (1 <= interval <= 43200):
+            raise ValueError("insights_interval_minutes must be an integer from 1 to 43200.")
+        next_settings["insights_interval_minutes"] = interval
     return next_settings
 
 
@@ -358,6 +367,7 @@ def normalize_state(raw) -> dict:
         "today_plan": today_plan,
         "notifications": copy.deepcopy(raw.get("notifications", []))[-MAX_RESULTS:] if isinstance(raw.get("notifications"), list) else [],
         "last_background_scan_at": raw.get("last_background_scan_at") if isinstance(raw.get("last_background_scan_at"), str) else None,
+        "last_insights_at": raw.get("last_insights_at") if isinstance(raw.get("last_insights_at"), str) else None,
     }
 
 

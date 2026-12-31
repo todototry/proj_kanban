@@ -146,7 +146,7 @@ class FollowupTests(unittest.IsolatedAsyncioTestCase):
         self.today_fixture()
         self.settings(suggestion_types=["today"])
         await self.scan()
-        row = next(r for r in main.inbox_projection()["items"] if r.get("project_id") == "p1")
+        row = next(r for r in main.inbox_projection()["items"] if r.get("kind") == "today_plan")
         main.apply_today_plan(main.TodayPlanApply(inbox_item_id=row["id"], items=[main.TodayPlanItem(task_id="t2", project_id="p1", bandwidth=1)]))
         private = InboxStore(main.inbox_directory()).load()
         outcome = next(r for r in private["runs"].values() if r["kind"] == "apply_today")
@@ -161,7 +161,7 @@ class FollowupTests(unittest.IsolatedAsyncioTestCase):
         self.today_fixture()
         self.settings(suggestion_types=["today"])
         await self.scan()
-        row = next(r for r in main.inbox_projection()["items"] if r.get("project_id") == "p1")
+        row = next(r for r in main.inbox_projection()["items"] if r.get("kind") == "today_plan")
         try:
             with patch.object(ai_inbox, "mark_today_plan_applied", side_effect=InboxStoreError("Disk unavailable")):
                 with self.assertRaises(main.HTTPException) as error:
