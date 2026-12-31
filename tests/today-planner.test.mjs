@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { createStore } from "../static/js/api.mjs";
 import { planToday } from "../static/js/ai-api.mjs";
@@ -97,6 +98,25 @@ test("global Cares history view shows saved changes across projects and labels a
 test("AI reads summary stays display-only and compact", () => {
   assert.equal(readsSummary(plan.reads), "cares: ship shadow validation · worries: slow access · hopes: first comparison Monday");
   assert.equal(readsSummary({}), "");
+});
+
+test("More tab uses the compact task-card grid and grouped meta card", () => {
+  const html = readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="today-plan-more" class="plan-tab-panel more-panel"/);
+  assert.match(html, /id="today-plan-decisions" class="more-section"/);
+  assert.match(html, /id="today-plan-decisions-list" class="notice-grid"/);
+  assert.match(html, /id="today-plan-beyond" class="more-section"/);
+  assert.match(html, /id="today-plan-beyond-list" class="notice-grid"/);
+  assert.match(html, /class="meta-card"/);
+  assert.match(html, /id="today-plan-reads" class="meta-text today-plan-memory"/);
+  assert.doesNotMatch(html, /id="today-plan-decisions" class="callout/);
+  const css = readFileSync(new URL("../static/board.css", import.meta.url), "utf8");
+  assert.match(css, /\.notice-grid \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); gap: 6px; \}/);
+  assert.match(css, /\.meta-row \{ display: grid; grid-template-columns: 72px minmax\(0, 1fr\);/);
+  const planner = readFileSync(new URL("../static/js/today-planner.mjs", import.meta.url), "utf8");
+  assert.match(planner, /class: "notice-card decision"/);
+  assert.match(planner, /class: "notice-title-row"/);
+  assert.match(planner, /class: "plan-chip warn"/);
 });
 
 test("plan badge is derived from deterministic urgent count, not focus or model", () => {

@@ -300,13 +300,20 @@
             <div id="today-plan-list" class="plan-grid"></div>
             <div id="today-plan-empty" class="callout" hidden><p>No Today candidates suggested right now.</p></div>
           </section>
-          <section id="today-plan-more" class="plan-tab-panel" role="tabpanel" hidden>
-            <section id="today-plan-decisions" class="callout decision" hidden><div class="ctitle">Decision needed</div><div id="today-plan-decisions-list"></div></section>
-            <section id="today-plan-beyond" class="callout" hidden><div class="ctitle">Beyond your cares</div><div id="today-plan-beyond-list"></div></section>
-            <p id="today-plan-reads" class="field-hint today-plan-memory"></p>
-            <p id="today-plan-memory" class="field-hint today-plan-memory"></p>
-            <p id="today-plan-warnings" class="field-hint today-plan-warnings" hidden></p>
-            <details id="today-plan-prompt-details" class="view-prompt"><summary>View prompt</summary><pre id="today-plan-prompt"></pre></details>
+          <section id="today-plan-more" class="plan-tab-panel more-panel" role="tabpanel" hidden>
+            <section id="today-plan-decisions" class="more-section" hidden>
+              <div class="more-section-head"><span class="more-kicker">Decision needed</span><span id="today-plan-decisions-count" class="more-count">0</span></div>
+              <div id="today-plan-decisions-list" class="notice-grid"></div>
+            </section>
+            <section id="today-plan-beyond" class="more-section" hidden>
+              <div class="more-section-head"><span class="more-kicker">Beyond your cares</span><span id="today-plan-beyond-count" class="more-count">0</span><span class="more-hint">Lower-severity notices outside today's selection</span></div>
+              <div id="today-plan-beyond-list" class="notice-grid"></div>
+            </section>
+            <div class="meta-card">
+              <div class="meta-row"><span class="meta-label">AI reads</span><p id="today-plan-reads" class="meta-text today-plan-memory"></p></div>
+              <div class="meta-row"><span class="meta-label">Plan basis</span><div class="meta-content"><p id="today-plan-memory" class="meta-text today-plan-memory"></p><p id="today-plan-warnings" class="meta-text today-plan-warnings" hidden></p></div></div>
+              <details id="today-plan-prompt-details" class="meta-prompt"><summary>View prompt</summary><pre id="today-plan-prompt"></pre></details>
+            </div>
           </section>
           <p id="today-plan-urgent-note" class="urgent-note" role="status" hidden></p>
           <div id="today-plan-conflict" class="today-plan-conflict" hidden></div>

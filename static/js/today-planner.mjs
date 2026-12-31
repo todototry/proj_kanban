@@ -266,8 +266,8 @@ export function createTodayPlanner({
   const tabsNode = $("today-plan-tabs"), planPanel = $("today-plan-tab-panel");
   const listNode = $("today-plan-list"), morePanel = $("today-plan-more"), emptyNode = $("today-plan-empty");
   const readsNode = $("today-plan-reads"), footerSummary = $("today-plan-footer-summary");
-  const beyondSection = $("today-plan-beyond"), beyondList = $("today-plan-beyond-list");
-  const decisionsSection = $("today-plan-decisions"), decisionsList = $("today-plan-decisions-list");
+  const beyondSection = $("today-plan-beyond"), beyondList = $("today-plan-beyond-list"), beyondCount = $("today-plan-beyond-count");
+  const decisionsSection = $("today-plan-decisions"), decisionsList = $("today-plan-decisions-list"), decisionsCount = $("today-plan-decisions-count");
   const conflictNode = $("today-plan-conflict"), promptDetails = $("today-plan-prompt-details"), promptPre = $("today-plan-prompt");
 
   let scan = null, scanSequence = 0;
@@ -455,7 +455,7 @@ export function createTodayPlanner({
     staleNode.textContent = view.staleText;
     staleNode.hidden = !view.staleText;
     memoryNode.textContent = view.memoryNote;
-    if (readsNode) readsNode.textContent = view.reads ? `AI reads · ${view.reads}` : "AI reads · No short reads returned.";
+    if (readsNode) readsNode.textContent = view.reads || "No short reads returned.";
     warningsNode.textContent = view.warnings.join(" ");
     warningsNode.hidden = !view.warnings.length;
     const leftOutUrgent = (view.urgent || []).filter((entry) => !entry.checked && urgedOff.has(entry.key));
@@ -478,13 +478,20 @@ export function createTodayPlanner({
       listNode.replaceChildren(...(showingMore ? [] : activeCategory.entries.map(planCard)));
     }
     emptyNode.hidden = !view.empty || showingMore;
-    beyondSection.hidden = view.beyond.length === 0;
-    beyondList.replaceChildren(...view.beyond.map((item) => el("p", {}, [
-      el("b", {}, [item.kind === "milestone" ? `Milestone “${item.title}”` : `“${item.title}”`]),
-      ` · ${item.project_name || item.project_id || "Project"} · ${item.evidence || "board signal"}`,
+    if (beyondSection) beyondSection.hidden = view.beyond.length === 0;
+    if (beyondCount) beyondCount.textContent = String(view.beyond.length);
+    if (beyondList) beyondList.replaceChildren(...view.beyond.map((item) => el("div", { class: "notice-card" }, [
+      el("div", { class: "notice-title-row" }, [
+        item.kind === "milestone" ? el("span", { class: "plan-chip warn" }, ["Milestone"]) : null,
+        el("span", { class: "notice-title", title: item.title || "" }, [item.title || ""]),
+      ]),
+      el("div", { class: "notice-meta" }, [`${item.project_name || item.project_id || "Project"} · ${item.evidence || "board signal"}`]),
     ])));
-    decisionsSection.hidden = view.decisions.length === 0;
-    decisionsList.replaceChildren(...view.decisions.map((text) => el("p", {}, [text])));
+    if (decisionsSection) decisionsSection.hidden = view.decisions.length === 0;
+    if (decisionsCount) decisionsCount.textContent = String(view.decisions.length);
+    if (decisionsList) decisionsList.replaceChildren(...view.decisions.map((text) => el("div", { class: "notice-card decision" }, [
+      el("p", {}, [text]),
+    ])));
     renderConflict();
     renderPrompt();
     addButton.textContent = applying ? "Adding…" : view.addLabel;
