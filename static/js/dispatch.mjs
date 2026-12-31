@@ -74,6 +74,7 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
   let pollTimer = null;
   let optionsData = null;
   let currentTaskId = null;
+  let currentInboxItemId = null;
   let currentPlan = null;
   let prepareSequence = 0;
   let prepareTimer = null;
@@ -627,8 +628,10 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
     }
   }
 
-  function openLaunch(taskId) {
+  function openLaunch(taskId, options = {}) {
+    const incoming = options.preparedPlan && typeof options.preparedPlan === "object" ? options.preparedPlan : null;
     const launch = ++launchSequence;
+    currentInboxItemId = options.inboxItemId || null;
     const task = taskById(taskId);
     if (!task) return;
     if (!inToday(taskId)) throw new Error("Move this task to Today Focus before launching an agent.");
@@ -705,6 +708,31 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
       }
       if (data.templates_error) showError("dispatch-error", data.templates_error);
       if (data.warnings?.length) $("dispatch-plan-status").textContent = data.warnings.join(" ");
+      if (incoming) {
+        templateId = incoming.template_id || null;
+        blankTemplate = false;
+        promptFooter = incoming.prompt_footer ?? data.prompt_footer ?? "";
+        renderTemplateTabs();
+        renderTemplateInfo();
+        const fields = form.elements;
+        const repoSelect = fields.namedItem("repo");
+        if (incoming.target?.key && [...repoSelect.options].some((option) => option.value === incoming.target.key)) repoSelect.value = incoming.target.key;
+        const agentSelect = fields.namedItem("agent");
+        if (incoming.agent?.id && [...agentSelect.options].some((option) => option.value === incoming.agent.id)) agentSelect.value = incoming.agent.id;
+        fields.namedItem("model").value = incoming.agent?.model || "";
+        fields.namedItem("effort").value = incoming.agent?.effort || "";
+        fields.namedItem("name").value = incoming.name || fields.namedItem("name").value;
+        fields.namedItem("prompt").value = incoming.prompt || "";
+        currentPlan = incoming;
+        frozenDraft = JSON.stringify(draft());
+        $("dispatch-plan-status").textContent = "Prepared plan ready.";
+        renderPlan(incoming);
+        setApproving(false);
+        openDialog("dispatch-dialog");
+        renderHistoryDocks();
+        if (historyOpen) loadHistoryEvents(taskId);
+        return;
+      }
       openDialog("dispatch-dialog");
       renderHistoryDocks();
       if (historyOpen) loadHistoryEvents(taskId);
@@ -1343,6 +1371,12 @@ export function createDispatch({ store, request = api, onChange = () => {}, onOp
         form.dataset.busy = "false";
         setApproving(false);
         $("dispatch-dialog").close();
+        if (currentInboxItemId) {
+          try {
+            await request(`/api/inbox/items/${encodeURIComponent(currentInboxItemId)}/complete`, { method: "POST", body: { kind: "plan", detail: `run ${result.run.id}` } });
+          } catch { /* completion reminder is best effort */ }
+          currentInboxItemId = null;
+        }
         await load(projectId, true);
         openRun(result.run.id, { fallbackRun: result.run, view: "run" });
       } catch (error) {

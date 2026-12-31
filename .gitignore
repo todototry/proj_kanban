@@ -32,3 +32,5 @@ backups/
 .worktrees/
 
 /.ask_ai/
+
+/.kanban-inbox/

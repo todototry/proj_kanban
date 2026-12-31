@@ -139,6 +139,7 @@ export function createSubtaskPlanPopup({
   openAiSettings = () => {},
   loadSettings = loadAiSettings,
   generatePlan = planSubtasks,
+  onCreated = () => {},
 }) {
   const $ = (id) => document.getElementById(id);
   const dialog = $("subtask-plan-dialog"), titleNode = $("subtask-plan-title");
@@ -169,6 +170,7 @@ export function createSubtaskPlanPopup({
   let gapRefs = new Map(), subtaskRefs = new Map();
 
   function setupProblem() {
+    if (planResult) return ""; // Cached proposals remain reviewable offline.
     if (!settingsLoaded) return "Loading AI settings…";
     if (!projection) return "AI settings could not be loaded. Open AI settings and try again.";
     if (projection.config_error && !projection.configured) return projection.config_error;
@@ -410,6 +412,28 @@ export function createSubtaskPlanPopup({
     warningNode.hidden = true;
   }
 
+  function applyPlanResponse(response, context, { requestId = response.request_id, responseTaskId = response.task_id } = {}) {
+    const normalized = normalizeSubtaskPlanResponse(response, { requestId, taskId: responseTaskId || taskId });
+    planResult = { status: normalized.status, summary: normalized.summary, gaps: normalized.gaps };
+    warnings = normalized.warnings;
+    if (normalized.status === "needs_definition") {
+      gapCards = normalized.gaps.map((gap) => {
+        const before = fieldValue(context, gap.field);
+        const localEdit = gapEdits.get(gap.field);
+        const draft = localEdit !== undefined ? localEdit : (gap.draft || before);
+        return { ...gap, before, draft, accepted: false };
+      });
+      activeGapIndex = 0;
+      subtasks = [];
+    } else {
+      gapCards = [];
+      subtasks = normalized.subtasks.map((item) => ({ ...item, selected: true, checks: { ...item.checks } }));
+    }
+    plannedContextKey = contextSnapshotKey(context);
+    state = "preview";
+    notice = "";
+  }
+
   async function runPlan() {
     if (busy || applying || creating || disposed) return;
     if (setupProblem()) { render(); return; }
@@ -424,25 +448,7 @@ export function createSubtaskPlanPopup({
     try {
       const response = await generatePlan(payload, { signal: requestController.signal });
       if (disposed || active !== sequence || !isActive()) return;
-      const normalized = normalizeSubtaskPlanResponse(response, { requestId, taskId });
-      planResult = { status: normalized.status, summary: normalized.summary, gaps: normalized.gaps };
-      warnings = normalized.warnings;
-      if (normalized.status === "needs_definition") {
-        gapCards = normalized.gaps.map((gap) => {
-          const before = fieldValue(context, gap.field);
-          const localEdit = gapEdits.get(gap.field);
-          const draft = localEdit !== undefined ? localEdit : (gap.draft || before);
-          return { ...gap, before, draft, accepted: false };
-        });
-        activeGapIndex = 0;
-        subtasks = [];
-      } else {
-        gapCards = [];
-        subtasks = normalized.subtasks.map((item) => ({ ...item, selected: true, checks: { ...item.checks } }));
-      }
-      plannedContextKey = contextSnapshotKey(context);
-      state = "preview";
-      notice = "";
+      applyPlanResponse(response, context, { requestId, responseTaskId: taskId });
     } catch (error) {
       if (disposed || active !== sequence) return;
       state = "failed";
@@ -565,6 +571,7 @@ export function createSubtaskPlanPopup({
       await createSubtasks(prepared);
       if (disposed) return;
       if (dialog.open) dialog.close();
+      try { onCreated({ count: prepared.length }); } catch { /* best effort */ }
     } catch (error) {
       if (disposed) return;
       state = "failed";
@@ -644,6 +651,21 @@ export function createSubtaskPlanPopup({
     await loadSettingsAndMaybePlan({ autoGenerate: true, guideSetup: true });
   }
 
+  async function openWithResult(response) {
+    if (disposed) return;
+    resetState();
+    render();
+    if (!dialog.open) dialog.showModal();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (disposed || !dialog.open) return;
+    try {
+      applyPlanResponse(response, getContext());
+    } catch (error) {
+      state = "failed"; errorMessage = error?.message || String(error);
+    }
+    render();
+  }
+
   function dispose() {
     disposed = true;
     sequence += 1;
@@ -654,5 +676,5 @@ export function createSubtaskPlanPopup({
     if (dialog.open) dialog.close();
   }
 
-  return { open, close, dispose, refreshSettings, cancelGeneration: close };
+  return { open, openWithResult, close, dispose, refreshSettings, cancelGeneration: close };
 }

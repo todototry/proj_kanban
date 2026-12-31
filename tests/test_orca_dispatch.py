@@ -929,6 +929,29 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(plan["branch"], "task/cps-export-review")
         self.assertEqual(plan["worktree_path"], str((self.repo / ".worktrees" / "task" / "cps-export-review").resolve()))
 
+    def test_subtask_alias_uses_task_token_and_existing_branch_stays_pinned(self):
+        parent = copy.deepcopy(self.task)
+        parent.update(id="t0", title="Parent", alias="task/shared-feature")
+        child = copy.deepcopy(self.task)
+        child.update(id="t1", title="Child", alias="task/shared-feature", parent_id="t0")
+        self.data["projects"][0]["tasks"] = [parent, child]
+        self.data["projects"][0]["plate"]["entries"] = [{"id": "e0", "task_id": "t0", "active": True, "bandwidth": 1}]
+        self.write()
+        root_plan = self.prepare("t0", name="root")["plan"]
+        self.assertEqual(root_plan["branch"], "task/shared-feature")
+        self.data["projects"][0]["plate"]["entries"] = [{"id": "e1", "task_id": "t1", "active": True, "bandwidth": 1}]
+        self.write()
+        child_plan = self.prepare("t1", name="child")["plan"]
+        self.assertEqual(child_plan["branch"], "task/shared-feature-t1")
+        self.approve(child_plan)
+        self.runner.live_state = "done"
+        child["alias"] = "task/renamed-feature"
+        child["parent_id"] = "t0"
+        self.write()
+        reused = self.prepare("t1", name="again")["plan"]
+        self.assertEqual(reused["worktree_state"], "reuse")
+        self.assertEqual(reused["branch"], "task/shared-feature-t1")
+
     def test_missing_or_ambiguous_repository_is_explainable(self):
         self.data["projects"][0]["execution"]["targets"] = []
         self.data["projects"][0]["execution"]["default_target"] = None

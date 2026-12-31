@@ -599,7 +599,7 @@ def previous_task_worktree(directory, project_id, task_id):
     return None
 
 
-def task_worktree_plan(directory, target, project_id, task_id, description, runner, alias=None):
+def task_worktree_plan(directory, target, project_id, task_id, description, runner, alias=None, is_subtask=False):
     previous = previous_task_worktree(directory, project_id, task_id)
     if previous:
         branch, worktree_path = previous
@@ -633,13 +633,16 @@ def task_worktree_plan(directory, target, project_id, task_id, description, runn
                 return any(run.get("branch") == candidate and (run.get("project_id") != project_id or run.get("task_id") != task_id)
                            for run in runs)
 
-            branch = alias_branch
-            if alias_taken(branch):
-                branch = f"{alias_branch}-{task_token(task_id)}"
-                suffix = 2
-                while alias_taken(branch):
-                    branch = f"{alias_branch}-{task_token(task_id)}-{suffix}"
-                    suffix += 1
+            fallback = f"{alias_branch}-{task_token(task_id)}"
+            base = fallback if is_subtask else alias_branch
+            branch = base
+            if not is_subtask and alias_taken(branch):
+                base = fallback
+                branch = base
+            suffix = 2
+            while alias_taken(branch):
+                branch = f"{base}-{suffix}"
+                suffix += 1
             worktree_name = branch
             worktree_path = worktree_location(target, branch)
         else:
@@ -872,7 +875,8 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
     safe_name = name.replace("/", "-")
     plan_id = f"plan-{safe_name}-{suffix}"
     branch, worktree_name, worktree_path, worktree_state, base_ref, base_commit = task_worktree_plan(
-        directory, target, project["id"], task_id, name, runner, alias=task_alias_branch(task))
+        directory, target, project["id"], task_id, name, runner, alias=task_alias_branch(task),
+        is_subtask=bool(task.get("parent_id")))
     warnings = []
     ignore_warning = worktree_ignore_warning(target, worktree_path, runner)
     if ignore_warning:
@@ -1417,6 +1421,7 @@ def list_runs(directory, runner=None, project_id=None, task_id=None, include_liv
         if state_for_parse == "done" and candidate_message:
             parsed, _issue = agent_results.parse_result(candidate_message, "done")
         item["result_parsed"] = parsed is not None
+        item["result_hash"] = agent_results.result_digest(parsed) if parsed else None
         item["result_schema"] = (parsed.get("schema") if parsed else None) or run.get("result_schema") or (item.get("decision") or {}).get("schema")
         decision = item.get("decision") or {}
         fields_map = decision.get("fields") if isinstance(decision.get("fields"), dict) else {}

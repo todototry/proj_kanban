@@ -94,7 +94,7 @@ Each task card is compact: custom checkbox (selection area toggles, unselected c
 ## Privacy and non-goals
 
 - Cares text and selected task context are only sent to the configured loopback AI proxy when the user opens and runs the planner, exactly like task enrichment. The board never scans ports, reads CC Switch credentials or logs prompt/output bodies/credentials.
-- No background timer, automatic Today mutation or automatic plan scan runs. Opening the planner and the deterministic badge scan are on demand/local.
+- No background timer, automatic Today mutation or automatic plan scan runs for the Today Planner itself. Opening the planner and the deterministic badge scan are on demand/local. The separate [AI Inbox](ai-inbox.md) may run opt-in background scans, but it never mutates Today or starts an Agent automatically.
 - This round does **not** add per-column AI fields/magic, change the workflow state machine, recreate workflow gates, or change existing Today entry rules. Suggestions are not applied automatically and the Cares note is never silently edited or cleared.
 
 ## Tests

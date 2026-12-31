@@ -361,7 +361,7 @@ def _bandwidth_summary(data: dict, today_map: dict):
         capacity = 6.0
     capacity = round(float(capacity), 10)
     used = round(total, 10)
-    return {
+    summary = {
         "today_used": used,
         "daily_bandwidth": capacity,
         "remaining": round(capacity - used, 10),
@@ -370,6 +370,12 @@ def _bandwidth_summary(data: dict, today_map: dict):
         "plate_check": settings.get("plate_check", True) is not False,
         "plate_force": bool(settings.get("plate_force", False)),
     }
+    facts = data.get("_inbox_capacity")
+    if isinstance(facts, dict):
+        for key in ("today_used", "daily_bandwidth", "remaining", "missing_hours"):
+            if key in facts:
+                summary[key] = facts[key]
+    return summary
 
 
 def _dependency_dependents(project_tasks):
