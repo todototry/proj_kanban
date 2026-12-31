@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "run_id": "regression-01",
+  "purpose": "Verify existing Alias uniqueness changes before user-authorized commit and main merge; known lifecycle gaps remain",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "docs/task-ai-enrichment.md Task alias contract"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "5f17a5b05458cf31b066158f1044a433b74e7f1c",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T10:32:29.541635+00:00",
+  "ended": "2026-12-31T10:32:31.800503+00:00",
+  "status": "succeeded",
+  "command": {
+    "argv": [
+      "python3",
+      "-c",
+      "import concurrent.futures, os, pathlib, subprocess; commands={\"backend\":[\"/Users/I744932/workstreams/categorization/proj_kanban/.venv/bin/python\",\"-m\",\"unittest\",\"discover\",\"-s\",\"tests\",\"-p\",\"test_task_alias.py\",\"-v\"],\"node\":[\"node\",\"--test\",\"tests/task-alias.test.mjs\"]}; logs=pathlib.Path(os.environ[\"AI_NATIVE_RUN_DIR\"])/\"logs\"\ndef run(pair):\n name, command=pair; result=subprocess.run(command,capture_output=True,text=True); (logs/(name+\"-stdout.log\")).write_text(result.stdout); (logs/(name+\"-stderr.log\")).write_text(result.stderr); print(name+\" exit=\"+str(result.returncode)); print(result.stdout); print(result.stderr); return result.returncode\nwith concurrent.futures.ThreadPoolExecutor() as pool: exits=list(pool.map(run,commands.items()))\nassert not any(exits)"
+    ],
+    "exit_code": 0,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "inputs/45e9dbabc5a0-test_task_alias.py",
+      "sha256": "45e9dbabc5a09746b328e53eb696dcf5c5a52b8b6f8f277fdbbac01a8aa55b4b",
+      "bytes": 13516
+    },
+    {
+      "path": "inputs/4748c3ca4ce5-task-detail.mjs",
+      "sha256": "4748c3ca4ce5ca537b77246d81cfe782d6f3629094b4a357ffd973788dc2441b",
+      "bytes": 58088
+    },
+    {
+      "path": "inputs/4b87e406858d-task_enrichment.py",
+      "sha256": "4b87e406858d12e2e0ceeb2d3a0429acea80053aa476f7b43adf0d8cf89219c1",
+      "bytes": 66283
+    },
+    {
+      "path": "inputs/af21de353454-task-alias.test.mjs",
+      "sha256": "af21de353454b3f4bee1ca24bca8f4bd13b34b60695328ab558cd9cd96424571",
+      "bytes": 1437
+    },
+    {
+      "path": "inputs/fa240e017cc2-main.py",
+      "sha256": "fa240e017cc2211bdfaed8b574855ac3d5e9bb276e6c001af3a80af50f8c3fdb",
+      "bytes": 211353
+    },
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "3eeae9c1cd6477ff79e958036218faffc2c672290b133f53c91c5209c3877fe1",
+      "bytes": 1359
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/backend-stderr.log",
+      "sha256": "95301dcbca783883224b920930ab5a94ddcd4b8378a989e503d05edb4fe9e3b5",
+      "bytes": 1900
+    },
+    {
+      "path": "logs/backend-stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "logs/node-stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "logs/node-stdout.log",
+      "sha256": "83bdc22feb57f38f4cc4b2f628c34c6550870565145b6d9fdcbdb8c12606841b",
+      "bytes": 340
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "dece1ffebdf5285743b2126450df543ffff61ec567558a6e26af4ff3a11b2453",
+      "bytes": 2271
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}

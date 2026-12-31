@@ -1407,6 +1407,40 @@ def clean_task_alias(value):
     return text
 
 
+def alias_family_key(project_id, task_id, parent_id):
+    """A parent and its direct children share one feature family."""
+    return (str(project_id), str(parent_id or task_id))
+
+
+def find_alias_conflict(data, project_id, task_id, alias, parent_id, *, ignore=()):
+    if not isinstance(alias, str) or not alias:
+        return None
+    family = alias_family_key(project_id, task_id, parent_id)
+    ignored = set(ignore)
+    for project in data.get("projects", []):
+        pid = project.get("id")
+        for other in project.get("tasks", []):
+            if other.get("alias") != alias:
+                continue
+            if (pid, other.get("id")) in ignored:
+                continue
+            other_family = alias_family_key(pid, other.get("id"), other.get("parent_id"))
+            if other_family == family:
+                continue
+            return {"task_id": other.get("id"), "title": other.get("title", ""), "project_id": pid}
+    return None
+
+
+def ensure_alias_available(data, project_id, task_id, alias, parent_id, *, ignore=()):
+    conflict = find_alias_conflict(data, project_id, task_id, alias, parent_id, ignore=ignore)
+    if conflict:
+        raise HTTPException(status_code=409, detail={
+            "code": "alias_conflict",
+            "message": f"Alias {alias} is already used by another task (“{conflict['title']}”); choose a unique feature name.",
+            "conflict": conflict,
+        })
+
+
 def check_day(value: str | None) -> str | None:
     """Same rule as <input type="date">: empty, or a real YYYY-MM-DD."""
     if value is None:
@@ -3689,6 +3723,7 @@ def append_new_task(
         "scope_reference": checks.get("scope", ""),
         "agreement_reference": agreement_values(checks),
     }
+    ensure_alias_available(data, project["id"], task["id"], task["alias"], parent_id)
     if "history_ref" in data:
         history_store.prepare_operational_state(task)
     log_change(task, "title", "", task["title"], human_now())
@@ -3801,6 +3836,9 @@ def patch_task(task_id: str, body: TaskPatch) -> dict:
     def mutate(data: dict) -> None:
         _project, index = require_task(data, task_id)
         task = _project["tasks"][index]
+        if "alias" in changes and changes["alias"] != task.get("alias"):
+            ensure_alias_available(data, _project["id"], task_id, changes["alias"], parent_of(task),
+                                   ignore={(_project["id"], task_id)})
         validate_collaboration(_project, changes.get("stakeholders", task.get("stakeholders", [])), changes.get("scene_ids", task.get("scene_ids", [])))
         if expected_dates is not None and any(task.get(key) != value for key, value in expected_dates.items()):
             raise HTTPException(status_code=409, detail="Task dates changed since this action; review the latest schedule before retrying")
@@ -3905,6 +3943,10 @@ def transfer_task(task_id: str, body: TaskTransfer) -> dict:
         task = source["tasks"][index]
         moving = [task, *direct_children(source["tasks"], task_id)]
         ids = {item["id"] for item in moving}
+        ignore = {(source["id"], id) for id in ids}
+        for item in moving:
+            proposed_parent = None if item["id"] == task_id else item.get("parent_id")
+            ensure_alias_available(data, target["id"], item["id"], item.get("alias"), proposed_parent, ignore=ignore)
         # Catalog IDs are referenced by tasks. Copy only used definitions, never
         # silently reinterpret an ID that means something else in the destination.
         for kind, used in (
@@ -4034,6 +4076,10 @@ def move_task(
     def mutate(data: dict) -> None:
         project, _index = require_task(data, task_id)
         task = next(item for item in project["tasks"] if item["id"] == task_id)
+        target_parent = parent_of(task) if parent_id is None else parent_id or None
+        if target_parent != parent_of(task):
+            ensure_alias_available(data, project["id"], task_id, task.get("alias"), target_parent,
+                                   ignore={(project["id"], task_id)})
         apply_stage_answers(task, body.checks if body else None)
         stamp = now_iso()
         if body and body.update_subtasks and parent_id:
@@ -4043,7 +4089,7 @@ def move_task(
             project,
             task,
             new_status,
-            parent_of(task) if parent_id is None else parent_id or None,
+            target_parent,
             index,
             stamp,
             words_enforced(data),

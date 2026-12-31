@@ -310,8 +310,19 @@ records run/evidence provenance through normal history. It does not change the l
 field-popup behavior or automatically confirm an agreement, stage or next launch.
 
 Task details include an **Alias** field used for branch/worktree naming (`task/<short-slug>`).
+Aliases are unique across unrelated tasks on the board, including across projects; only a
+parent task and its direct children may share one feature family alias. Server writes reject
+conflicts with `alias_conflict` (creation, edits, reparenting/detaching, project transfer and
+subtask creation). Existing duplicate legacy data stays readable; unchanged aliases are not
+revalidated on unrelated saves. New subtasks inherit the parent alias unless they set their own;
+an existing task moved under a parent keeps its own alias and branch, and a child with its own
+execution history is never renamed automatically. Detaching an inheriting child that would
+duplicate its old root requires assigning a unique alias first.
+
 When a task has no alias and the detail dialog opens, the browser starts one background
-`POST /api/ai/task-alias` request using the current title and description. The response fills
+`POST /api/ai/task-alias` request using the current title and description plus
+`avoid_aliases` from other families. The prompt includes those names and the server
+disambiguates a remaining collision with `-2`, `-3`, ... before returning. The response fills
 the alias field only if it is still empty and the task/dialog is still active; the normal
 autosave/commit path persists it. Existing aliases are never overwritten, and manual edits
 or closing the dialog cancel/ignore the background result. The endpoint returns metadata

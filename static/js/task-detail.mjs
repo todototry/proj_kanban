@@ -21,6 +21,21 @@ export function normalizeAlias(value) {
   return text.replace(/\s+/g, "-");
 }
 
+export function aliasesToAvoid(projects, projectId, task) {
+  const familyRoot = task?.parent_id || task?.id;
+  const aliases = new Set();
+  for (const project of projects || []) {
+    for (const other of project.tasks || []) {
+      const alias = String(other.alias || "").trim();
+      if (!alias) continue;
+      const otherFamily = other.parent_id || other.id;
+      if (project.id === projectId && otherFamily === familyRoot) continue;
+      aliases.add(alias);
+    }
+  }
+  return [...aliases].sort();
+}
+
 export function taskPayload(task) {
   const known = new Set(Object.values(QUESTIONS).flat().map((item) => item.id));
   const checks = Object.fromEntries(Object.entries(task.checks || {}).filter(([id]) => known.has(id)));
@@ -868,6 +883,7 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
           task_id: id,
           title: requestTitle,
           description: readForm().description,
+          avoid_aliases: aliasesToAvoid(store.state.projects, planningProject?.id, task),
         };
         Promise.resolve(aiGenerateAlias(payload)).then(async (result) => {
           const alias = normalizeAlias(result?.alias || "");
