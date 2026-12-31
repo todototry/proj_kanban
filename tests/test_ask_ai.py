@@ -114,6 +114,9 @@ class LlmStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(output, ["Hi", " there"])
         self.assertEqual(transport.calls[0]["payload"]["messages"][0], {"role": "system", "content": "system prompt"})
         self.assertEqual(transport.calls[0]["payload"]["messages"][1], {"role": "user", "content": "Hi"})
+        self.assertNotIn("max_completion_tokens", transport.calls[0]["payload"])
+        self.assertNotIn("max_output_tokens", transport.calls[0]["payload"])
+        self.assertNotIn("max_tokens", transport.calls[0]["payload"])
 
     async def test_openai_responses_stream_events(self):
         profile = {**self.profile, "protocol": "openai_responses"}

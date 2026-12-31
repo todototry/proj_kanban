@@ -132,7 +132,6 @@ def request_for(profile: dict, system_prompt: str, user_prompt: str, token: str 
             "model": model,
             "instructions": system_prompt,
             "input": user_prompt,
-            "max_output_tokens": 4096,
         }
     elif protocol == "openai_chat":
         if token:
@@ -143,7 +142,6 @@ def request_for(profile: dict, system_prompt: str, user_prompt: str, token: str 
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "max_tokens": 4096,
         }
     else:
         raise AiError("invalid_configuration", "Choose a supported AI protocol.", 400)
@@ -175,7 +173,6 @@ def messages_request_for(profile: dict, system_prompt: str, messages: list[dict]
             "model": model,
             "instructions": system_prompt,
             "input": clean,
-            "max_output_tokens": max_tokens,
         }
     elif protocol == "openai_chat":
         if token:
@@ -183,7 +180,6 @@ def messages_request_for(profile: dict, system_prompt: str, messages: list[dict]
         payload = {
             "model": model,
             "messages": [{"role": "system", "content": system_prompt}, *clean],
-            "max_tokens": max_tokens,
         }
     else:
         raise AiError("invalid_configuration", "Choose a supported AI protocol.", 400)

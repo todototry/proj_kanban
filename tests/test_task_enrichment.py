@@ -565,9 +565,14 @@ class FieldImproveContractTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(call["headers"]["Authorization"], "Bearer secret-key")
                     self.assertEqual(call["payload"]["instructions"], "system prompt")
                     self.assertEqual(call["payload"]["input"], "user prompt")
+                    self.assertNotIn("max_output_tokens", call["payload"])
+                    self.assertNotIn("max_tokens", call["payload"])
                 else:
                     self.assertEqual(call["headers"]["Authorization"], "Bearer secret-key")
                     self.assertEqual([item["role"] for item in call["payload"]["messages"]], ["system", "user"])
+                    self.assertNotIn("max_completion_tokens", call["payload"])
+                    self.assertNotIn("max_output_tokens", call["payload"])
+                    self.assertNotIn("max_tokens", call["payload"])
 
         transport = FakeTransport([TransportResponse(200, json.dumps(anthropic_envelope('{"value":"Improved"}')).encode())])
         with patch.dict(os.environ, {}, clear=False):
