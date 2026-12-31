@@ -177,7 +177,7 @@ export function buildPlanView(plan, checkedKeys, { replaceRelated = false, needs
   const candidates = decorated.filter((entry) => entry.kind === "candidate");
   const tabs = groupPlanEntries(decorated);
   const cares = caresState({ text: plan?.cares?.text || "", updated_at: plan?.cares?.updated_at || null });
-  const selectionBlocked = summary.count === 0 || summary.over || (needsReplace && !replaceRelated);
+  const selectionBlocked = Boolean(plan?.inbox_stale) || summary.count === 0 || summary.over || (needsReplace && !replaceRelated);
   return {
     subtitle: planSubtitle(plan),
     cares: {
@@ -189,7 +189,7 @@ export function buildPlanView(plan, checkedKeys, { replaceRelated = false, needs
     },
     reads: readsSummary(plan?.reads),
     memoryNote: planMemoryNote(plan),
-    staleText: staleBannerText(plan),
+    staleText: plan?.inbox_stale ? "This prepared Inbox plan is stale. Generate a fresh plan before adding tasks; cached suggestions remain available for review." : staleBannerText(plan),
     warnings: Array.isArray(plan?.warnings) ? plan.warnings : [],
     urgent,
     urgentReminder: urgentReminder(plan, checkedSet),
@@ -223,13 +223,14 @@ export function buildApplyItems(plan, checkedKeys) {
 }
 
 /** Explicit local apply: always uses the store snapshot mutation queue. */
-export function applyPlanSelection(store, items, { replaceRelated = false, force = false } = {}) {
+export function applyPlanSelection(store, items, { replaceRelated = false, force = false, inboxItemId = null } = {}) {
   if (!store || typeof store.mutate !== "function") throw new Error("The board store is unavailable; reload before adding tasks.");
   const body = {
     items: (items || []).map((item) => ({ task_id: item.task_id, project_id: item.project_id, bandwidth: item.bandwidth })),
     replace_related: Boolean(replaceRelated),
     force: Boolean(force),
   };
+  if (inboxItemId) body.inbox_item_id = inboxItemId;
   return store.mutate("/api/today-plan/apply", { method: "POST", body });
 }
 
@@ -586,6 +587,24 @@ export function createTodayPlanner({
     generate();
   }
 
+  function openWithPlan(plan) {
+    if (dialog?.open) return;
+    reset();
+    render();
+    openDialog("today-plan-dialog");
+    if (!plan || plan.schema_version !== 2) {
+      generate();
+      return;
+    }
+    currentPlan = plan;
+    checked = new Set(defaultCheckedKeys(plan));
+    urgedOff = new Set();
+    loading = false; busy = false; applying = false;
+    errorMessage = ""; errorCode = ""; conflict = null; needsReplace = false; replaceRelated = false;
+    lastPayload = plan.request_id ? { schema_version: 1, request_id: plan.request_id } : null;
+    render();
+  }
+
   function close() {
     if (applying) return;
     planSequence += 1;
@@ -606,7 +625,7 @@ export function createTodayPlanner({
     errorMessage = ""; errorCode = ""; conflict = null;
     render();
     try {
-      await applyPlanSelection(store, items, { replaceRelated: Boolean(replaceRelated && needsReplace), force: false });
+      await applyPlanSelection(store, items, { replaceRelated: Boolean(replaceRelated && needsReplace), force: false, inboxItemId: currentPlan.inbox_item_id });
       applying = false; busy = false;
       const count = items.length;
       close();
@@ -655,5 +674,5 @@ export function createTodayPlanner({
     if (event.target === dialog && applying) event.stopImmediatePropagation();
   }, true);
 
-  return { open, close, refreshScan, renderBadge, get state() { return { plan: currentPlan, checked: new Set(checked), loading, errorMessage, conflict }; } };
+  return { open, openWithPlan, close, refreshScan, renderBadge, get state() { return { plan: currentPlan, checked: new Set(checked), loading, errorMessage, conflict }; } };
 }

@@ -14,6 +14,7 @@ import { registerProjectSettingsTests } from "./project-settings-browser.mjs";
 import { registerTaskEnrichTests } from "./task-enrich-browser.mjs";
 import { registerSubtaskPlanTests, registerSubtaskPlanScrollTests } from "./subtask-plan-browser.mjs";
 import { createRecentRuns } from "../static/js/recent-runs.mjs";
+import { registerInboxTests } from "./inbox-browser.mjs";
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (actual, expected) => assert(JSON.stringify(actual) === JSON.stringify(expected), `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -1140,6 +1141,7 @@ aiTest.getWrites = () => writes;
 registerTaskEnrichTests(test, assert, equal, { detail, store, initial, rules, pause, aiTest, aiWrites: writes });
 registerSubtaskPlanTests(test, assert, equal, { detail, store, initial, rules, pause, aiTest, aiWrites: writes });
 registerSubtaskPlanScrollTests(test, assert, equal, { detail, store, initial, rules, pause, aiTest, aiWrites: writes });
+registerInboxTests(test, assert, equal);
 
 test("Archived subtasks hide completion shortcuts on cards and in details", async () => {
   const original = structuredClone(store.state);

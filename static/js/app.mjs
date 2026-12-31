@@ -21,6 +21,10 @@ import { createAgentTemplates } from "./agent-templates.mjs";
 import { createRecentRuns } from "./recent-runs.mjs";
 import { createCaresDialog, caresEntryView, caresHistoryView, CARES_HISTORY_FILTER } from "./cares.mjs";
 import { createTodayPlanner } from "./today-planner.mjs";
+import { createInbox, createInboxApi } from "./inbox.mjs";
+import { flashNotificationTargets, taskNotificationTargets } from "./notification-focus.mjs";
+import { createTaskEnrichPopup } from "./task-enrich.mjs";
+import { createSubtaskPlanPopup } from "./subtask-plan.mjs";
 import { createAskAi } from "./ask-ai.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -36,6 +40,7 @@ if (!COLUMNS.some((column) => column.id === mobileStatus)) mobileStatus = "defin
 if (stored(KEYS.status) && stored(KEYS.status) !== mobileStatus) remember(KEYS.status, mobileStatus);
 let createAction = null, moveAction = null, todayAction = null, deleteAction = null, organizeAction = null, transferAction = null;
 let dispatch = null;
+let inbox = null;
 const filters = { query: "", priority: "", stress: "", attention: "", scope: "", stakeholder: "", scene: "" };
 let filterExpanded = false;
 let filterOverflowExpanded = false;
@@ -83,11 +88,128 @@ const agentTemplates = createAgentTemplates({
 });
 detail = createTaskDetail({ store, onMove: (id, status) => safe(() => openMove(id, status)), onToday: (id, add) => safe(() => add ? openToday(id) : removeToday(id)), onHistory: showTaskHistory, onAgentHistory: (id) => safe(() => dispatch.openHistory(id)), onMilestone: (projectId, milestoneId) => safe(() => {
   currentId = projectId; view = "gantt"; remember("proj_kanban_view", view); render(); gantt.openMilestone(milestoneId);
-}), onManageStakeholders: (projectId) => catalogs.open(projectId, "stakeholders"), onManageMeetings: (projectId) => catalogs.open(projectId, "scenes"), onOpenAiSettings: () => aiSettings.open(), onOpenPromptSettings: () => aiPromptSettings.open() });
+}), onManageStakeholders: (projectId) => catalogs.open(projectId, "stakeholders"), onManageMeetings: (projectId) => catalogs.open(projectId, "scenes"), onOpenAiSettings: () => aiSettings.open(), onOpenPromptSettings: () => aiPromptSettings.open(), onInboxComplete: (itemId, kind) => inbox?.complete?.(itemId, kind) });
+function inboxTaskContext(taskId) {
+  const task = store.task(taskId);
+  if (!task) return null;
+  return {
+    status: task.status,
+    title: String(task.title ?? ""),
+    description: String(task.description ?? ""),
+    attention_action: task.attention_action || "none",
+    attention_note: String(task.attention_note ?? ""),
+    checks: { ...(task.checks || {}) },
+  };
+}
+function inboxTaskProject(taskId) {
+  return store.state.projects.find((project) => (project.tasks || []).some((task) => task.id === taskId)) || null;
+}
+function inboxRelated(taskId) {
+  const task = store.task(taskId);
+  const project = inboxTaskProject(taskId);
+  if (!task || !project) return [];
+  const tasks = project.tasks || [];
+  const related = [];
+  const push = (entry, relation) => {
+    if (!entry || related.length >= 20) return;
+    const checks = entry.checks || {};
+    const keys = relation === "parent" ? ["pain", "value", "scope", "deliverable", "criteria", "who"] : ["deliverable", "criteria"];
+    const picked = {};
+    for (const key of keys) {
+      if (typeof checks[key] === "string" && checks[key].trim()) picked[key] = checks[key].trim().slice(0, 400);
+    }
+    const item = { title: String(entry.title || "").slice(0, 200), status: entry.status || "defining", relation, description: String(entry.description || "").trim().slice(0, 500) };
+    if (Object.keys(picked).length) item.checks = picked;
+    related.push(item);
+  };
+  if (task.parent_id) {
+    push(tasks.find((entry) => entry.id === task.parent_id), "parent");
+    for (const sibling of tasks) if (sibling.parent_id === task.parent_id && sibling.id !== taskId) push(sibling, "sibling");
+  } else {
+    for (const child of tasks) if (child.parent_id === taskId) push(child, "child");
+  }
+  return related;
+}
+function inboxFieldValue(task, field) {
+  if (!task) return "";
+  if (field === "title") return String(task.title ?? "");
+  if (field === "description") return String(task.description ?? "");
+  if (field === "attention_note") return String(task.attention_note ?? "");
+  if (field.startsWith("checks.")) return String((task.checks || {})[field.slice("checks.".length)] ?? "");
+  return "";
+}
+async function applyInboxEnrichFields(taskId, updates, expected) {
+  const task = store.task(taskId);
+  if (!task) throw new Error("This task no longer exists.");
+  for (const [field, before] of Object.entries(expected)) {
+    if (inboxFieldValue(task, field) !== String(before ?? "")) throw new Error("A selected field changed after generation. Regenerate before applying it.");
+  }
+  const body = { record_log: true, log_origin: {} };
+  const checks = {};
+  const checkOrigin = {};
+  for (const [field, value] of Object.entries(updates)) {
+    if (field === "title" || field === "description" || field === "attention_note") {
+      body[field] = value;
+      body.log_origin[field] = inboxFieldValue(task, field);
+    } else if (field.startsWith("checks.")) {
+      const key = field.slice("checks.".length);
+      checks[key] = value;
+      checkOrigin[key] = inboxFieldValue(task, field);
+    }
+  }
+  if (Object.keys(checks).length) {
+    body.checks = checks;
+    body.log_origin.checks = checkOrigin;
+  }
+  await store.mutate(`/api/tasks/${encodeURIComponent(taskId)}`, { method: "PATCH", body });
+}
+function openInboxDraft(taskId, draft, itemId) {
+  const task = store.task(taskId);
+  if (!task) { notify(new Error("This task no longer exists.")); return; }
+  const dialog = document.getElementById("task-enrich-dialog");
+  const popup = createTaskEnrichPopup({
+    taskId,
+    projectTitle: inboxTaskProject(taskId)?.name || "",
+    getContext: () => inboxTaskContext(taskId),
+    getRelated: () => inboxRelated(taskId),
+    applyFields: (updates, expected) => applyInboxEnrichFields(taskId, updates, expected),
+    isActive: () => dialog.open && Boolean(store.task(taskId)),
+    openAiSettings: () => aiSettings.open(),
+    openPromptSettings: () => aiPromptSettings.open(),
+    onApplied: ({ fields }) => { if (itemId) inbox?.complete?.(itemId, "draft", `Applied ${fields.length} field(s)`, fields); },
+  });
+  const cleanup = () => { popup.dispose(); dialog.removeEventListener("close", cleanup); };
+  dialog.addEventListener("close", cleanup);
+  if (draft) popup.openTaskResult(draft);
+  else popup.openTask();
+}
+function openInboxSplit(taskId, split, itemId) {
+  const task = store.task(taskId);
+  if (!task) { notify(new Error("This task no longer exists.")); return; }
+  const dialog = document.getElementById("subtask-plan-dialog");
+  const popup = createSubtaskPlanPopup({
+    taskId,
+    projectTitle: inboxTaskProject(taskId)?.name || "",
+    getContext: () => inboxTaskContext(taskId),
+    getRelated: () => inboxRelated(taskId),
+    applyFields: (updates, expected) => applyInboxEnrichFields(taskId, updates, expected),
+    createSubtasks: async (planned) => {
+      await store.mutate(`/api/tasks/${encodeURIComponent(taskId)}/subtasks`, { method: "POST", body: { subtasks: planned } });
+    },
+    isActive: () => dialog.open && Boolean(store.task(taskId)),
+    openAiSettings: () => aiSettings.open(),
+    onCreated: ({ count }) => { if (itemId) inbox?.complete?.(itemId, "split", `Created ${count} subtask(s)`); },
+  });
+  const cleanup = () => { popup.dispose(); dialog.removeEventListener("close", cleanup); };
+  dialog.addEventListener("close", cleanup);
+  if (split) popup.openWithResult(split);
+  else popup.open();
+}
+
 const gantt = createGantt({ host: $("gantt-workspace"), store, onOpen: (id, options) => safe(() => detail.open(id, options)), onError: notify });
 const catalogs = createCatalogManager({ store, onChange: (projectId) => detail.refreshCollaboration(projectId) });
 const projectSettings = createProjectSettings({ store });
-dispatch = createDispatch({ store, onChange: () => { if (store.state?.projects?.length) render(); }, onOpenSettings: () => projectSettings.open(currentId),
+dispatch = createDispatch({ store, onChange: () => { if (store.state?.projects?.length) render(); inbox?.reload?.(); }, onOpenSettings: () => projectSettings.open(currentId),
   onOpenTemplates: () => agentTemplates.open(),
   onTaskHistory: (id, runId) => showTaskHistory(id, null, runId),
   onOpenTask: (id, field) => safe(() => detail.open(id, { checks: Boolean(field && !["title", "description", "attention_note"].includes(field)), checkId: field, attention: field === "attention_note" })),
@@ -100,8 +222,50 @@ const caresDialog = createCaresDialog({ store, onHistory: () => showCaresHistory
 const todayPlanner = createTodayPlanner({
   store,
   onEditCares: () => caresDialog.open(),
-  onApplied: () => { folded = false; remember(KEYS.today, "open"); applyFold(); },
+  onApplied: () => { folded = false; remember(KEYS.today, "open"); applyFold(); inbox.reload(); },
   onOpenTask: (id) => safe(() => detail.open(id)),
+});
+inbox = createInbox({
+  store,
+  onSettingsVisibility: () => render(),
+  onOpenTask: (id, options = {}) => safe(async () => {
+    if (options.notificationFocus) {
+      if (detail.dirty) throw new Error("Save or close the current task draft before viewing this result.");
+      await store.command("/api/inbox");
+    }
+    if (options.ai === "task") { openInboxDraft(id, options.inboxDraft, options.inboxItemId); return; }
+    if (options.subtaskPlan) { openInboxSplit(id, options.inboxSplit, options.inboxItemId); return; }
+    await detail.open(id, options);
+    if (options.notificationFocus) flashNotificationTargets(taskNotificationTargets($("task-detail"), options.notificationFocus));
+  }),
+  onOpenLaunch: (taskId, options) => safe(() => dispatch.openLaunch(taskId, options || {})),
+  onOpenMilestone: (projectId, milestoneId) => safe(() => {
+    currentId = projectId; view = "gantt"; remember("proj_kanban_view", view); render(); gantt.openMilestone(milestoneId);
+  }),
+  onOpenTodayPlanner: () => safe(() => todayPlanner.open()),
+  onEditCares: () => caresDialog.open(),
+  onOpenRun: (runId, options) => safe(async () => {
+    await dispatch.openRun(runId, options || { view: "run" });
+    if (options?.notificationFocus) flashNotificationTargets([$("dispatch-run-dialog").querySelector(".dialog-body") || $("dispatch-run-dialog")]);
+  }),
+  onViewToday: (projectId, focus) => safe(async () => {
+    if (detail.dirty) throw new Error("Save or close the current task draft before viewing this result.");
+    await store.command("/api/inbox");
+    if (projectId && !store.state.projects.some((p) => p.id === projectId)) throw new Error("The result's project is no longer available.");
+    if (projectId) currentId = projectId;
+    folded = false; remember(KEYS.today, "open"); render(); applyFold();
+    const rows = (focus?.task_ids || []).flatMap((id) => [...$("today-panel").querySelectorAll(`[data-task-id="${CSS.escape(id)}"]`)]);
+    flashNotificationTargets(rows.length ? rows : [$("today-panel")]);
+  }),
+  onViewExecution: (item) => {
+    const dialog = $("inbox-run-details");
+    $("inbox-run-details-body").replaceChildren(el("h3", {}, [item.title]), el("p", {}, [item.execution?.changes || item.whyNow]));
+    if (!dialog.open) dialog.showModal();
+    flashNotificationTargets([$("inbox-run-details-body")]);
+  },
+  onOpenTodayPlan: (plan) => safe(() => todayPlanner.openWithPlan(plan)),
+  onOpenIdea: (item) => safe(() => openCreate("task", { inboxIdea: item })),
+  onError: (error) => notify(error),
 });
 document.addEventListener("kanban:open-agent-run", (event) => {
   if (!event.detail?.runId) return;
@@ -139,6 +303,7 @@ function renderTagFilter(key, options, host = $(`${key}-filter`)) {
 }
 for (const mode of VIEW_MODES) $("view-" + mode).addEventListener("click", () => {
   if (gantt.busy) return;
+  if (inbox?.settingsOpen && !inbox.closeSettings()) return;
     view = mode; filterExpanded = false; filterOverflowExpanded = false; remember("proj_kanban_view", mode); render();
 });
 
@@ -156,8 +321,8 @@ function render() {
   const current = project();
   dispatch?.syncProject(currentId);
   const boardView = view !== "gantt";
-  $("board-workspace").hidden = !boardView;
-  $("gantt-workspace").hidden = view !== "gantt";
+  $("board-workspace").hidden = !boardView || inbox?.settingsOpen;
+  $("gantt-workspace").hidden = view !== "gantt" || inbox?.settingsOpen;
   $("board-column-switches").hidden = !boardView;
   $("mobile-status").hidden = !boardView;
   for (const mode of VIEW_MODES) $("view-" + mode).setAttribute("aria-pressed", String(view === mode));
@@ -238,19 +403,20 @@ function rootsCount(status, excluding = null) { return (project()?.tasks || []).
 function focusCard(id) { if (id) [...document.querySelectorAll(`.card[data-task-id="${CSS.escape(id)}"]`)].find((card) => card.getClientRects().length)?.focus({ preventScroll: true }); }
 
 function openCreate(mode, options = {}) {
-  if (mode === "task" && !project()) return;
+  const inboxIdea = options.inboxIdea || null;
+  if (mode === "task" && !project() && !inboxIdea) return;
   createAction = { mode, projectId: currentId, ...options };
   $("create-form").reset();
   showError("create-error");
   const rename = mode === "rename", isProject = mode === "project" || rename, child = Boolean(options.parentId);
   $("create-checks").hidden = isProject || child;
-  $("create-checks").replaceChildren(...(isProject || child ? [] : questionsFor("backlog", store.workflow).map((item) => questionField(item, "", { required: true }))));
+  $("create-checks").replaceChildren(...(isProject || child ? [] : inboxIdea ? ["scope", "deliverable", "criteria"].map((id) => questionField({ id, label: { scope: "Scope", deliverable: "Deliverable", criteria: "Criteria" }[id] }, inboxIdea.checks?.[id] || "", { required: false })) : questionsFor("backlog", store.workflow).map((item) => questionField(item, "", { required: true }))));
   $("create-title").textContent = rename ? "Rename project" : isProject ? "New project" : child ? "New subtask" : "New task";
   $("create-field-label").firstChild.textContent = isProject ? "Project name" : "What needs to happen?";
   $("create-name").maxLength = isProject ? 80 : 200;
-  $("create-name").value = rename ? project().name : "";
+  $("create-name").value = inboxIdea ? inboxIdea.title : rename ? project().name : "";
   $("create-submit").textContent = rename ? "Save name" : isProject ? "Create project" : child ? "Create subtask" : "Create task";
-  $("create-note").textContent = isProject ? "A space for a project, a theme, or your own rhythm." : child ? `It starts in the parent's current stage, then keeps its own status and progress. Parent: ${store.task(options.parentId).title} (${stageName(store.task(options.parentId).status)}).` : "It starts in Backlog. Shape it when you're ready.";
+  $("create-note").textContent = inboxIdea ? `${inboxIdea.description}\nCreates in “${inboxIdea.projectName}” as Backlog. Source task: ${inboxIdea.sourceTaskId || "Not recorded"}; run: ${inboxIdea.sourceRunId || "Not recorded"}. No Today addition or Agent launch.` : isProject ? "A space for a project, a theme, or your own rhythm." : child ? `It starts in the parent's current stage, then keeps its own status and progress. Parent: ${store.task(options.parentId).title} (${stageName(store.task(options.parentId).status)}).` : "It starts in Backlog. Shape it when you're ready.";
   openDialog("create-dialog");
   $("create-name").focus();
 }
@@ -260,6 +426,15 @@ $("create-form").addEventListener("submit", (event) => {
   const action = createAction, name = $("create-name").value.trim();
   submitDialog(event.currentTarget, "create-error", async () => {
     if (!name) throw new Error("Please give it a name.");
+    if (action.inboxIdea) {
+      const path = `/api/inbox/items/${encodeURIComponent(action.inboxIdea.id)}/create-task`;
+      const next = await store.mutate(path, { method: "POST", body: { confirm: true, title: name, checks: readChecks(event.currentTarget) } });
+      const projection = await createInboxApi().load();
+      const created = projection.items.find((item) => item.id === action.inboxIdea.id)?.result?.created_task;
+      const target = (next.projects || []).find((item) => item.id === created?.project_id);
+      if (target && target.tasks.some((task) => task.id === created.task_id)) { currentId = target.id; clearFilters(); render(); inbox.reload(); return created.task_id; }
+      return false;
+    }
     if (action.mode === "project") {
       const next = await store.mutate("/api/projects", { method: "POST", body: { name } });
       currentId = next.projects.at(-1).id;
@@ -696,9 +871,10 @@ for (const dialog of document.querySelectorAll("dialog:not(#task-detail)")) {
   dialog.addEventListener("cancel", (event) => { if (dialog.querySelector('form[data-busy="true"]')) event.preventDefault(); });
   dialog.addEventListener("click", (event) => { if (event.target === dialog && !dialog.querySelector('form[data-busy="true"]')) dialog.close(); });
 }
-store.subscribe(() => { menu.close(); notify(); render(); todayPlanner.refreshScan(); });
+store.subscribe(() => { menu.close(); notify(); render(); todayPlanner.refreshScan(); inbox.reload(); });
 async function boot() {
   try { await store.load(); }
   catch (error) { $("board").setAttribute("aria-busy", "false"); notify(error, boot); }
 }
+inbox.init();
 boot();

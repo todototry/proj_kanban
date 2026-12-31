@@ -21,6 +21,7 @@
 <body>
   <div class="app">
     <nav class="project-nav" aria-label="Projects">
+      <button id="inbox-toggle" class="button quiet inbox-toggle" type="button" aria-expanded="true" aria-controls="inbox-panel" title="Toggle AI Inbox">Inbox <span id="inbox-toggle-count" class="small-count" hidden>0</span></button>
       <div id="project-tabs" class="project-tabs"></div>
       <button id="new-project-button" class="button quiet new-project" type="button">＋ New project</button>
       <button id="project-menu-button" class="icon-button" type="button" aria-label="Project actions" aria-haspopup="menu" aria-expanded="false" title="Project actions"></button>
@@ -28,7 +29,26 @@
       <button id="open-settings" type="button" class="icon-button" aria-label="Settings" title="Settings"></button>
     </nav>
 
-    <main class="main">
+    <div class="workspace-body">
+      <aside id="inbox-panel" class="inbox-panel" aria-labelledby="inbox-title" data-collapsed="false">
+        <header class="inbox-header">
+          <div class="inbox-heading"><span class="inbox-mark" aria-hidden="true">✨</span><h2 id="inbox-title">AI Inbox <span id="inbox-count" class="small-count" hidden>0</span></h2></div>
+          <div class="inbox-header-actions">
+            <button id="inbox-refresh" class="icon-button inbox-icon-button" type="button" aria-label="Refresh Inbox scan" title="Refresh Inbox scan">↻</button>
+            <button id="inbox-run-details-button" class="icon-button inbox-icon-button" type="button" aria-label="Run details" title="Run details"></button>
+            <button id="inbox-settings-button" class="icon-button inbox-icon-button" type="button" aria-label="Automation settings" title="Automation settings">⚙</button>
+          </div>
+        </header>
+        <div class="inbox-status-wrap">
+          <p id="inbox-status" class="inbox-status" role="status" aria-live="polite"></p>
+          <button id="inbox-cancel" class="button quiet small" type="button" hidden>Cancel scan</button>
+          <p id="inbox-error" class="form-error" role="alert" hidden></p>
+          <div id="inbox-warnings" class="inbox-warnings" hidden></div>
+        </div>
+        <div id="inbox-tabs" class="inbox-tabs" role="tablist" aria-label="Inbox items"></div>
+        <div id="inbox-list" class="inbox-list"></div>
+      </aside>
+      <main class="main">
       <div class="board-toolbar">
         <div class="workspace-views" role="group" aria-label="Project view">
           <button id="view-board" class="button quiet" type="button" aria-pressed="true">Board</button>
@@ -69,6 +89,8 @@
       <div id="message" class="notice" role="status" hidden></div>
       <div id="board-workspace" class="board-scroll"><div id="board" class="board" aria-label="Project board" aria-busy="true"></div></div>
       <section id="gantt-workspace" class="gantt-workspace" aria-label="Project milestone planning" hidden></section>
+      <section id="inbox-settings-workspace" class="inbox-settings-workspace" aria-label="Automation settings" hidden></section>
+      <section id="inbox-records-workspace" class="inbox-settings-workspace" aria-label="Run details" hidden></section>
 
       <section id="today-panel" class="focus-panel" aria-labelledby="today-title">
         <div id="today-resize" class="focus-resize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize Today focus" aria-controls="today-content" title="Drag up to enlarge · ↑ / ↓ to resize · Double-click to reset"></div>
@@ -84,7 +106,8 @@
         </div>
         <div id="today-content"><div id="today-list" class="focus-list" aria-label="Today's tasks"></div></div>
       </section>
-    </main>
+      </main>
+    </div>
   </div>
 
   <div id="context-menu" class="context-menu" role="menu" hidden></div>
@@ -323,6 +346,9 @@
     </div>
   </dialog>
 
+  <dialog id="inbox-run-details" aria-labelledby="inbox-run-details-title">
+    <div class="dialog-shell"><header class="dialog-header"><h2 id="inbox-run-details-title">Run details</h2><form method="dialog"><button class="icon-button" aria-label="Close run details">×</button></form></header><div id="inbox-run-details-body" class="dialog-body"></div></div>
+  </dialog>
   <dialog id="create-dialog" aria-labelledby="create-title" class="form-dialog">
     <form id="create-form" class="dialog-shell">
       <header class="dialog-header"><h2 id="create-title">New task</h2><button class="icon-button" type="button" data-dismiss="create-dialog" aria-label="Cancel">×</button></header>

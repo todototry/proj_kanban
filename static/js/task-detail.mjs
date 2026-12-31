@@ -92,7 +92,7 @@ function textField(label, name, value, attrs = {}) {
   return el("label", {}, [label, el("input", { name, value: value || "", ...attrs })]);
 }
 
-export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, onOpenPromptSettings = () => {}, onAgentHistory = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiPreviewPrompt = undefined, aiPlanSubtasks = undefined, aiGenerateAlias = generateTaskAlias }) {
+export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilestone = () => {}, onManageStakeholders = () => {}, onManageMeetings = () => {}, onOpenAiSettings = () => {}, onOpenPromptSettings = () => {}, onAgentHistory = () => {}, aiLoadSettings = undefined, aiGenerate = undefined, aiPreviewPrompt = undefined, aiPlanSubtasks = undefined, aiGenerateAlias = generateTaskAlias, onInboxComplete = () => {} }) {
   const dialog = document.getElementById("task-detail");
   const form = document.getElementById("detail-form");
   const statusNode = document.getElementById("save-status");
@@ -196,9 +196,16 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
   async function history(field = null) { if (await commit()) onHistory(taskId, field); }
 
   const focusAttention = () => { const input = form.querySelector('[name="attention_note"]'); input?.focus({ preventScroll: true }); input?.closest(".detail-attention-group")?.scrollIntoView({ block: "nearest" }); };
-  async function open(id, { checks = false, checkId = null, scope = false, attention = false } = {}) {
+  async function open(id, { checks = false, checkId = null, scope = false, attention = false, ai = null, inboxDraft = null, inboxSplit = null, inboxItemId = null, subtaskPlan = false } = {}) {
     if (creatingChild || decidingScope || managingCatalog || aiApplying) return;
-    if (taskId === id && dialog.open) { if (attention) focusAttention(); else if (scope) { scopePanel?.focus(); } else if (checkId) selectCheck(checkId); else form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus(); return; }
+    if (taskId === id && dialog.open) {
+      if (ai === "task") { if (inboxDraft) enrichPanel?.openTaskResult?.(inboxDraft); else enrichPanel?.openTask?.(); }
+      else if (typeof ai === "string" && ai) enrichPanel?.openField?.(ai);
+      if (inboxSplit) subtaskPlanPanel?.openWithResult?.(inboxSplit);
+      else if (subtaskPlan) subtaskPlanPanel?.open?.();
+      if (attention) focusAttention(); else if (scope) { scopePanel?.focus(); } else if (checkId) selectCheck(checkId); else form.querySelector(checks ? "[data-check]" : '[name="title"]')?.focus();
+      return;
+    }
     if (dialog.open && !await close({ restoreFocus: false })) return;
     const task = store.task(id);
     if (!task) return;
@@ -772,6 +779,11 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
       generateField: aiGenerate,
       generateTask: aiGenerate,
       ...(aiPreviewPrompt ? { previewPrompt: aiPreviewPrompt } : {}),
+      onApplied: () => {
+        if (inboxItemId) {
+          try { Promise.resolve(onInboxComplete(inboxItemId, "draft")).catch(() => {}); } catch { /* best effort */ }
+        }
+      },
     });
     openEnrichPanel = (field) => {
       if (aiApplying || !enrichPanel || !field) return;
@@ -813,6 +825,11 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
       openAiSettings: () => onOpenAiSettings(),
       loadSettings: aiLoadSettings,
       generatePlan: aiPlanSubtasks,
+      onCreated: () => {
+        if (inboxItemId) {
+          try { Promise.resolve(onInboxComplete(inboxItemId, "split")).catch(() => {}); } catch { /* best effort */ }
+        }
+      },
     });
     openSubtaskPlan = () => {
       if (aiApplying || creatingChild || !subtaskPlanPanel) return;
@@ -877,10 +894,18 @@ export function createTaskDetail({ store, onHistory, onMove = () => {}, onMilest
         }).finally(() => { pendingAliasRequests.delete(id); });
       }
     }
+    if (ai === "task") {
+      if (inboxDraft) enrichPanel?.openTaskResult?.(inboxDraft);
+      else enrichPanel?.openTask?.();
+    } else if (typeof ai === "string" && ai) {
+      openEnrichPanel(ai);
+    }
+    if (inboxSplit) subtaskPlanPanel?.openWithResult?.(inboxSplit);
+    else if (subtaskPlan) openSubtaskPlan();
     if (attention) focusAttention();
     else if (scope) { scopePanel.focus(); }
     else if (checkId || checks && (current.length || task.status === "backlog")) selectCheck(checkId || current[0]?.id || "pain");
-    else form.querySelector('[name="title"]')?.focus();
+    else if (!ai && !inboxSplit && !subtaskPlan) form.querySelector('[name="title"]')?.focus();
   }
 
   form.addEventListener("submit", (event) => { event.preventDefault(); close(); });

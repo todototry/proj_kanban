@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Inbox closed-loop prototype</title>
+<style>
+:root {
+  --canvas: #f8f7f4; --surface: #fff; --text: #343630; --muted: #6d7267; --faint: #7c8177;
+  --line: #e5e6df; --soft: #f2f3ed; --accent: #52705b; --accent-dark: #3d5946; --accent-soft: #eaf1e9;
+  --danger: #a44e43; --priority-high: #cc8531; --priority-medium: #4e83bd; --priority-low: #92999c;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--canvas); color: var(--text); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; height: 100vh; overflow: hidden; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { border: 0; cursor: pointer; }
+.prototype-flag { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 90; padding: 3px 9px; border-radius: 999px; background: #1f2a20; color: #e7efe2; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; pointer-events: none; }
+.app { height: 100dvh; max-width: 1800px; margin: 0 auto; padding: 10px 18px; display: flex; flex-direction: column; }
+.project-nav { flex: none; display: flex; align-items: center; gap: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.inbox-toggle { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 5px 8px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-dark); font-size: 12px; font-weight: 600; }
+.inbox-toggle .count, .small-count { min-width: 16px; padding: 0 4px; border-radius: 5px; background: #fff; color: var(--accent-dark); font-size: 10px; line-height: 16px; text-align: center; }
+.project-tabs { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.project-tab { padding: 6px 10px; border-radius: 7px; background: transparent; color: var(--muted); font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+.project-tab[aria-current="page"] { background: #e7ece2; color: var(--accent-dark); font-weight: 600; }
+.nav-actions { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.workspace-body { display: flex; flex: 1; min-height: 0; gap: 12px; }
+.inbox-panel { flex: none; width: 312px; min-width: 312px; border: 1px solid var(--line); border-radius: 12px; background: #f7f8f3; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+.inbox-header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 8px 6px 11px; border-bottom: 1px solid var(--line); background: #eff2e9; }
+.inbox-header h2 { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.inbox-header .mark { color: var(--accent-dark); font-size: 12px; }
+.inbox-header-actions { display: flex; gap: 2px; }
+.icon-button { width: 27px; height: 27px; border-radius: 6px; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
+.icon-button:hover { background: #e7ebe1; color: var(--text); }
+.inbox-sub { flex: none; padding: 7px 10px 5px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); }
+.status-text { color: var(--muted); font-size: 10.5px; }
+.ready-chip { padding: 1px 7px; border-radius: 999px; border: 1px solid #b9cfb6; background: var(--accent-soft); color: var(--accent-dark); font-size: 10px; font-weight: 600; }
+.inbox-tabs { flex: none; display: flex; gap: 2px; padding: 5px 8px 6px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.inbox-tab { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 6px; background: transparent; color: var(--muted); font-size: 10.5px; font-weight: 550; }
+.inbox-tab.is-active { background: #fff; border: 1px solid #cdd6c6; color: var(--accent-dark); font-weight: 650; }
+.inbox-tab-count { min-width: 14px; padding: 0 3px; border-radius: 4px; background: #e6e9df; font-size: 9px; line-height: 15px; text-align: center; }
+.inbox-list { flex: 1; min-height: 0; overflow-y: auto; padding: 7px 8px 12px; display: flex; flex-direction: column; gap: 5px; }
+.inbox-empty { margin: 18px 6px; text-align: center; color: var(--muted); font-size: 12px; }
+/* Variant A: launcher list */
+.launcher-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px 7px 9px; border: 1px solid var(--line); border-left: 3px solid var(--priority-medium); border-radius: 8px; background: var(--surface); text-align: left; color: var(--text); }
+.launcher-row:hover { background: #fbfcf8; border-color: #ccd5c7; border-left-color: inherit; }
+.launcher-row.is-urgent { border-left-color: var(--danger); }
+.launcher-row.is-high { border-left-color: var(--priority-high); }
+.launcher-row.is-low { border-left-color: var(--priority-low); }
+.launcher-wrap { position: relative; display: flex; align-items: center; gap: 3px; }
+.launcher-wrap > .launcher-row { flex: 1; min-width: 0; }
+.launcher-menu { flex: none; }
+.launcher-menu summary { cursor: pointer; padding: 8px; list-style: none; }
+.launcher-menu > div { position: absolute; right: 0; top: 34px; z-index: 5; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 4px; display: grid; box-shadow: 0 4px 14px #0002; }
+.launcher-menu button { background: transparent; padding: 6px 10px; text-align: left; }
+.launcher-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.launcher-title { font-size: 11.5px; font-weight: 600; line-height: 1.32; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.launcher-meta { color: var(--faint); font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.launcher-action { flex: none; color: var(--accent-dark); font-size: 10px; font-weight: 650; padding: 3px 6px; border-radius: 6px; background: var(--accent-soft); white-space: nowrap; }
+.launcher-row:hover .launcher-action { background: #dce9d8; }
+/* Variant B: grouped inbox */
+.group-label { margin: 6px 3px 1px; color: var(--muted); font-size: 9.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.group-label:first-child { margin-top: 0; }
+.group-row { display: flex; align-items: center; gap: 7px; width: 100%; padding: 5px 7px; border-radius: 7px; background: transparent; text-align: left; }
+.group-row:hover { background: #e9ede3; }
+.group-row .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--priority-medium); }
+.group-row.is-urgent .dot { background: var(--danger); }
+.group-row.is-high .dot { background: var(--priority-high); }
+.group-row.is-low .dot { background: var(--priority-low); }
+.group-main { flex: 1; min-width: 0; display: grid; gap: 0; }
+.group-title { font-size: 11px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-why { color: var(--faint); font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-action { flex: none; font-size: 10px; color: var(--accent-dark); font-weight: 600; }
+/* Variant C: triage queue */
+.spotlight { padding: 11px 11px 10px; border: 1px solid #cbd8c5; border-radius: 10px; background: #fbfdf9; display: grid; gap: 7px; }
+.spotlight-eyebrow { color: var(--accent-dark); font-size: 9.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.spotlight-title { font-size: 13px; font-weight: 650; line-height: 1.35; }
+.spotlight-why { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.spotlight-actions { display: flex; justify-content: flex-end; }
+.queue-label { margin: 8px 3px 0; color: var(--muted); font-size: 9.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.queue-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 7px; border-radius: 7px; background: transparent; text-align: left; color: var(--muted); }
+.queue-row:hover { background: #e9ede3; color: var(--text); }
+.queue-row .num { min-width: 14px; color: var(--faint); font-size: 9.5px; }
+.queue-row .q-main { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; }
+.queue-row .q-action { font-size: 9.5px; color: var(--accent-dark); }
+/* Done / Activity */
+.done-row { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); display: grid; gap: 2px; }
+.done-title { font-size: 11px; font-weight: 600; }
+.done-note { font-size: 10px; color: var(--muted); }
+.activity-row { display: grid; gap: 1px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); font-size: 10px; }
+.activity-row time { color: var(--faint); font-size: 9px; }
+.activity-row strong { font-size: 10px; }
+.activity-row span { color: var(--muted); overflow-wrap: anywhere; }
+/* Board mock */
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.board-toolbar { display: flex; align-items: center; gap: 10px; padding: 4px 0 8px; flex-wrap: wrap; }
+.views { display: flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 1px; }
+.views span { padding: 3px 8px; font-size: 11px; color: var(--muted); border-radius: 6px; }
+.views span:first-child { background: #eef2e9; color: var(--text); font-weight: 600; }
+.toolbar-summary { color: var(--muted); font-size: 11px; }
+.board { flex: 1; min-height: 0; overflow: auto; display: flex; gap: 12px; align-items: flex-start; padding-bottom: 8px; }
+.column { flex: 1 1 0; min-width: 170px; display: grid; gap: 7px; align-content: start; }
+.col-head { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; font-weight: 600; padding: 2px 2px 4px; border-bottom: 1px solid var(--line); }
+.col-count { color: var(--faint); font-weight: 400; }
+.task-card { background: #fff; border: 1px solid var(--line); border-left: 3px solid var(--priority-medium); border-radius: 10px; padding: 9px 10px; display: grid; gap: 5px; }
+.task-card.is-urgent { border-left-color: var(--danger); }
+.task-card.is-high { border-left-color: var(--priority-high); }
+.task-title { font-size: 12px; font-weight: 650; }
+.task-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag { padding: 1px 5px; border: 1px solid #d7dfd2; border-radius: 5px; background: #f7faf4; color: #48664f; font-size: 9.5px; }
+.tag.filled { background: #eef4ec; border-color: #cfdecb; }
+.tag.muted { background: var(--soft); color: var(--muted); border-color: var(--line); }
+.today-tray { flex: none; margin-top: 4px; border: 1px solid #e4e7db; border-radius: 12px; background: #eeefe7; padding: 9px 12px; display: flex; align-items: center; gap: 10px; }
+.today-tray strong { font-size: 12px; }
+.today-tray .today-items { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; }
+.today-pill { padding: 2px 7px; border-radius: 7px; background: #fff; border: 1px solid #dbe1d4; font-size: 10px; }
+/* Modal shell mimics existing dialogs */
+#modal-root { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(30, 38, 31, .34); padding: 16px; }
+.modal { width: min(780px, calc(100vw - 28px)); max-height: min(88dvh, 790px); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: 13px; box-shadow: 0 24px 70px #34363038; overflow: hidden; }
+.modal.is-narrow { width: min(520px, calc(100vw - 28px)); }
+.modal-header { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 18px 8px; }
+.modal-header h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.modal-header p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
+.modal-tabs { flex: none; display: flex; gap: 4px; padding: 0 18px 8px; border-bottom: 1px solid #eef1ec; overflow-x: auto; }
+.modal-tab { flex: none; padding: 5px 9px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 12px; }
+.modal-tab.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); font-weight: 650; }
+.modal-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 18px 14px; display: grid; gap: 10px; align-content: start; }
+.modal-footer { flex: none; display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 10px 18px 12px; border-top: 1px solid var(--line); }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 7px 13px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); font-size: 12.5px; font-weight: 500; }
+.button:hover { background: var(--soft); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.button.primary:hover { background: var(--accent-dark); }
+.button.quiet { border-color: transparent; background: transparent; color: var(--muted); }
+.field-hint { margin: 0; color: var(--muted); font-size: 11px; }
+.improve-layout { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 14px; align-items: start; }
+.field-rail { display: grid; gap: 4px; }
+.rail-item { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 7px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--muted); font-size: 11px; }
+.rail-item.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+.rail-item .ok { width: 14px; height: 14px; accent-color: var(--accent); }
+.field-detail { display: grid; gap: 9px; min-width: 0; }
+.field-detail h3 { margin: 0; font-size: 13px; }
+.question { margin: 0; color: var(--muted); font-size: 11.5px; }
+.diff { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.diff label { display: grid; gap: 4px; color: var(--muted); font-size: 11px; }
+.diff .before, .diff textarea { min-height: 96px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fafbf8; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff textarea { background: #fff; border-color: #b9cdb0; resize: vertical; }
+.question-list { margin: 0; padding-left: 18px; color: var(--muted); font-size: 11.5px; }
+.today-cares { display: flex; gap: 8px; padding: 7px 9px; border: 1px solid #cfe0cd; border-radius: 8px; background: var(--accent-soft); font-size: 11px; }
+.plan-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.plan-card { display: flex; gap: 8px; padding: 8px 9px; border: 1px solid var(--line); border-left: 3px solid var(--priority-high); border-radius: 8px; background: #fff; font-size: 11px; }
+.plan-card input { accent-color: var(--accent); margin-top: 2px; }
+.plan-card strong { display: block; font-size: 11.5px; }
+.plan-card span { color: var(--muted); font-size: 10px; }
+.plan-summary { margin-left: auto; color: var(--muted); font-size: 11px; }
+.launch-grid { display: grid; gap: 8px; }
+.launch-meta { display: flex; flex-wrap: wrap; gap: 5px 14px; color: var(--muted); font-size: 11px; }
+.launch-prompt { width: 100%; min-height: 210px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fafbf8; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; resize: vertical; }
+.result-card { border: 1px solid var(--line); border-radius: 9px; padding: 10px 11px; display: grid; gap: 6px; background: #fafbf8; }
+.result-card h4 { margin: 0; font-size: 12px; }
+.result-card pre { margin: 0; padding: 7px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+.subtask-row { display: flex; gap: 8px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; align-items: flex-start; }
+.subtask-row input { accent-color: var(--accent); margin-top: 2px; }
+.subtask-row strong { display: block; font-size: 12px; }
+.subtask-row span { color: var(--muted); font-size: 11px; }
+.form-grid { display: grid; gap: 9px; }
+.form-grid label { display: grid; gap: 4px; color: var(--muted); font-size: 11px; }
+.form-grid input, .form-grid textarea, .form-grid select { padding: 8px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--text); font-size: 12.5px; }
+.form-grid textarea { min-height: 90px; resize: vertical; }
+.toast { position: fixed; right: 18px; bottom: 66px; z-index: 80; padding: 8px 12px; border-radius: 9px; background: #2c3b2b; color: #eef5ea; font-size: 11.5px; box-shadow: 0 8px 24px #34363033; }
+/* Prototype switcher */
+.demo-bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 100; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 999px; background: #1f2a20; color: #e7efe2; box-shadow: 0 8px 28px #0004; font-size: 11px; }
+.demo-bar button { border-radius: 999px; padding: 4px 9px; background: #2d3d2c; color: #e7efe2; font-size: 11px; }
+.demo-bar button:hover { background: #3b5038; }
+.demo-bar .label { min-width: 160px; text-align: center; color: #cfe0c6; }
+@media (max-width: 900px) {
+  .inbox-panel { position: fixed; inset: 0 auto 0 0; z-index: 50; width: min(330px, 92vw); box-shadow: 0 12px 40px #34363033; }
+  .board { overflow-x: auto; }
+  .improve-layout, .diff, .plan-grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="prototype-flag">Prototype · mock data</div>
+<div class="app">
+  <nav class="project-nav">
+    <button class="inbox-toggle" id="inbox-toggle">✨ Inbox <span class="count" id="open-count">0</span></button>
+    <div class="project-tabs" id="project-tabs"></div>
+    <div class="nav-actions"><span>＋ New project</span><span>⋯</span><span>✨</span><span>⚙</span></div>
+  </nav>
+  <div class="workspace-body">
+    <aside class="inbox-panel">
+      <header class="inbox-header">
+        <h2><span class="mark">✨</span> AI Inbox <span class="small-count" id="inbox-count">0</span></h2>
+        <div class="inbox-header-actions">
+          <button class="icon-button" id="refresh-btn" title="Refresh">↻</button>
+          <button class="icon-button" title="Settings">⚙</button>
+          <button class="icon-button" title="Collapse">×</button>
+        </div>
+      </header>
+      <div class="inbox-sub">
+        <span class="status-text">Updated just now</span>
+        <span class="ready-chip" id="ready-chip">0 ready</span>
+      </div>
+      <div class="inbox-tabs" id="inbox-tabs"></div>
+      <div class="inbox-list" id="inbox-list"></div>
+    </aside>
+    <main class="main">
+      <div class="board-toolbar">
+        <div class="views"><span>Board</span><span>Gantt</span><span>Stakeholders</span><span>Meetings</span></div>
+        <span class="toolbar-summary">4 open tasks · 1 blocked · 2 for today</span>
+      </div>
+      <div class="board" id="board"></div>
+      <section class="today-tray">
+        <strong>Today focus <span id="today-count">2</span></strong>
+        <div class="today-items" id="today-items"></div>
+        <span class="field-hint">Bandwidth 4.5 / 6h</span>
+      </section>
+    </main>
+  </div>
+</div>
+<div id="modal-root" hidden></div>
+<div class="demo-bar">
+  <button id="prev-variant">◀</button>
+  <span class="label" id="variant-label"></span>
+  <button id="next-variant">▶</button>
+  <button id="reset-demo">Reset</button>
+</div>
+
+<script>
+const COLORS = { urgent: "is-urgent", high: "is-high", normal: "", low: "is-low" };
+const VARIANT_NAMES = { A: "Launcher list", B: "Grouped inbox", C: "Triage queue" };
+const INITIAL_TASKS = [
+  { id: "idea", title: "An idea for later", status: "backlog", priority: "normal", tags: ["Idea"], subtasks: 0 },
+  { id: "change", title: "Prepare a change", status: "defining", priority: "high", tags: ["Scope", "Deliverable", "Criteria"], subtasks: 0 },
+  { id: "child", title: "Validate the change", status: "defining", parent: "Prepare a change", priority: "urgent", tags: ["Pain", "Value", "Criteria"], subtasks: 0 },
+  { id: "drag", title: "Native drag regression", status: "in_progress", priority: "urgent", tags: ["Ship", "Approach", "Find"], subtasks: 0 },
+  { id: "access", title: "Waiting for access", status: "blocked", priority: "normal", tags: ["Stuck", "Dependency"], subtasks: 0 },
+  { id: "migration", title: "Large migration work", status: "in_progress", priority: "normal", tags: ["Scope", "Deliverable", "Criteria"], subtasks: 0 },
+];
+const INITIAL_TODAY = [
+  { id: "drag", title: "Native drag regression", hours: 2 },
+  { id: "child", title: "Validate the change", hours: 2.5 },
+];
+const INITIAL_ITEMS = [
+  { id: "plan-drag", kind: "plan", title: "Native drag regression", project: "Isolated browser checks", status: "In progress · Today", why: "Ready to start · Agent plan prepared", action: "Review plan", severity: "urgent", taskId: "drag" },
+  { id: "draft-child", kind: "draft", title: "Validate the change", project: "Isolated browser checks", status: "Defining", why: "Missing Criteria · Who", action: "Review draft", severity: "high", taskId: "child" },
+  { id: "split-migration", kind: "split", title: "Large migration work", project: "Isolated browser checks", status: "In progress", why: "Ready to split · 10h estimate", action: "Review split", severity: "normal", taskId: "migration" },
+  { id: "run-access", kind: "run", title: "Review Agent result · Waiting for access", project: "Isolated browser checks", status: "Blocked", why: "1 field proposal · 1 artifact", action: "Review result", severity: "high", taskId: "access" },
+  { id: "today-plan", kind: "today", title: "Today plan ready", project: "All projects", status: "Today Focus", why: "2 urgent · 2 candidates", action: "Review plan", severity: "high" },
+  { id: "insight-idea", kind: "idea", title: "Add regression dataset note?", project: "AI Inbox", status: "Insight", why: "Open question from Agent run", action: "Create task", severity: "low" },
+];
+const state = {
+  variant: new URLSearchParams(location.search).get("variant") || "A",
+  tab: "open",
+  tasks: [],
+  today: [],
+  items: [],
+  done: [],
+  activity: [],
+  projects: ["Isolated browser checks", "AI Inbox"],
+  activeProject: "Isolated browser checks",
+  modal: null,
+  toastTimer: null,
+};
+function resetDemo() {
+  state.tab = "open";
+  state.tasks = JSON.parse(JSON.stringify(INITIAL_TASKS));
+  state.today = JSON.parse(JSON.stringify(INITIAL_TODAY));
+  state.items = JSON.parse(JSON.stringify(INITIAL_ITEMS)).map((item) => ({ ...item, state: "open" }));
+  state.done = [];
+  state.activity = [{ id: 1, at: "Just now", action: "Scan completed", detail: "6 items · deterministic + AI ready" }];
+  state.projects = ["Isolated browser checks", "AI Inbox"];
+  state.activeProject = "Isolated browser checks";
+  state.modal = null;
+  const root = document.getElementById("modal-root");
+  if (root) { root.hidden = true; root.innerHTML = ""; }
+  renderAll();
+}
+function openItems() { return state.items.filter((item) => item.state === "open"); }
+function triageItem(id, next) {
+  const item = state.items.find((entry) => entry.id === id);
+  if (!item) return;
+  item.state = next;
+  state.activity.unshift({ at: "Just now", action: next === "open" ? "Restored" : next === "later" ? "Later 4h" : "Ignored", detail: item.title });
+  renderAll();
+}
+function completeItem(id, detail, after) {
+  const index = state.items.findIndex((item) => item.id === id);
+  if (index < 0) return;
+  const [item] = state.items.splice(index, 1);
+  item.handledAt = "Just now";
+  item.doneDetail = detail;
+  state.done.unshift(item);
+  state.activity.unshift({ id: Date.now() + Math.random(), at: "Just now", action: item.action, detail: detail || item.title });
+  closeModal();
+  if (typeof after === "function") after(item);
+  renderAll();
+  showToast(detail || "Done");
+}
+function showToast(message) {
+  let node = document.querySelector(".toast");
+  if (!node) { node = document.createElement("div"); node.className = "toast"; document.body.append(node); }
+  node.textContent = message;
+  node.hidden = false;
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => { node.hidden = true; }, 2200);
+}
+function addItem(item) {
+  state.items.unshift({ ...item, state: "open" });
+  state.activity.unshift({ id: Date.now() + Math.random(), at: "Just now", action: "New item", detail: item.title });
+  renderAll();
+}
+function renderAll() {
+  document.getElementById("open-count").textContent = openItems().length;
+  document.getElementById("inbox-count").textContent = openItems().length;
+  const readyCount = openItems().filter((item) => item.kind === "plan" || item.kind === "today").length;
+  document.getElementById("ready-chip").textContent = `${readyCount} ready`;
+  document.getElementById("ready-chip").hidden = readyCount === 0;
+  document.getElementById("variant-label").textContent = `${state.variant} · ${VARIANT_NAMES[state.variant]}`;
+  renderProjectTabs();
+  renderBoard();
+  renderToday();
+  renderTabs();
+  renderList();
+}
+function renderProjectTabs() {
+  const host = document.getElementById("project-tabs");
+  host.innerHTML = state.projects.map((name) => `<button class="project-tab" ${name === state.activeProject ? 'aria-current="page"' : ""}>${name}</button>`).join("");
+  host.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => { state.activeProject = button.textContent; renderAll(); }));
+}
+function renderBoard() {
+  const columns = [
+    { id: "backlog", label: "Backlog" },
+    { id: "defining", label: "Defining" },
+    { id: "in_progress", label: "In progress" },
+    { id: "blocked", label: "Blocked" },
+  ];
+  const host = document.getElementById("board");
+  host.innerHTML = columns.map((column) => {
+    const tasks = state.tasks.filter((task) => task.status === column.id);
+    return `<section class="column"><div class="col-head">${column.label} <span class="col-count">${tasks.length}</span></div>${tasks.map((task) => `
+      <article class="task-card ${COLORS[task.priority] || ""}">
+        <div class="task-title">${escapeHtml(task.title)}</div>
+        ${task.parent ? `<div class="field-hint" style="font-size:9.5px">Subtask of “${escapeHtml(task.parent)}”</div>` : ""}
+        <div class="task-tags">${task.tags.map((tag) => `<span class="tag filled">${escapeHtml(tag)}</span>`).join("")}${task.subtasks ? `<span class="tag">${task.subtasks} subtasks</span>` : ""}</div>
+      </article>`).join("")}</section>`;
+  }).join("");
+}
+function renderToday() {
+  document.getElementById("today-count").textContent = state.today.length;
+  document.getElementById("today-items").innerHTML = state.today.map((entry) => `<span class="today-pill">${escapeHtml(entry.title)} · ${entry.hours}h</span>`).join("");
+}
+function renderTabs() {
+  const counts = {
+    open: openItems().length,
+    done: state.done.length,
+    activity: state.activity.length,
+    later: state.items.filter((item) => item.state === "later").length,
+    ignored: state.items.filter((item) => item.state === "ignored").length,
+  };
+  const tabs = [["open", "Open"], ...(counts.later ? [["later", "Later"]] : []), ...(counts.ignored ? [["ignored", "Ignored"]] : []), ["done", "Done"], ["activity", "Activity"]];
+  if (!tabs.some(([id]) => id === state.tab)) state.tab = "open";
+  document.getElementById("inbox-tabs").innerHTML = tabs.map(([id, label]) => `<button class="inbox-tab ${state.tab === id ? "is-active" : ""}" data-tab="${id}">${label}${counts[id] ? `<span class="inbox-tab-count">${counts[id]}</span>` : ""}</button>`).join("");
+  document.querySelectorAll("#inbox-tabs [data-tab]").forEach((button) => button.addEventListener("click", () => { state.tab = button.dataset.tab; renderAll(); }));
+}
+function itemActionLabel(item) { return item.action; }
+function renderList() {
+  const host = document.getElementById("inbox-list");
+  if (state.tab === "done") {
+    host.innerHTML = state.done.length ? state.done.map((item) => `<div class="done-row"><div class="done-title">${escapeHtml(item.title)}</div><div class="done-note">${escapeHtml(item.doneDetail || "Handled")}</div></div>`).join("") : `<p class="inbox-empty">Nothing finished yet.</p>`;
+    return;
+  }
+  if (state.tab === "activity") {
+    host.innerHTML = state.activity.map((entry) => `<div class="activity-row"><time>${escapeHtml(entry.at)}</time><strong>${escapeHtml(entry.action)}</strong><span>${escapeHtml(entry.detail || "")}</span></div>`).join("");
+    return;
+  }
+  const items = state.tab === "open" ? openItems() : state.items.filter((item) => item.state === state.tab);
+  if (!items.length) { host.innerHTML = `<p class="inbox-empty">Inbox clear.</p>`; return; }
+  if (state.variant === "A") renderLauncher(host, items);
+  else if (state.variant === "B") renderGrouped(host, items);
+  else renderTriage(host, items);
+}
+function renderLauncher(host, items) {
+  host.innerHTML = items.map((item) => `
+    <div class="launcher-wrap"><button class="launcher-row ${COLORS[item.severity] || ""}" data-open="${item.id}">
+      <span class="launcher-main">
+        <span class="launcher-title">${escapeHtml(item.title)}</span>
+        <span class="launcher-meta">${escapeHtml(item.project)} · ${escapeHtml(item.why)}</span>
+      </span>
+      <span class="launcher-action">${escapeHtml(itemActionLabel(item))}</span>
+    </button><details class="launcher-menu"><summary aria-label="More actions for ${escapeHtml(item.title)}">⋯</summary><div>
+      ${item.state !== "open" ? `<button data-triage="open" data-id="${item.id}">Restore to Open</button>` : ""}
+      <button data-triage="later" data-id="${item.id}">Later 4h</button><button data-triage="ignored" data-id="${item.id}">Ignore</button>
+    </div></details></div>`).join("");
+  host.querySelectorAll("[data-open]").forEach((button) => button.addEventListener("click", () => openItemModal(button.dataset.open)));
+  host.querySelectorAll("[data-triage]").forEach((button) => button.addEventListener("click", () => triageItem(button.dataset.id, button.dataset.triage)));
+}
+function renderGrouped(host, items) {
+  const groups = [
+    { id: "plan", label: "Ready to start" },
+    { id: "draft", label: "Needs definition" },
+    { id: "split", label: "Split" },
+    { id: "run", label: "Review runs" },
+    { id: "today", label: "Today" },
+    { id: "idea", label: "Ideas" },
+  ];
+  host.innerHTML = groups.map((group) => {
+    const rows = items.filter((item) => item.kind === group.id);
+    if (!rows.length) return "";
+    return `<div class="group-label">${group.label}</div>` + rows.map((item) => `
+      <button class="group-row ${COLORS[item.severity] || ""}" data-open="${item.id}">
+        <span class="dot"></span>
+        <span class="group-main"><span class="group-title">${escapeHtml(item.title)}</span><span class="group-why">${escapeHtml(item.why)}</span></span>
+        <span class="group-action">${escapeHtml(item.action)} →</span>
+      </button>`).join("");
+  }).join("");
+  host.querySelectorAll("[data-open]").forEach((button) => button.addEventListener("click", () => openItemModal(button.dataset.open)));
+}
+function renderTriage(host, items) {
+  const [first, ...rest] = items;
+  host.innerHTML = `
+    <div class="spotlight ${COLORS[first.severity] || ""}">
+      <span class="spotlight-eyebrow">Next up</span>
+      <div class="spotlight-title">${escapeHtml(first.title)}</div>
+      <div class="spotlight-why">${escapeHtml(first.why)}</div>
+      <div class="spotlight-actions"><button class="button primary" data-open="${first.id}">${escapeHtml(first.action)}</button></div>
+    </div>
+    ${rest.length ? `<div class="queue-label">Up next</div>` + rest.map((item, index) => `
+      <button class="queue-row" data-open="${item.id}"><span class="num">${index + 1}</span><span class="q-main">${escapeHtml(item.title)}</span><span class="q-action">${escapeHtml(item.action)}</span></button>`).join("") : ""}`;
+  host.querySelectorAll("[data-open]").forEach((button) => button.addEventListener("click", () => openItemModal(button.dataset.open)));
+}
+function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char])); }
+function setModal(html) {
+  const root = document.getElementById("modal-root");
+  root.innerHTML = html;
+  root.hidden = false;
+}
+function closeModal() { state.modal = null; const root = document.getElementById("modal-root"); root.hidden = true; root.innerHTML = ""; }
+function openItemModal(id) {
+  const item = state.items.find((entry) => entry.id === id);
+  if (!item) return;
+  state.modal = id;
+  if (item.kind === "draft") openDraftModal(item);
+  else if (item.kind === "plan") openPlanModal(item);
+  else if (item.kind === "split") openSplitModal(item);
+  else if (item.kind === "run") openRunModal(item);
+  else if (item.kind === "today") openTodayModal(item);
+  else if (item.kind === "idea") openIdeaModal(item);
+}
+function modalShell(title, subtitle, tabs, body, footer, { narrow = false } = {}) {
+  return `<div class="modal ${narrow ? "is-narrow" : ""}" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
+    <header class="modal-header"><div><h2>${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ""}</div><button class="icon-button" data-close>×</button></header>
+    ${tabs ? `<div class="modal-tabs">${tabs.map((tab, index) => `<button class="modal-tab ${index === 0 ? "is-active" : ""}">${escapeHtml(tab)}</button>`).join("")}</div>` : ""}
+    <div class="modal-body">${body}</div>
+    <footer class="modal-footer">${footer}</footer>
+  </div>`;
+}
+function wireClose() { document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", closeModal)); }
+function openDraftModal(item) {
+  const body = `<div class="improve-layout">
+    <div class="field-rail">
+      <div class="rail-item">Title <span>✓</span></div>
+      <div class="rail-item">Description <span>✓</span></div>
+      <div class="rail-item is-active">Criteria <input class="ok" type="checkbox" checked></div>
+      <div class="rail-item is-active">Who <input class="ok" type="checkbox" checked></div>
+      <div class="rail-item">Scope</div>
+      <div class="rail-item">Deliverable</div>
+    </div>
+    <div class="field-detail">
+      <h3>Criteria <span class="field-hint">· Makes evidence explicit</span></h3>
+      <p class="question">What observable evidence proves acceptance?</p>
+      <div class="diff">
+        <label>Current<div class="before">Provide a report</div></label>
+        <label>Suggested<textarea>Accept when the validation report lists the affected paths and the comparison result meets the agreed threshold.</textarea></label>
+      </div>
+      <p class="field-hint">Reason: Make acceptance observable and testable.</p>
+      <p class="field-hint">Also ready: <strong>Who</strong> — [owner] is responsible; [support] helps with [contribution].</p>
+    </div>
+  </div>
+  <p class="field-hint">Questions: Which environment should the comparison cover?</p>`;
+  setModal(modalShell("AI improve · Validate the change", "Whole-task review · Defining", ["Backlog", "Defining ★", "In progress", "Blocked", "Delivering", "Archived"], body,
+    `<button class="button quiet" data-close>Close</button><button class="button primary" id="apply-draft">Apply 2 fields</button>`));
+  wireClose();
+  document.getElementById("apply-draft").addEventListener("click", () => {
+    const task = state.tasks.find((entry) => entry.id === item.taskId);
+    if (task && !task.tags.includes("Criteria")) task.tags.push("Criteria");
+    completeItem(item.id, "Applied 2 fields to “Validate the change”", () => { state.activity[0].detail = "Draft applied · task updated · removed from Open"; });
+  });
+}
+function openPlanModal(item) {
+  const body = `<div class="launch-grid">
+    <div class="launch-meta"><span><strong>Agent</strong> opencode2</span><span><strong>Template</strong> Start development</span><span><strong>Branch</strong> task/native-drag-regression</span><span><strong>Worktree</strong> .worktrees/task/native-drag-regression</span></div>
+    <label class="field-hint">Complete prompt sent exactly as approved<textarea class="launch-prompt">Request
+Start development on this task.
+
+Task snapshot
+Title: Native drag regression
+Status: In progress · Today
+Priority: Very high
+Description: Drag behavior regressed after the recent card layout change.
+
+Output
+End with one kanban.result.v2 JSON block.</textarea></label>
+    <p class="field-hint">Launching creates or reuses the task worktree and starts the Agent. Task status does not change.</p>
+  </div>`;
+  setModal(modalShell("Launch agent · Native drag regression", "Prepared plan · Today", ["Launch agent ★", "Run detail", "Result review", "Templates"], body,
+    `<button class="button quiet" data-close>Cancel</button><button class="button primary" id="launch-plan">Approve & launch</button>`));
+  wireClose();
+  document.getElementById("launch-plan").addEventListener("click", () => {
+    completeItem(item.id, "Agent launched · run-7", () => {
+      state.activity[0].detail = "Prepared plan approved · worktree reused · Agent running";
+      setTimeout(() => {
+        addItem({ id: "run-drag-result", kind: "run", title: "Review Agent result · Native drag regression", project: "Isolated browser checks", status: "In progress", why: "1 field proposal · 1 artifact ready", action: "Review result", severity: "high", taskId: "drag" });
+        showToast("Agent finished · result ready in Inbox");
+      }, 900);
+    });
+  });
+}
+function openSplitModal(item) {
+  const body = `<p class="field-hint">Definition looks ready. Proposed direct subtasks:</p>
+    <div class="subtask-row"><input type="checkbox" checked><div><strong>Prepare fixture</strong><span>Create a stable input fixture for comparison.</span></div></div>
+    <div class="subtask-row"><input type="checkbox" checked><div><strong>Run comparison</strong><span>Run the comparison and record the result.</span></div></div>
+    <p class="field-hint">Subtasks inherit the parent stage and alias. Nothing is created until you confirm.</p>`;
+  setModal(modalShell("Plan subtasks · Large migration work", "AI subtask plan · In progress", null, body,
+    `<button class="button quiet" data-close>Cancel</button><button class="button primary" id="create-split">Create 2 subtasks</button>`));
+  wireClose();
+  document.getElementById("create-split").addEventListener("click", () => {
+    const task = state.tasks.find((entry) => entry.id === item.taskId);
+    if (task) task.subtasks = (task.subtasks || 0) + 2;
+    completeItem(item.id, "Created 2 subtasks under “Large migration work”");
+  });
+}
+function openRunModal(item) {
+  const body = `<div class="result-card">
+    <h4>Field proposal · Approach</h4>
+    <span class="field-hint">Before</span><pre>Check access before running the migration.</pre>
+    <span class="field-hint">Suggested</span><pre>Record the access request first, then run the migration in staging and attach the result.</pre>
+    <span class="field-hint">Reason: Make the next step and evidence explicit.</span>
+  </div>
+  <div class="result-card">
+    <h4>Artifact · benchmark</h4>
+    <span class="field-hint">Location: benchmarks/migration-result.json</span>
+    <p class="field-hint">Include this result in the task artifacts?</p>
+  </div>
+  <p class="field-hint">Open question: Should this become a separate task?</p>`;
+  setModal(modalShell("Agent run · Result review", "Waiting for access · run-4", ["Launch agent", "Run detail", "Result review ★", "Templates"], body,
+    `<button class="button quiet" data-close>Not adopt</button><button class="button primary" id="adopt-run">Adopt 1 field + 1 artifact</button>`));
+  wireClose();
+  document.getElementById("adopt-run").addEventListener("click", () => {
+    const task = state.tasks.find((entry) => entry.id === item.taskId);
+    if (task && !task.tags.includes("Approach")) task.tags.push("Approach");
+    completeItem(item.id, "Adopted 1 field + 1 artifact to “Waiting for access”");
+  });
+}
+function openTodayModal(item) {
+  const body = `<div class="today-cares"><strong>Cares</strong><span>ship shadow validation · “access is slow”</span></div>
+    <div class="plan-grid">
+      <label class="plan-card"><input type="checkbox" checked><div><strong>Native drag regression</strong><span>High priority · 2h · Cares match</span></div></label>
+      <label class="plan-card"><input type="checkbox" checked><div><strong>Waiting for access</strong><span>Blocked · 1.5h · attention</span></div></label>
+      <label class="plan-card"><input type="checkbox"><div><strong>Prepare a change</strong><span>Defining · 1h · needs definition</span></div></label>
+    </div>
+    <p class="field-hint">Applying only adds selected tasks to Today. Task status and fields are unchanged.</p>`;
+  setModal(modalShell("Today plan · all projects", "Prepared plan · 6h bandwidth", ["Cares", "High priority", "Needs push", "Other", "More"], body,
+    `<span class="plan-summary">Selected 2 · 3.5 / 6h free</span><button class="button quiet" data-close>Cancel</button><button class="button primary" id="apply-today">Add 2 to Today</button>`));
+  wireClose();
+  document.getElementById("apply-today").addEventListener("click", () => {
+    if (!state.today.some((entry) => entry.id === "access")) state.today.push({ id: "access", title: "Waiting for access", hours: 1.5 });
+    completeItem(item.id, "Added 2 tasks to Today · plan cache marked applied");
+  });
+}
+function openIdeaModal(item) {
+  const body = `<div class="form-grid">
+    <label>Project<input value="AI Inbox" disabled></label>
+    <label>Title<input value="${escapeHtml(item.title)}"></label>
+    <label>Description<textarea>Captured from Agent run open question. Add a note or dataset reference when this becomes actionable.</textarea></label>
+    <p class="field-hint">Creates one Backlog task in the dedicated insight project.</p>
+  </div>`;
+  setModal(modalShell("New task", "From captured insight", null, body,
+    `<button class="button quiet" data-close>Cancel</button><button class="button primary" id="create-idea">Create task</button>`, { narrow: false }));
+  wireClose();
+  document.getElementById("create-idea").addEventListener("click", () => {
+    if (!state.tasks.some((entry) => entry.title === item.title)) state.tasks.push({ id: "new-idea-task", title: item.title, status: "backlog", priority: "low", tags: ["Insight"], subtasks: 0 });
+    completeItem(item.id, "Created Backlog task in “AI Inbox”");
+  });
+}
+function setVariant(variant) {
+  state.variant = "ABC".includes(variant) ? variant : "A";
+  const url = new URL(location.href);
+  url.searchParams.set("variant", state.variant);
+  history.replaceState(null, "", url);
+  renderAll();
+}
+document.getElementById("prev-variant").addEventListener("click", () => setVariant({ A: "C", B: "A", C: "B" }[state.variant]));
+document.getElementById("next-variant").addEventListener("click", () => setVariant({ A: "B", B: "C", C: "A" }[state.variant]));
+document.getElementById("reset-demo").addEventListener("click", resetDemo);
+document.getElementById("refresh-btn").addEventListener("click", () => { renderAll(); showToast("Refreshed · Done and triage decisions preserved"); });
+document.getElementById("modal-root").addEventListener("click", (event) => { if (event.target.id === "modal-root") closeModal(); });
+document.addEventListener("keydown", (event) => {
+  if (event.target.closest?.("input, textarea, select")) return;
+  if (event.key === "ArrowLeft") document.getElementById("prev-variant").click();
+  if (event.key === "ArrowRight") document.getElementById("next-variant").click();
+  if (event.key === "Escape") closeModal();
+});
+document.getElementById("inbox-toggle").addEventListener("click", () => {
+  const panel = document.querySelector(".inbox-panel");
+  panel.hidden = !panel.hidden;
+});
+resetDemo();
+</script>
+</body>
+</html>

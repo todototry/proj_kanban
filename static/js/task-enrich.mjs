@@ -149,6 +149,7 @@ export function createTaskEnrichPopup({
   generateField = improveTaskField,
   generateTask = improveWholeTask,
   previewPrompt = previewAiPrompt,
+  onApplied = () => {},
 }) {
   const $ = (id) => document.getElementById(id);
   const dialog = $("task-enrich-dialog"), titleNode = $("task-enrich-title");
@@ -220,6 +221,7 @@ export function createTaskEnrichPopup({
     return STATUS_ORDER.includes(value) ? value : "defining";
   };
   const setupProblem = () => {
+    if (hasAnyResult()) return ""; // Reviewing/applying saved data needs no AI provider.
     if (!settingsLoaded) return "Loading AI settings…";
     if (!projection) return "AI settings could not be loaded. Open AI settings and try again.";
     if (projection.config_error && !projection.configured) return projection.config_error;
@@ -964,6 +966,7 @@ export function createTaskEnrichPopup({
       if (disposed) return;
       applied = true; state = "saved";
       if (dialog.open) dialog.close();
+      try { onApplied({ mode, fields: Object.keys(updates) }); } catch { /* best effort */ }
     } catch (error) {
       if (disposed) return;
       if (error?.valuesApplied) {
@@ -998,6 +1001,7 @@ export function createTaskEnrichPopup({
       await applyFields({ [fieldId]: value }, { [fieldId]: singleResult.before });
       if (disposed) return;
       if (dialog.open) dialog.close();
+      try { onApplied({ mode, fields: [fieldId] }); } catch { /* best effort */ }
     } catch (error) {
       if (disposed) return;
       if (error?.valuesApplied) {
@@ -1025,18 +1029,20 @@ export function createTaskEnrichPopup({
     render();
   }
 
-  async function loadSettingsAndMaybeGenerate({ autoGenerate = true, guideSetup = false } = {}) {
+  async function loadSettingsAndMaybeGenerate({ autoGenerate = true, guideSetup = false, preloadedResult = null } = {}) {
     state = "loading"; errorMessage = ""; notice = "";
     render();
-    try {
-      projection = await loadSettings();
-      settingsLoaded = true;
-    } catch (error) {
-      settingsLoaded = true; projection = null;
-      state = "failed";
-      errorMessage = error?.message || String(error);
-      render();
-      return;
+    if (!preloadedResult) {
+      try {
+        projection = await loadSettings();
+        settingsLoaded = true;
+      } catch (error) {
+        settingsLoaded = true; projection = null;
+        state = "failed";
+        errorMessage = error?.message || String(error);
+        render();
+        return;
+      }
     }
     if (disposed || !dialog.open) return;
     if (mode === "task") {
@@ -1045,6 +1051,26 @@ export function createTaskEnrichPopup({
         for (const [status, entry] of statusEntries) {
           if (!entry.result && !entry.scopeCustomized) entry.scope = statusDefaults(status);
         }
+      }
+    }
+    if (mode === "task" && preloadedResult && Array.isArray(preloadedResult.changes)) {
+      const status = taskStatus();
+      activeStatus = status;
+      const entry = statusEntries.get(status);
+      if (entry) {
+        const changes = preloadedResult.changes.filter((change) => change && typeof change.field === "string" && contractIds().includes(change.field)).map((change) => ({ ...change }));
+        const changeFields = changes.map((change) => change.field);
+        entry.scope = orderFields(changeFields);
+        entry.result = {
+          summary: preloadedResult.summary || "",
+          changes: changes.filter((change) => entry.scope.includes(change.field)),
+          questions: Array.isArray(preloadedResult.questions) ? preloadedResult.questions : [],
+          warnings: Array.isArray(preloadedResult.warnings) ? preloadedResult.warnings : [],
+        };
+        entry.accepted = new Set(defaultAcceptedFields(entry.result.changes));
+        activeField = entry.scope.find((field) => changes.some((change) => change.field === field)) || entry.scope[0] || null;
+        state = "preview"; errorMessage = ""; notice = ""; render();
+        return;
       }
     }
     if (autoGenerate && projection?.configured) {
@@ -1228,6 +1254,18 @@ export function createTaskEnrichPopup({
     await loadSettingsAndMaybeGenerate({ autoGenerate: true, guideSetup: true });
   }
 
+  async function openTaskResult(result) {
+    if (disposed) return;
+    mode = "task";
+    fieldId = null;
+    resetState();
+    updateHeader();
+    if (!dialog.open) dialog.showModal();
+    await Promise.resolve();
+    if (disposed) return;
+    await loadSettingsAndMaybeGenerate({ autoGenerate: false, guideSetup: false, preloadedResult: result });
+  }
+
   function dispose() {
     disposed = true;
     sequence += 1;
@@ -1244,6 +1282,7 @@ export function createTaskEnrichPopup({
   return {
     openField: (field) => open("field", field),
     openTask: () => open("task", null),
+    openTaskResult,
     close, dispose, refreshSettings, cancelGeneration: close,
   };
 }

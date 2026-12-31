@@ -27,6 +27,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 import agent_workflow
+import ai_inbox
+import inbox_store
 import ai_prompts
 import ai_settings
 import ask_ai
@@ -465,6 +467,8 @@ def planning_state_readonly() -> dict:
 def update_state(mutator) -> dict:
     with LOCK:
         data = load_unlocked(persist_cares=False)
+        import inbox_automation
+        task_before = inbox_automation.task_revisions(data)
         request = MUTATION_REQUEST.get()
         if "history_ref" in data and request:
             receipt = data.get("mutation_receipt") or {}
@@ -491,7 +495,8 @@ def update_state(mutator) -> dict:
         rollup_changed_schedules(data, before)
         enforce_dependencies(data)
         save_unlocked(data)
-        return data
+    inbox_automation.observe_commit(inbox_directory(), task_before, data)
+    return data
 
 
 def rollup_changed_schedules(data: dict, before: dict) -> None:
@@ -1626,6 +1631,31 @@ class TaskPatch(BaseModel):
         return check_day(value)
 
 
+def inbox_directory() -> Path:
+    return DATA_PATH.parent / ".kanban-inbox"
+
+
+async def inbox_background_loop() -> None:
+    """Single-process local scheduler; disabled by default and only scans when opted in."""
+    import inbox_automation
+    scheduler = inbox_automation.Scheduler()
+    while True:
+        try:
+            await scheduler.tick(
+                inbox_directory(), planning_state_readonly, AI_SERVICE,
+                dispatch_dir=dispatch_directory(), runner_factory=orca_dispatch.Runner,
+                apply_draft_callback=apply_inbox_draft_to_board,
+                create_task_callback=create_inbox_idea_task,
+                apply_split_callback=apply_inbox_split_to_board,
+                apply_today_callback=lambda body: apply_today_plan(TodayPlanApply(**body)),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.warning("Inbox background scan skipped", exc_info=True)
+        await asyncio.sleep(15)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     with LOCK:
@@ -1634,7 +1664,19 @@ async def lifespan(_app: FastAPI):
         ask_store.recover_interrupted(ask_directory())
     except Exception:
         LOGGER.warning("Ask AI history recovery skipped", exc_info=True)
-    yield
+    try:
+        ai_inbox.recover_interrupted(inbox_directory())
+    except Exception:
+        LOGGER.warning("Inbox run recovery skipped", exc_info=True)
+    inbox_task = asyncio.create_task(inbox_background_loop())
+    try:
+        yield
+    finally:
+        inbox_task.cancel()
+        try:
+            await inbox_task
+        except (asyncio.CancelledError, Exception):
+            pass
 
 
 app = FastAPI(title="Project board", version="1.0.0", lifespan=lifespan)
@@ -2420,9 +2462,558 @@ def dispatch_approve(plan_id: str, request: Request, body: dict | None = Body(de
                 raise orca_dispatch.Refusal("Preview is stale; prepare and approve current inputs")
         config = orca_dispatch.load_local_config(directory)
         run = orca_dispatch.dispatch_plan(plan_id, state, config, directory, orca_dispatch.Runner())
+        try:
+            ai_inbox.mark_plan_launched(inbox_directory(), plan_id, run.get("id"))
+        except Exception:
+            LOGGER.warning("Inbox plan reminder could not be updated", exc_info=True)
         return {"run": orca_dispatch.public_run(run)}
     except orca_dispatch.Refusal as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+def inbox_failure(error: Exception) -> HTTPException:
+    if isinstance(error, HTTPException):
+        return error
+    if isinstance(error, task_enrichment.AiError):
+        return ai_failure(error)
+    if isinstance(error, LookupError):
+        return HTTPException(status_code=404, detail={"code": "not_found", "message": str(error)})
+    if isinstance(error, ValueError):
+        return HTTPException(status_code=400, detail={"code": "invalid_request", "message": str(error)})
+    if isinstance(error, orca_dispatch.Refusal):
+        return HTTPException(status_code=400, detail={"code": "refused", "message": str(error)})
+    if isinstance(error, inbox_store.InboxStoreError):
+        return HTTPException(status_code=500, detail={"code": "store_failed", "message": str(error)})
+    LOGGER.warning("Inbox request failed: %s", type(error).__name__)
+    return HTTPException(status_code=500, detail={"code": "inbox_failed", "message": "The Inbox action could not finish."})
+
+
+def inbox_projection() -> dict:
+    store = inbox_store.InboxStore(inbox_directory())
+    state = store.load()
+    if not state["settings"].get("simplified_configured"):
+        ai_inbox.refresh_run_notifications(inbox_directory(), planning_state_readonly(), dispatch_directory())
+        state = store.load()
+    else:
+        from inbox_generation import today_revision
+        board = planning_state_readonly()
+        for row in state.get("snapshot", {}).get("items", []):
+            if row.get("today_plan") and row.get("today_revision"):
+                row["today_stale"] = row["today_revision"] != today_revision(board, row["today_plan"])
+    return ai_inbox.project_state(state, dispatch_dir=dispatch_directory())
+
+
+async def await_inbox_request(request: Request, coroutine):
+    task = asyncio.create_task(coroutine)
+    try:
+        while True:
+            done, _pending = await asyncio.wait({task}, timeout=0.05)
+            if task in done:
+                try:
+                    return task.result()
+                except asyncio.CancelledError:
+                    raise HTTPException(status_code=499, detail={"code": "cancelled", "message": "The Inbox action was cancelled."})
+            if await request.is_disconnected():
+                task.cancel()
+                try:
+                    await task
+                except BaseException:
+                    pass
+                raise HTTPException(status_code=499, detail={"code": "cancelled", "message": "The Inbox action was cancelled."})
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except BaseException:
+                pass
+
+
+def _inbox_field_value(task: dict, field: str) -> str:
+    if field == "title":
+        return str(task.get("title") or "")
+    if field == "description":
+        return str(task.get("description") or "")
+    if field == "attention_note":
+        return str(task.get("attention_note") or "")
+    if field.startswith("checks."):
+        return str((task.get("checks") or {}).get(field.removeprefix("checks.")) or "")
+    return ""
+
+
+def apply_inbox_draft_to_board(draft: dict, requested_fields=None):
+    """Explicit approval path for an Inbox review draft; atomic, logged, conflict-guarded."""
+    changes = [change for change in draft.get("changes", []) if isinstance(change, dict)]
+    if requested_fields is not None:
+        wanted = set(requested_fields)
+        changes = [change for change in changes if change.get("field") in wanted]
+    if not changes:
+        raise HTTPException(status_code=400, detail={"code": "no_changes", "message": "Select at least one draft field to apply."})
+
+    def mutate(data: dict) -> None:
+        project, index = require_task(data, draft.get("task_id"))
+        task = project["tasks"][index]
+        if project.get("id") != draft.get("project_id"):
+            raise HTTPException(status_code=409, detail={"code": "stale_draft", "message": "This draft belongs to a task that moved to another project; regenerate it.", "conflicts": [{"field": "project_id", "expected": draft.get("project_id"), "current": project.get("id")}]})
+        conflicts = []
+        updates = []
+        for change in changes:
+            field = change.get("field")
+            if field not in task_enrichment.FIELDS_BY_ID:
+                continue
+            before = change.get("before")
+            after = change.get("after")
+            current = _inbox_field_value(task, field)
+            if current != str(before if before is not None else ""):
+                conflicts.append({"field": field, "expected": before, "current": current})
+                continue
+            if not isinstance(after, str) or not after.strip():
+                conflicts.append({"field": field, "expected": before, "current": current, "reason": "empty suggestion"})
+                continue
+            limit = task_enrichment.FIELDS_BY_ID[field]["limit"]
+            if len(after.strip()) > limit:
+                raise HTTPException(status_code=400, detail={"code": "invalid_value", "message": f"{task_enrichment.FIELDS_BY_ID[field]['label']} must be {limit:,} characters or fewer."})
+            updates.append((field, current, after.strip(), change))
+        if conflicts:
+            raise HTTPException(status_code=409, detail={
+                "code": "stale_draft",
+                "message": "One or more draft fields changed since this draft was generated. Regenerate the draft before applying it.",
+                "conflicts": conflicts,
+            })
+        if not updates:
+            raise HTTPException(status_code=400, detail={"code": "no_changes", "message": "No draft field changes are available to apply."})
+        when = human_now()
+        changed_checks = set()
+        for field, before, after, change in updates:
+            metadata = {
+                "human_action": "apply_inbox_draft",
+                "source": "ai_inbox",
+                "inbox_draft_id": draft.get("id"),
+                "inbox_item_id": draft.get("item_id"),
+                "prompt_version": draft.get("prompt_version"),
+                "prompt_revision": draft.get("prompt_revision"),
+                "change_kind": change.get("kind") or "wording",
+                "reason": str(change.get("reason") or "")[:1000],
+            }
+            if field in {"title", "description", "attention_note"}:
+                log_adopted_change(task, field, before, after, metadata=metadata)
+                task[field] = after
+            else:
+                check_key = field.removeprefix("checks.")
+                log_adopted_change(task, check_key, before, after, metadata=metadata)
+                task.setdefault("checks", {})[check_key] = after
+                changed_checks.add(check_key)
+        if changed_checks:
+            if changed_checks & {"class", "who", "scope", "deliverable", "criteria"}:
+                track_agreement(task, task.get("checks") or {})
+            if "scope" in changed_checks:
+                track_scope(task, (task.get("checks") or {}).get("scope", ""))
+        if "attention_note" in {field for field, _before, _after, _change in updates}:
+            sync_attention_aliases(task)
+        task["updated_at"] = now_iso()
+        reconcile_plate(project)
+
+    return update_state(mutate)
+
+
+def apply_inbox_split_to_board(split: dict):
+    """Explicit approval path for a prepared Inbox subtask split; creates children atomically."""
+    created_ids = []
+    drafts = split.get("subtasks") if isinstance(split.get("subtasks"), list) else []
+    if split.get("status") != "ready" or not drafts:
+        raise HTTPException(status_code=400, detail={"code": "no_split", "message": "This split proposal is not ready to create subtasks."})
+
+    def mutate(data: dict) -> None:
+        project, index = require_task(data, split.get("task_id"))
+        task = project["tasks"][index]
+        if project.get("id") != split.get("project_id"):
+            raise HTTPException(status_code=409, detail={"code": "stale_split", "message": "The task moved to another project; prepare a new split.", "conflicts": [{"field": "project_id", "expected": split.get("project_id"), "current": project.get("id")}]})
+        if task.get("parent_id"):
+            raise HTTPException(status_code=409, detail={"code": "stale_split", "message": "The task became a subtask; split proposals only apply to top-level tasks.", "conflicts": [{"field": "parent_id", "current": task.get("parent_id")}]})
+        if task.get("status") not in {"defining", "in_progress", "blocked", "delivering"}:
+            raise HTTPException(status_code=409, detail={"code": "stale_split", "message": "The task stage no longer supports adding subtasks; prepare a new split.", "conflicts": [{"field": "status", "current": task.get("status")}]})
+        if (split.get("task_fingerprint") and ai_inbox.task_fingerprint(task) != split.get("task_fingerprint")) or (
+            not split.get("task_fingerprint") and task.get("updated_at") != split.get("task_updated_at")
+        ):
+            raise HTTPException(status_code=409, detail={"code": "stale_split", "message": "The task changed after this split was prepared. Prepare a new split before creating subtasks.", "conflicts": [{"field": "task", "expected": split.get("task_updated_at"), "current": task.get("updated_at")}]})
+        existing_titles = {
+            str(child.get("title") or "").strip().casefold()
+            for child in project.get("tasks", [])
+            if isinstance(child, dict) and child.get("parent_id") == task.get("id")
+        }
+        cleaned = []
+        seen = set(existing_titles)
+        for draft in drafts[:6]:
+            if not isinstance(draft, dict):
+                continue
+            title = str(draft.get("title") or "").strip()
+            if not title or len(title) > 200:
+                raise HTTPException(status_code=400, detail={"code": "invalid_split", "message": "Each proposed subtask needs a valid title."})
+            folded = title.casefold()
+            if folded in seen:
+                raise HTTPException(status_code=409, detail={"code": "stale_split", "message": f"A subtask titled “{title}” already exists. Prepare a new split.", "conflicts": [{"field": "title", "title": title}]})
+            seen.add(folded)
+            description = str(draft.get("description") or "").strip()
+            if len(description) > 4000:
+                raise HTTPException(status_code=400, detail={"code": "invalid_split", "message": "A proposed subtask description is too long."})
+            try:
+                checks = clean_checks(draft.get("checks") if isinstance(draft.get("checks"), dict) else {}) or {}
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail={"code": "invalid_split", "message": str(exc)}) from exc
+            cleaned.append({"title": title, "description": description, "checks": checks})
+        if not cleaned:
+            raise HTTPException(status_code=400, detail={"code": "invalid_split", "message": "No valid subtasks remained to create."})
+        for draft in cleaned:
+            created = append_new_task(
+                data, project,
+                title=draft["title"], description=draft["description"], alias=task.get("alias", ""),
+                status=task["status"], parent_id=task["id"], checks=draft["checks"],
+            )
+            created_ids.append(created["id"])
+        reconcile_plate(project)
+
+    state = update_state(mutate)
+    return {"state": state, "created_ids": list(created_ids), "parent_id": split.get("task_id")}
+
+
+def create_inbox_idea_task(item: dict):
+    """Explicit approval path creating one Backlog task from a captured AI idea."""
+    created = {}
+
+    def mutate(data: dict) -> None:
+        destination_id = item.get("destination_project_id")
+        target_name = "" if destination_id else str(item.get("target_project_name") or "").strip()
+        if target_name:
+            project = next((entry for entry in data.get("projects", []) if str(entry.get("name") or "").casefold() == target_name.casefold()), None)
+            if project is None:
+                project = {
+                    "id": new_id("p", collect_ids(data)),
+                    "name": target_name[:80],
+                    "created_at": now_iso(),
+                    "tasks": [],
+                    "milestones": [],
+                    "stakeholders": [],
+                    "scenes": default_meeting_scenes(),
+                }
+                data["projects"].append(project)
+        else:
+            project = require_project(data, destination_id or item.get("project_id"))
+        title = str(item.get("title") or "").strip()
+        if not title or len(title) > 200:
+            raise HTTPException(status_code=400, detail={"code": "invalid_idea", "message": "A captured idea needs a valid title of 200 characters or fewer."})
+        description = str(item.get("description") or "").strip()
+        if len(description) > 4000:
+            raise HTTPException(status_code=400, detail={"code": "invalid_idea", "message": "A captured idea description must be 4,000 characters or fewer."})
+        checks = clean_checks(item.get("checks") or {}) or {}
+        provenance = {"source": "ai_inbox", "inbox_item_id": item.get("id"), "source_project_id": item.get("source_project_id") or item.get("project_id"), "source_task_id": item.get("source_task_id"), "source_run_id": item.get("source_run_id"), "evidence": item.get("evidence")}
+        if item.get("destination_project_id"):
+            source_block = "\n\nInsight source: " + ", ".join(f"{key}: {value}" for key, value in provenance.items() if value is not None)
+            if len(description + source_block) > 4000:
+                raise HTTPException(status_code=400, detail="Insight description and source must fit within 4,000 characters.")
+            description += source_block
+        task = append_new_task(data, project, title=title, description=description, status="backlog", checks=checks)
+        log_adopted_change(task, "insight_source", None, provenance, metadata=provenance)
+        created["task"] = {
+            "task_id": task["id"],
+            "project_id": project["id"],
+            "project_name": project.get("name", ""),
+            "title": task["title"],
+        }
+
+    state = update_state(mutate)
+    return {"state": state, "task": created["task"]}
+
+
+@app.get("/api/inbox")
+def inbox_get(request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        return inbox_projection()
+    except inbox_store.InboxStoreError as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.put("/api/inbox/settings")
+def inbox_put_settings(request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    try:
+        projects = {p["id"] for p in planning_state_readonly().get("projects", [])}
+        current = inbox_store.InboxStore(inbox_directory()).load()["settings"]
+        proposed = inbox_store.validate_settings_update(current, body)
+        if proposed["project_scope"] not in projects | {"all"}:
+            raise ValueError("Choose an existing project scope.")
+        if proposed["insights_destination"] == "fixed" and proposed["insights_project"] not in projects:
+            raise ValueError("Choose an existing collection project.")
+        if set(proposed["auto_execution"]) - projects:
+            raise ValueError("Automatic execution permissions must refer to existing projects.")
+        return ai_inbox.update_settings(inbox_directory(), body)
+    except (ValueError, inbox_store.InboxStoreError) as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/refresh")
+async def inbox_refresh(request: Request, body: dict | None = Body(default=None)) -> dict:
+    require_ai_request(request)
+    payload = body or {}
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail={"code": "invalid_request", "message": "Provide a JSON object with optional use_ai and auto_prepare booleans."})
+    unknown = set(payload) - {"use_ai", "auto_prepare", "prepare_artifacts", "mode"}
+    if unknown:
+        raise HTTPException(status_code=400, detail={"code": "invalid_request", "message": "Refresh accepts mode, use_ai, auto_prepare and prepare_artifacts only."})
+    for key in ("use_ai", "auto_prepare", "prepare_artifacts"):
+        if key in payload and not isinstance(payload[key], bool):
+            raise HTTPException(status_code=400, detail={"code": "invalid_request", "message": f"{key} must be true or false."})
+    if payload.get("mode", "append") not in ("append", "replace"):
+        raise HTTPException(status_code=400, detail={"code": "invalid_request", "message": "Refresh mode must be append or replace."})
+    try:
+        import inbox_automation
+        simplified = "mode" in payload or inbox_store.InboxStore(inbox_directory()).load()["settings"].get("simplified_configured")
+        scan_operation = inbox_automation.scan if simplified else ai_inbox.run_scan
+        options = {"mode": payload.get("mode", "append"), "apply_split_callback": apply_inbox_split_to_board,
+                   "apply_today_callback": lambda body: apply_today_plan(TodayPlanApply(**body))} if simplified else {
+                       "use_ai": payload.get("use_ai"), "auto_prepare": payload.get("auto_prepare"),
+                       "prepare_artifacts": payload.get("prepare_artifacts", False), "allow_automatic_execution": False}
+        await await_inbox_request(request, scan_operation(
+            inbox_directory(), planning_state_readonly, AI_SERVICE, trigger="manual",
+            **options,
+            dispatch_dir=dispatch_directory(), runner_factory=orca_dispatch.Runner,
+            apply_draft_callback=apply_inbox_draft_to_board,
+            create_task_callback=create_inbox_idea_task,
+        ))
+    except inbox_store.JobBusy as exc:
+        raise HTTPException(status_code=409, detail={"code": "busy", "message": "An Inbox scan is already running.", "run": exc.run}) from exc
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+    try:
+        return inbox_projection()
+    except inbox_store.InboxStoreError as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/scan/cancel")
+async def inbox_cancel_scan(request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        cancelled = await ai_inbox.cancel_scan(inbox_directory())
+        return {"cancelled": cancelled, "inbox": inbox_projection()}
+    except inbox_store.InboxStoreError as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/ignore")
+def inbox_ignore_item(item_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        return ai_inbox.ignore_item(inbox_directory(), item_id)
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/restore")
+def inbox_restore_item(item_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        return ai_inbox.restore_item(inbox_directory(), item_id)
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/snooze")
+def inbox_snooze_item(item_id: str, request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    if not isinstance(body, dict) or set(body) - {"hours"}:
+        raise HTTPException(status_code=400, detail={"code": "invalid_request", "message": "Snooze accepts hours only."})
+    try:
+        return ai_inbox.snooze_item(inbox_directory(), item_id, body.get("hours"))
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/complete")
+def inbox_complete_item(item_id: str, request: Request, body: dict | None = Body(default=None)) -> dict:
+    require_ai_request(request)
+    payload = body or {}
+    if not isinstance(payload, dict) or set(payload) - {"kind", "detail", "fields"}:
+        raise HTTPException(status_code=400, detail={"code": "invalid_request", "message": "Complete accepts optional kind, detail and fields."})
+    kind = payload.get("kind", "draft")
+    fields = payload.get("fields")
+    if not isinstance(kind, str) or kind not in {"draft", "split", "plan"} or (fields is not None and (not isinstance(fields, list) or any(not isinstance(field, str) or field not in task_enrichment.ALLOWED_FIELDS for field in fields))):
+        raise HTTPException(status_code=400, detail={"code": "invalid_request", "message": "Use a supported completion kind and AI task field list."})
+    try:
+        ai_inbox.complete_item(inbox_directory(), item_id, kind, str(payload.get("detail") or "")[:240], fields)
+        return inbox_projection()
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/discard-draft")
+def inbox_discard_draft(item_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        return ai_inbox.discard_draft(inbox_directory(), item_id)
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/discard-plan")
+def inbox_discard_plan(item_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        return ai_inbox.discard_plan(inbox_directory(), item_id)
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/cancel")
+async def inbox_cancel_item(item_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        store = inbox_store.InboxStore(inbox_directory())
+        _item, key = ai_inbox.find_item(store.load(), item_id, dispatch_dir=dispatch_directory())
+        cancelled = await ai_inbox.cancel_item(inbox_directory(), key)
+        return {"cancelled": cancelled, "inbox": inbox_projection()}
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/draft")
+async def inbox_generate_draft(item_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        await await_inbox_request(request, ai_inbox.generate_draft_job(
+            inbox_directory(), item_id, planning_state_readonly, AI_SERVICE, trigger="manual",
+        ))
+        return inbox_projection()
+    except inbox_store.JobBusy as exc:
+        raise HTTPException(status_code=409, detail={"code": "busy", "message": "An Inbox action is already running for this item.", "run": exc.run}) from exc
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/prepare-plan")
+async def inbox_prepare_plan(item_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        await await_inbox_request(request, ai_inbox.prepare_plan_job(
+            inbox_directory(), item_id, planning_state_readonly,
+            dispatch_dir=dispatch_directory(), runner_factory=orca_dispatch.Runner, trigger="manual",
+        ))
+        return inbox_projection()
+    except inbox_store.JobBusy as exc:
+        raise HTTPException(status_code=409, detail={"code": "busy", "message": "An Inbox action is already running for this item.", "run": exc.run}) from exc
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/approve-plan")
+async def inbox_approve_plan(item_id: str, request: Request, body: dict = Body(...)) -> dict:
+    require_ai_request(request)
+    try:
+        run = await await_inbox_request(request, ai_inbox.approve_plan_job(
+            inbox_directory(), item_id, body, planning_state_readonly,
+            dispatch_dir=dispatch_directory(), runner_factory=orca_dispatch.Runner, trigger="manual",
+        ))
+        return {"run": run, "inbox": inbox_projection()}
+    except inbox_store.JobBusy as exc:
+        raise HTTPException(status_code=409, detail={"code": "busy", "message": "An Inbox action is already running for this item.", "run": exc.run}) from exc
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/apply-draft")
+async def inbox_apply_draft(item_id: str, request: Request, body: dict | None = Body(default=None)) -> dict:
+    require_ai_request(request)
+    payload = body or {}
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail={"code": "invalid_request", "message": "Apply accepts an optional fields list."})
+    if set(payload) - {"fields"}:
+        raise HTTPException(status_code=400, detail={"code": "invalid_request", "message": "Apply accepts fields only."})
+    try:
+        result = await await_inbox_request(request, ai_inbox.apply_draft_job(
+            inbox_directory(), item_id, payload, apply_inbox_draft_to_board,
+        ))
+        return result["board_state"]
+    except inbox_store.JobBusy as exc:
+        raise HTTPException(status_code=409, detail={"code": "busy", "message": "An Inbox action is already running for this item.", "run": exc.run}) from exc
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/prepare-split")
+async def inbox_prepare_split(item_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        await await_inbox_request(request, ai_inbox.generate_split_job(
+            inbox_directory(), item_id, planning_state_readonly, AI_SERVICE, trigger="manual",
+        ))
+        return inbox_projection()
+    except inbox_store.JobBusy as exc:
+        raise HTTPException(status_code=409, detail={"code": "busy", "message": "An Inbox action is already running for this item.", "run": exc.run}) from exc
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/discard-split")
+def inbox_discard_split(item_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        return ai_inbox.discard_split(inbox_directory(), item_id)
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/apply-split")
+async def inbox_apply_split(item_id: str, request: Request, body: dict | None = Body(default=None)) -> dict:
+    require_ai_request(request)
+    try:
+        result = await await_inbox_request(request, ai_inbox.apply_split_job(
+            inbox_directory(), item_id, body or {}, apply_inbox_split_to_board,
+        ))
+        return result["applied"]["state"]
+    except inbox_store.JobBusy as exc:
+        raise HTTPException(status_code=409, detail={"code": "busy", "message": "An Inbox action is already running for this item.", "run": exc.run}) from exc
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/items/{item_id}/create-task")
+async def inbox_create_task(item_id: str, request: Request, body: dict | None = Body(default=None)) -> dict:
+    require_ai_request(request)
+    try:
+        result = await await_inbox_request(request, ai_inbox.create_task_job(
+            inbox_directory(), item_id, body or {}, create_inbox_idea_task,
+        ))
+        return result["applied"]["state"]
+    except inbox_store.JobBusy as exc:
+        raise HTTPException(status_code=409, detail={"code": "busy", "message": "An Inbox action is already running for this item.", "run": exc.run}) from exc
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/today-plan/prepare")
+async def inbox_prepare_today_plan(request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        await await_inbox_request(request, ai_inbox.prepare_today_plan_job(
+            inbox_directory(), planning_state_readonly, AI_SERVICE, trigger="manual",
+        ))
+        return inbox_projection()
+    except inbox_store.JobBusy as exc:
+        raise HTTPException(status_code=409, detail={"code": "busy", "message": "Another Inbox job is already running.", "run": exc.run}) from exc
+    except Exception as exc:
+        raise inbox_failure(exc) from exc
+
+
+@app.post("/api/inbox/runs/{run_id}/cancel")
+async def inbox_cancel_run(run_id: str, request: Request) -> dict:
+    require_ai_request(request)
+    try:
+        run = await ai_inbox.cancel_run(inbox_directory(), run_id)
+    except inbox_store.InboxStoreError as exc:
+        raise inbox_failure(exc) from exc
+    if run is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Inbox run not found."})
+    return {"run": run, "inbox": inbox_projection()}
 
 
 @app.get("/api/dispatch/runs")
@@ -2749,6 +3340,10 @@ def dispatch_adopt(run_id: str, request: Request, body: DispatchAdopt | None = B
             stored["decision"] = decision_holder["decision"]
             stored["updated_at"] = orca_dispatch.timestamp()
             orca_dispatch.save_run_record(directory, stored)
+        try:
+            ai_inbox.mark_run_handled(inbox_directory(), run_id, "Adopted result from Result review")
+        except Exception:
+            LOGGER.warning("Inbox run reminder could not be updated", exc_info=True)
         return saved
 
 
@@ -2785,6 +3380,10 @@ def dispatch_dismiss(run_id: str, request: Request) -> dict:
             }
             run["updated_at"] = orca_dispatch.timestamp()
             orca_dispatch.save_run_record(directory, run)
+        try:
+            ai_inbox.mark_run_handled(inbox_directory(), run_id, "Dismissed result from Result review")
+        except Exception:
+            LOGGER.warning("Inbox run reminder could not be updated", exc_info=True)
         return {"run": orca_dispatch.public_run(run)}
 
 
@@ -3629,12 +4228,22 @@ class TodayPlanApply(BaseModel):
     items: list[TodayPlanItem] = Field(min_length=1, max_length=12)
     replace_related: bool = False
     force: bool = False
+    inbox_item_id: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 @app.post("/api/today-plan/apply")
 def apply_today_plan(body: TodayPlanApply) -> dict:
     """Explicitly add reviewed plan items to each owning project's Today atomically."""
     def mutate(data: dict) -> None:
+        if body.inbox_item_id:
+            from inbox_generation import today_revision
+            private = inbox_store.InboxStore(inbox_directory()).load()
+            row = next((r for r in private.get("snapshot", {}).get("items", []) if r.get("id") == body.inbox_item_id and r.get("today_plan")), None)
+            if not row or private["item_states"].get(row["key"], {}).get("status", "open") != "open" or row.get("today_revision") != today_revision(data, row["today_plan"]):
+                raise HTTPException(status_code=409, detail={"code": "stale_today_plan", "message": "The prepared Today plan changed; generate a fresh plan before applying."})
+            allowed = {(e["project_id"], e["task_id"]) for group in ("urgent", "candidates") for e in row["today_plan"].get(group, [])}
+            if any((item.project_id, item.task_id) not in allowed for item in body.items):
+                raise HTTPException(status_code=409, detail={"code": "invalid_today_selection", "message": "Select only candidates from this prepared Inbox plan."})
         conflicts = []
         seen = set()
         projects = {project["id"]: project for project in data["projects"]}
@@ -3744,7 +4353,12 @@ def apply_today_plan(body: TodayPlanApply) -> dict:
         for project in data["projects"]:
             reconcile_plate(project)
 
-    return update_state(mutate)
+    state = update_state(mutate)
+    try:
+        ai_inbox.mark_today_plan_applied(inbox_directory(), len(body.items), [item.task_id for item in body.items], body.inbox_item_id)
+    except Exception:
+        LOGGER.warning("Inbox prepared Today plan status could not be updated", exc_info=True)
+    return state
 
 
 @app.post("/api/tasks/{task_id}/agreement")

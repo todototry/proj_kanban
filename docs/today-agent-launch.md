@@ -39,8 +39,10 @@ launching Orca. Task status, Today entries, priority and progress are never chan
    checks still apply. If the target repository does not ignore `.worktrees/`, the plan shows
    a warning with the `.gitignore` path to fix; it does not block preparation or launch.
 4. **Launch agent** approves the exact frozen plan and creates/reuses:
-   - stable task branch `task/<description>-<taskid>` (or the saved task alias), mirrored
-     under `<repo>/.worktrees/task/...`; multiple runs reuse the same branch/worktree;
+   - stable task branch: the saved task alias for a top-level task, `task/<alias-slug>-<short-taskid>`
+     for a subtask (deterministically distinct for parallel work), or `task/<description>-<taskid>`
+     without an alias, mirrored under `<repo>/.worktrees/task/...`; multiple runs reuse the same
+     task branch/worktree and existing runs keep their branch even after an alias or parent edit;
    - the prepared base branch/commit pinned locally at preparation time; missing configured
      branches fail without falling back or fetching;
    - `orca agent launch --agent <id> --worktree id:<repoId>::<path> --prompt <prompt>`.
@@ -94,6 +96,10 @@ binding, summary, before/after content, evidence and open questions. The user ex
 - Adopted field changes record before/after, run ID, template and time in task history.
   History has a dedicated **Agent run** column; its clickable run ID opens that run detail.
 - Runs that are not adopted, fail to parse or predate this design remain viewable.
+
+## AI Inbox prepared plans
+
+The separate [AI Inbox](ai-inbox.md) may prepare a frozen plan for a task already in Today (manually or through explicit opt-in auto-prepare). It uses the same `prepare_plan`/`dispatch_plan` path and ledger; launching still requires explicit approval of the exact plan hashes. Preparing never creates a worktree, launches an Agent or changes task state.
 
 ## Server API
 
