@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  html { background: #f5f6f1; }
+  body {
+    --k-bg: #f5f6f1;
+    --k-surface: #ffffff;
+    --k-surface-soft: #fafbf8;
+    --k-ink: #2f342d;
+    --k-muted: #697064;
+    --k-faint: #858c7f;
+    --k-line: #e4e8df;
+    --k-line-strong: #d3dbcd;
+    --k-accent: #4f7159;
+    --k-accent-dark: #365240;
+    --k-accent-soft: #eaf2e8;
+    --k-blue: #4f6f95;
+    --k-blue-soft: #eef4fa;
+    --k-amber: #a96f28;
+    --k-amber-soft: #fbf2e4;
+    --k-red: #9d4b40;
+    --k-red-soft: #fbf0ee;
+    margin: 0;
+    background: var(--k-bg);
+    color: var(--k-ink);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; text-decoration: none; }
+  a:focus-visible { outline: 2px solid var(--k-accent); outline-offset: 2px; }
+
+  .hero {
+    padding: 24px;
+    background:
+      radial-gradient(ellipse at 8% 0%, #e4f0e0 0%, transparent 55%),
+      radial-gradient(ellipse at 95% 100%, #eef5ea 0%, transparent 60%),
+      #fafbf8;
+    border: 1px solid var(--k-line);
+    border-radius: 18px;
+    display: grid;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .hero h1 { margin: 0; font-size: 24px; line-height: 1.25; letter-spacing: -.02em; color: #293229; }
+  .hero p { margin: 0; color: var(--k-muted); font-size: 13.5px; }
+  .anchors { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+  .anchors a {
+    padding: 5px 12px;
+    border: 1px solid var(--k-line-strong);
+    border-radius: 999px;
+    background: rgba(255,255,255,.78);
+    color: var(--k-muted);
+    font-size: 12px;
+    font-weight: 500;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .anchors a:hover { background: var(--k-accent-soft); border-color: #b9cfb4; color: var(--k-accent-dark); }
+
+  .section {
+    background: var(--k-surface);
+    border: 1px solid var(--k-line);
+    border-radius: 16px;
+    padding: 20px 22px;
+    margin-bottom: 14px;
+    display: grid;
+    gap: 14px;
+    box-shadow: 0 1px 2px rgba(47, 52, 45, .035);
+  }
+  .sec-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .sec-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; border-radius: 9px;
+    background: var(--k-accent-soft); color: var(--k-accent-dark);
+    font-size: 12px; font-weight: 700; flex: none;
+  }
+  .sec-head h2 { margin: 0; font-size: 18px; line-height: 1.3; color: #293229; }
+  .sec-head p { margin: 0 0 0 auto; color: var(--k-faint); font-size: 12px; }
+
+  .diagram {
+    display: grid; gap: 10px;
+    padding: 14px;
+    border: 1px solid #ebeee6;
+    border-radius: 12px;
+    background: var(--k-surface-soft);
+  }
+  .cap {
+    color: var(--k-muted);
+    font-size: 11.5px;
+    font-weight: 650;
+    letter-spacing: .03em;
+  }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: stretch; }
+  .flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .arrow { color: #a3ab9d; font-size: 16px; line-height: 1; flex: none; }
+  .arrow.down { width: 100%; text-align: center; line-height: 1; }
+  .node {
+    flex: 1 1 130px; min-width: 120px;
+    padding: 10px 12px;
+    border: 1px solid var(--k-line);
+    border-radius: 10px;
+    background: var(--k-surface);
+    display: grid; gap: 3px;
+  }
+  .node strong { font-size: 13px; font-weight: 650; color: #30362e; }
+  .node span { color: var(--k-muted); font-size: 11.5px; line-height: 1.45; }
+  .node.accent { border-color: #bdd2b8; background: #fbfdf9; box-shadow: inset 3px 0 0 var(--k-accent); }
+  .node.good { border-color: #c5d9c0; background: #fbfdf9; box-shadow: inset 3px 0 0 #6f9179; }
+  .node.warn { border-color: #ead2b5; background: #fffcf7; box-shadow: inset 3px 0 0 var(--k-amber); }
+  .node.bad { border-color: #ecd0cb; background: #fffbfa; box-shadow: inset 3px 0 0 var(--k-red); }
+  .node.small { flex: 0 1 auto; min-width: 0; }
+
+  .cols3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stack { display: grid; gap: 8px; align-content: start; }
+  .panel {
+    padding: 13px 14px;
+    border: 1px solid var(--k-line);
+    border-radius: 11px;
+    background: var(--k-surface);
+    display: grid; gap: 6px; align-content: start;
+  }
+  .panel h3 { margin: 0; font-size: 13px; color: #30362e; }
+  .panel p { margin: 0; color: var(--k-muted); font-size: 12px; line-height: 1.5; }
+
+  .pill {
+    display: inline-flex; align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--k-line);
+    background: #f4f6f1;
+    color: var(--k-muted);
+    font-size: 11px; line-height: 1.55; white-space: nowrap;
+  }
+  .pill.green { border-color: #c5d9c0; background: var(--k-accent-soft); color: var(--k-accent-dark); }
+  .pill.blue { border-color: #cbdcf0; background: var(--k-blue-soft); color: #3c5d84; }
+  .pill.amber { border-color: #ead2b5; background: var(--k-amber-soft); color: #8a5b1f; }
+  .pill.red { border-color: #ecd0cb; background: var(--k-red-soft); color: #8f3f35; }
+  .pills { display: flex; flex-wrap: wrap; gap: 5px; }
+
+  .stage {
+    flex: 1 1 92px; min-width: 92px;
+    padding: 9px 8px; text-align: center;
+    border: 1px solid var(--k-line);
+    border-radius: 10px;
+    background: var(--k-surface);
+    font-size: 12px; font-weight: 650;
+  }
+  .stage small { display: block; margin-top: 2px; color: var(--k-muted); font-size: 10.5px; font-weight: 400; line-height: 1.35; }
+  .stage.done { border-color: #c5d9c0; background: #f6fbf4; color: #365240; }
+  .stage.active { border-color: #a9c4a3; background: var(--k-accent-soft); color: var(--k-accent-dark); }
+  .stage.blocked { border-color: #ecd0cb; background: var(--k-red-soft); color: var(--k-red); }
+
+  .loop { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; align-items: stretch; }
+  .loop-step {
+    position: relative;
+    padding: 12px;
+    border: 1px solid var(--k-line);
+    border-radius: 11px;
+    background: var(--k-surface);
+    display: grid; gap: 3px; align-content: start;
+  }
+  .loop-step:not(:last-child)::after {
+    content: "→"; position: absolute; right: -11px; top: 50%; transform: translateY(-50%);
+    color: #a3ab9d; font-size: 14px; z-index: 1;
+  }
+  .loop-step strong { font-size: 12.5px; color: #30362e; }
+  .loop-step span { color: var(--k-muted); font-size: 11px; line-height: 1.42; }
+  .loop-step.hot { border-color: #bdd2b8; background: #fbfdf9; box-shadow: inset 0 3px 0 var(--k-accent); }
+
+  .mock-inbox {
+    width: min(300px, 100%);
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid var(--k-line);
+    background: #f5f7f2;
+    display: grid; gap: 6px;
+  }
+  .mock-title { font-size: 11.5px; font-weight: 700; color: var(--k-accent-dark); }
+  .mock-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 9px;
+    border: 1px solid var(--k-line);
+    border-left: 3px solid var(--k-amber);
+    border-radius: 9px;
+    background: var(--k-surface);
+  }
+  .mock-row.green { border-left-color: var(--k-accent); }
+  .mock-row .m-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+  .mock-row b { font-size: 12px; font-weight: 650; color: #30362e; }
+  .mock-row i { font-style: normal; color: var(--k-faint); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mock-row em { font-style: normal; padding: 3px 7px; border-radius: 6px; background: var(--k-accent-soft); color: var(--k-accent-dark); font-size: 10.5px; font-weight: 650; white-space: nowrap; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--k-line); vertical-align: top; line-height: 1.5; }
+  th { color: var(--k-muted); font-size: 11.5px; font-weight: 650; background: var(--k-surface-soft); }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { color: #30362e; font-weight: 550; white-space: nowrap; }
+
+  .arch-layer { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: stretch; }
+  .arch-name {
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 10px;
+    background: var(--k-accent-soft);
+    color: var(--k-accent-dark);
+    font-size: 11.5px; font-weight: 700;
+  }
+  .arch-boxes { display: flex; flex-wrap: wrap; gap: 8px; }
+  .arch-boxes .node { flex: 1 1 150px; padding: 8px 10px; }
+
+  .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .step-card {
+    padding: 12px;
+    border: 1px solid var(--k-line);
+    border-radius: 11px;
+    background: var(--k-surface);
+    display: grid; gap: 4px; align-content: start;
+  }
+  .step-card .k { font-size: 10.5px; color: var(--k-accent); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .step-card strong { font-size: 12.5px; color: #30362e; }
+  .step-card span { color: var(--k-muted); font-size: 11.5px; line-height: 1.42; }
+
+  .file-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .file {
+    display: flex; gap: 8px; align-items: baseline;
+    padding: 7px 9px; border-radius: 8px;
+    background: var(--k-surface-soft);
+    border: 1px solid #edf0e8;
+    font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .file b { color: var(--k-accent-dark); font-weight: 600; }
+  .file span { color: var(--k-muted); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; font-size: 11px; }
+  .note { margin: 0; color: var(--k-muted); font-size: 12px; line-height: 1.5; }
+
+  @media (max-width: 680px) {
+    .hero { padding: 18px; }
+    .section { padding: 16px; }
+    .cols3, .cols2, .loop, .steps, .file-grid { grid-template-columns: 1fr; }
+    .loop-step:not(:last-child)::after { content: "↓"; right: 50%; top: auto; bottom: -13px; transform: translateX(50%); }
+    .arch-layer { grid-template-columns: 1fr; }
+    .arch-name { justify-content: flex-start; padding: 7px 10px; }
+    .sec-head p { margin-left: 0; flex-basis: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+  <header class="hero">
+    <h1>服务概览：Kanban Service</h1>
+    <p>本地任务推进系统 · 确定性优先 · AI 可选增强 · Inbox 通知中心 · 人工确认闭环</p>
+    <nav class="anchors" aria-label="章节导航">
+      <a href="#s1">1 定位</a>
+      <a href="#s2">2 用户故事</a>
+      <a href="#s3">3 端到端用例</a>
+      <a href="#s4">4 设计思路</a>
+      <a href="#s5">5 使用方式</a>
+      <a href="#s6">6 待扩展点</a>
+    </nav>
+  </header>
+
+  <section class="section" id="s1">
+    <div class="sec-head"><span class="sec-num">1</span><h2>定位</h2><p>解决什么 · 边界 · 不做什么</p></div>
+    <div class="flow">
+      <div class="node accent"><strong>用户 / 浏览器</strong><span>Board · Gantt · Today · AI Inbox</span></div>
+      <span class="arrow">→</span>
+      <div class="node accent"><strong>本地 FastAPI</strong><span>LOCK · 校验 · 门禁 · 原子事务</span></div>
+      <span class="arrow">→</span>
+      <div class="node"><strong>本地文件</strong><span>data.json · history.json · backups/</span></div>
+    </div>
+    <div class="cols3">
+      <div class="panel">
+        <h3>可选外接</h3>
+        <div class="pills"><span class="pill green">loopback AI endpoint</span><span class="pill green">Orca CLI + Git worktree</span></div>
+        <p>AI 与 Agent 默认关闭，显式配置后才启用。</p>
+      </div>
+      <div class="panel">
+        <h3>私有状态</h3>
+        <div class="pills"><span class="pill">.kanban-inbox</span><span class="pill">.kanban-dispatch</span><span class="pill">.ask_ai</span></div>
+        <p>草稿、预跑、ledger、对话独立于看板数据与导出。</p>
+      </div>
+      <div class="panel">
+        <h3>明确不做</h3>
+        <div class="pills"><span class="pill red">云端同步</span><span class="pill red">自动 deploy</span><span class="pill red">绕过 workflow</span><span class="pill red">无人监督自动重试</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="s2">
+    <div class="sec-head"><span class="sec-num">2</span><h2>用户故事</h2><p>角色 → 能力 → 价值</p></div>
+    <div class="cols3">
+      <div class="panel"><h3>项目推进者</h3><p>多项目任务 / 里程碑 / 依赖 / 阶段门禁</p><div class="pills"><span class="pill green">真实进展与风险</span></div></div>
+      <div class="panel"><h3>每日规划者</h3><p>Today 跨项目选事 + bandwidth + 共享容量</p><div class="pills"><span class="pill green">每天可完成</span></div></div>
+      <div class="panel"><h3>AI 使用者</h3><p>Inbox 预扫 & 预跑 draft / split / Today plan / Agent plan</p><div class="pills"><span class="pill green">只判断与确认</span></div></div>
+      <div class="panel"><h3>Agent 使用者</h3><p>冻结 Prompt → 审批启动 → Result review</p><div class="pills"><span class="pill green">执行可追溯</span></div></div>
+      <div class="panel"><h3>数据所有者</h3><p>本地文件 / 每日备份 / 历史 / 导入导出</p><div class="pills"><span class="pill green">可控可恢复</span></div></div>
+      <div class="panel"><h3>想法记录者</h3><p>Captured idea / Insight → 专门 project → 确认创建 Backlog task</p><div class="pills"><span class="pill green">不丢想法</span></div></div>
+    </div>
+  </section>
+
+  <section class="section" id="s3">
+    <div class="sec-head"><span class="sec-num">3</span><h2>端到端用例（闭环）</h2><p>触发 → 流程 → 结果 / 异常</p></div>
+
+    <div class="diagram">
+      <div class="cap">场景 A · 任务生命周期</div>
+      <div class="flow">
+        <div class="stage">Backlog</div><span class="arrow">→</span>
+        <div class="stage active">Defining<small>Pain / Value / Scope / Criteria / Who</small></div><span class="arrow">→</span>
+        <div class="stage">In progress<small>Ship / Approach / Find / Risk</small></div><span class="arrow">→</span>
+        <div class="stage done">Delivering<small>Verify / Fit / Next</small></div><span class="arrow">→</span>
+        <div class="stage done">Archived</div>
+      </div>
+      <div class="pills">
+        <span class="pill red">Blocked（Stuck / Wait / When）</span>
+        <span class="pill">阻断 → 解除后恢复 In progress</span>
+        <span class="pill">Defining 可由 AI draft 补齐</span>
+        <span class="pill">大任务可由 Split proposal 拆分</span>
+      </div>
+    </div>
+
+    <div class="diagram">
+      <div class="cap">场景 B · AI Inbox 自动准备 → 人工确认闭环</div>
+      <div class="loop">
+        <div class="loop-step hot"><strong>1 扫描</strong><span>确定性全看板 + 历史 runs + 可选 AI</span></div>
+        <div class="loop-step"><strong>2 预跑</strong><span>draft / split / Today plan / Agent plan / insight</span></div>
+        <div class="loop-step"><strong>3 通知</strong><span>Launcher 紧凑行：标题 + 原因 + 动作</span></div>
+        <div class="loop-step hot"><strong>4 确认</strong><span>打开现有弹窗 preloaded，直接审阅</span></div>
+        <div class="loop-step"><strong>5 闭环</strong><span>LOCK 事务写入 → Open 移除 → Done / Activity</span></div>
+      </div>
+      <div class="row" style="align-items:center; margin-top:4px;">
+        <div class="mock-inbox">
+          <div class="mock-title">AI Inbox</div>
+          <div class="mock-row green"><span class="m-main"><b>Native drag regression</b><i>Ready to start · Plan prepared</i></span><em>Review plan</em></div>
+          <div class="mock-row"><span class="m-main"><b>Validate the change</b><i>Missing Criteria · Who</i></span><em>Review draft</em></div>
+          <div class="mock-row"><span class="m-main"><b>Review Agent result</b><i>1 field proposal · 1 artifact</i></span><em>Review result</em></div>
+        </div>
+        <span class="arrow">→</span>
+        <div class="stack">
+          <div class="pills">
+            <span class="pill green">AI improve 弹窗</span><span class="pill green">Launch agent 弹窗</span><span class="pill green">Plan subtasks</span><span class="pill green">Result review</span><span class="pill green">Today Planner</span><span class="pill green">New task</span>
+          </div>
+          <p class="note">复用既有 UI；有预跑结果时直接 feed 进弹窗，不再等待 AI 重新生成。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="cols2">
+      <div class="diagram">
+        <div class="cap">场景 C · Today 计划闭环</div>
+        <div class="flow">
+          <div class="node small">Inbox 预生成计划</div><span class="arrow">→</span>
+          <div class="node small">点击 Review plan</div><span class="arrow">→</span>
+          <div class="node small accent">Today Planner 载入缓存</div>
+        </div>
+        <div class="flow">
+          <span class="arrow down">↓</span>
+          <div class="node small">用户 Add N to Today</div><span class="arrow">→</span>
+          <div class="node small good">LOCK 校验 · 写入 · 计划 applied</div>
+        </div>
+      </div>
+      <div class="diagram">
+        <div class="cap">场景 D · Agent 启动 → Run → Result review</div>
+        <div class="flow">
+          <div class="node small">冻结 Plan<br><span>Prompt + hashes</span></div><span class="arrow">→</span>
+          <div class="node small accent">Approve<br><span>创建 / 复用 worktree</span></div><span class="arrow">→</span>
+          <div class="node small">Orca Run</div><span class="arrow">→</span>
+          <div class="node small good">Result review<br><span>Adopt / Dismiss</span></div>
+        </div>
+         <p class="note">启动不改变任务状态；Done 只表示通知已处理，不代表全部建议被采纳。新 result 写入本地 ledger 后，Inbox reload 即可发现独立的待审阅通知。</p>
+      </div>
+    </div>
+
+    <div class="diagram">
+      <div class="cap">异常分支</div>
+      <div class="cols3">
+        <div class="node bad"><strong>AI 离线 / 超时 / 坏输出</strong><span>确定性结果继续可用 + 可重试；不静默重试网络错误</span></div>
+        <div class="node bad"><strong>预跑过期</strong><span>409 stale_draft / stale_split / stale plan；不部分写入</span></div>
+        <div class="node bad"><strong>Today 容量 / 父子冲突</strong><span>结构化 409；校验全部通过才写入</span></div>
+        <div class="node bad"><strong>备份失败</strong><span>阻断写入；原数据保持</span></div>
+        <div class="node bad"><strong>Agent 未知 / 活跃重复</strong><span>保留 reservation；提示 reconcile；不自动重试</span></div>
+        <div class="node bad"><strong>Inbox store 损坏 / 服务重启</strong><span>明确报错不重置；running run 标 cancelled + 审计</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="s4">
+    <div class="sec-head"><span class="sec-num">4</span><h2>设计思路</h2><p>架构 · 自动化分级 · 关键取舍</p></div>
+
+    <div class="diagram">
+      <div class="cap">架构分层</div>
+      <div class="arch-layer">
+        <div class="arch-name">UI 层</div>
+        <div class="arch-boxes">
+          <div class="node">Board / Gantt / Today</div>
+          <div class="node accent">AI Inbox Launcher</div>
+          <div class="node">现有 Dialogs（preloaded）</div>
+        </div>
+      </div>
+      <div class="arch-layer">
+        <div class="arch-name">服务层</div>
+        <div class="arch-boxes">
+          <div class="node accent">main.py<br><span>校验 / 门禁 / LOCK / API</span></div>
+          <div class="node">ai_inbox.py<br><span>扫描 / 预跑 / 调度 / 审计</span></div>
+          <div class="node">today_planner / task_enrichment</div>
+          <div class="node">orca_dispatch<br><span>plan / ledger / worktree</span></div>
+        </div>
+      </div>
+      <div class="arch-layer">
+        <div class="arch-name">存储层</div>
+        <div class="arch-boxes">
+          <div class="node">data.json / history.json / backups</div>
+          <div class="node">.kanban-inbox</div>
+          <div class="node">.kanban-dispatch</div>
+          <div class="node">.ask_ai</div>
+        </div>
+      </div>
+      <div class="arch-layer">
+        <div class="arch-name">外接</div>
+        <div class="arch-boxes">
+          <div class="node">loopback AI endpoint（可选）</div>
+          <div class="node">Orca CLI + Git（可选）</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="diagram">
+      <div class="cap">自动化分级</div>
+      <div class="flow">
+        <div class="node good small"><strong>只读扫描</strong><span>确定性信号</span></div><span class="arrow">→</span>
+        <div class="node small"><strong>私有预跑</strong><span>draft / split / plans / insights</span></div><span class="arrow">→</span>
+        <div class="node accent small"><strong>用户审阅</strong><span>现有弹窗 preloaded</span></div><span class="arrow">→</span>
+        <div class="node small"><strong>显式执行</strong><span>Apply / Launch / Adopt</span></div><span class="arrow">→</span>
+        <div class="node small"><strong>正常事务</strong><span>LOCK / 备份 / history / 门禁</span></div>
+      </div>
+      <div class="pills">
+        <span class="pill green">opt-in：安全字段自动应用（仅 Today 非 proposal）</span>
+        <span class="pill green">opt-in：自动创建 Insight task（专用 project）</span>
+        <span class="pill green">opt-in：自动启动 Ready Today Agent（同安全路径）</span>
+        <span class="pill red">默认不自动：绕过门禁 / 静默改看板 / 盲目重试</span>
+      </div>
+    </div>
+
+    <table>
+      <thead><tr><th>取舍</th><th>选择</th><th>理由</th></tr></thead>
+      <tbody>
+        <tr><td>存储</td><td>JSON 文件 + 单进程 LOCK</td><td>本地可读、可备份、零外部服务</td></tr>
+        <tr><td>智能</td><td>确定性优先，AI opt-in</td><td>离线可用、可测试、失败降级</td></tr>
+        <tr><td>自动化</td><td>预跑可后台，写入/启动需确认或 opt-in</td><td>安全、可追溯、避免 AI 污染看板</td></tr>
+        <tr><td>UI</td><td>Inbox Launcher + 复用现有弹窗</td><td>不复制业务 UI，避免两层弹窗</td></tr>
+        <tr><td>Agent</td><td>冻结 Prompt + worktree + ledger</td><td>执行可审计、可复现</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="section" id="s5">
+    <div class="sec-head"><span class="sec-num">5</span><h2>使用方式</h2><p>启动 · 配置 · 日常闭环</p></div>
+    <div class="steps">
+      <div class="step-card"><span class="k">Step 1</span><strong>./start.sh</strong><span>本地启动 FastAPI，监听 loopback</span></div>
+      <div class="step-card"><span class="k">Step 2</span><strong>打开浏览器</strong><span>Board / Today / AI Inbox</span></div>
+      <div class="step-card"><span class="k">Step 3</span><strong>可选配置</strong><span>项目仓库 · AI endpoint · Inbox opt-in</span></div>
+      <div class="step-card"><span class="k">Step 4</span><strong>日常闭环</strong><span>Inbox 提醒 → 弹窗审阅 → 确认 → Done</span></div>
+    </div>
+    <div class="file-grid">
+      <div class="file"><b>data.json / history.json</b><span>看板状态 + 可移植历史</span></div>
+      <div class="file"><b>backups/</b><span>每日 / 手动 / 迁移备份</span></div>
+      <div class="file"><b>.kanban-inbox/</b><span>草稿、预跑、状态、审计</span></div>
+      <div class="file"><b>.kanban-dispatch/</b><span>plans / ledger / results</span></div>
+      <div class="file"><b>.ask_ai/</b><span>Ask AI 对话历史</span></div>
+      <div class="file"><b>config/agent-prompts.json</b><span>Agent 模板与结果契约</span></div>
+    </div>
+  </section>
+
+  <section class="section" id="s6">
+    <div class="sec-head"><span class="sec-num">6</span><h2>待扩展点</h2><p>Now → Next → Later</p></div>
+    <div class="cols3">
+      <div class="panel">
+        <h3>Now</h3>
+        <div class="pills"><span class="pill">单进程 LOCK</span><span class="pill">页面内 Inbox</span><span class="pill">本地预跑 + 确认</span></div>
+      </div>
+      <div class="panel">
+        <h3>Next</h3>
+        <div class="pills"><span class="pill green">多 worker 锁</span><span class="pill green">系统通知 / 摘要</span><span class="pill green">自动化策略面板</span><span class="pill green">跨 run insight 归纳</span></div>
+      </div>
+      <div class="panel">
+        <h3>Later</h3>
+        <div class="pills"><span class="pill">Agent 监督 / 恢复</span><span class="pill">项目 / 任务模板</span><span class="pill">多语言 / 可访问性</span><span class="pill">有审计的合并导入</span></div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>
