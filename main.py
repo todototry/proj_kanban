@@ -4234,6 +4234,13 @@ class TodayPlanApply(BaseModel):
 @app.post("/api/today-plan/apply")
 def apply_today_plan(body: TodayPlanApply) -> dict:
     """Explicitly add reviewed plan items to each owning project's Today atomically."""
+    from inbox_automation import AUTOMATIC_ORIGIN
+    manual_run = None
+    if not AUTOMATIC_ORIGIN.get() and inbox_store.InboxStore(inbox_directory()).load()["settings"].get("simplified_configured"):
+        try:
+            manual_run = ai_inbox.begin_manual_today(inbox_directory(), body.inbox_item_id)
+        except inbox_store.InboxStoreError as exc:
+            raise HTTPException(status_code=503, detail={"code": "outcome_unknown", "message": str(exc)}) from exc
     def mutate(data: dict) -> None:
         if body.inbox_item_id:
             from inbox_generation import today_revision
@@ -4353,10 +4360,22 @@ def apply_today_plan(body: TodayPlanApply) -> dict:
         for project in data["projects"]:
             reconcile_plate(project)
 
-    state = update_state(mutate)
+    try:
+        state = update_state(mutate)
+    except Exception as exc:
+        if manual_run:
+            ai_inbox.finish_manual_today(inbox_directory(), manual_run, error=ai_inbox._error_dict(exc))
+        raise
     try:
         ai_inbox.mark_today_plan_applied(inbox_directory(), len(body.items), [item.task_id for item in body.items], body.inbox_item_id)
-    except Exception:
+        if manual_run:
+            ai_inbox.finish_manual_today(inbox_directory(), manual_run, body.items, board=state)
+    except Exception as exc:
+        if manual_run:
+            uncertainty = ai_inbox.receipt_uncertain(inbox_directory(), exc)
+            raise HTTPException(status_code=503, detail={"code": "outcome_unknown", "committed": True, "message": str(uncertainty)}) from exc
+        if AUTOMATIC_ORIGIN.get():
+            raise ai_inbox.receipt_uncertain(inbox_directory(), exc) from exc
         LOGGER.warning("Inbox prepared Today plan status could not be updated", exc_info=True)
     return state
 

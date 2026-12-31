@@ -818,10 +818,17 @@ def prepare_plan(state, local_config, directory, task_id, request, runner):
     if task_id not in today_entries(project):
         raise Refusal("Move this task to Today Focus before launching an agent")
     config = effective_config(state, local_config)
-    recent_artifacts = task_recent_artifacts(directory, task, limit=5)
+    recent_artifacts = [] if request.get("source_evidence") else task_recent_artifacts(directory, task, limit=5)
     context = task_context(state, project["id"], task_id, artifacts=recent_artifacts)
 
     template = None
+    if request.get("source_evidence"):
+        from task_enrichment import validate_source_evidence
+        evidence = copy.deepcopy(validate_source_evidence(request["source_evidence"], task_id))
+        source_run = get_run_record(directory, evidence["run_id"])
+        if not source_run or source_run.get("task_id") != task_id:
+            raise Refusal("Result source run does not belong to this task")
+        context["source_evidence"] = evidence
     template_id = request.get("template_id")
     template_label = None
     try:
@@ -1147,8 +1154,11 @@ def dispatch_plan(plan_id, state, local_config, directory, runner):
         raise Refusal("Prepared plan was modified; prepare again")
     config = effective_config(state, local_config)
     _, current_task = find_task(state, plan["task_id"])
-    recent_artifacts = task_recent_artifacts(directory, current_task, limit=5)
+    recent_artifacts = [] if plan.get("context", {}).get("source_evidence") else task_recent_artifacts(directory, current_task, limit=5)
     current_context = task_context(state, plan["project_id"], plan["task_id"], artifacts=recent_artifacts)
+    if plan.get("context", {}).get("source_evidence"):
+        # This is frozen evidence, not mutable task content or an adoption.
+        current_context["source_evidence"] = copy.deepcopy(plan["context"]["source_evidence"])
     if plan.get("source") == "board" and not current_context.get("today"):
         raise Refusal("Move this task to Today Focus before launching an agent")
     if plan.get("config_hash") != digest(config) or plan.get("context_hash") != digest(current_context):
@@ -1465,8 +1475,8 @@ def list_runs(directory, runner=None, project_id=None, task_id=None, include_liv
                         target["final_message"] = message
                         target["final_state"] = state
                         save_run_record(directory, target)
-        except Refusal:
-            pass
+        except Refusal as exc:
+            return {"runs": output, "orca_error": orca_error, "collection_error": f"Result collection could not be saved: {exc}"}
     return {"runs": output, "orca_error": orca_error} if orca_error else {"runs": output}
 
 

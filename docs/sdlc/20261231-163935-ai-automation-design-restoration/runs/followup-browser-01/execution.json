@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "run_id": "followup-browser-01",
+  "purpose": "Real browser DOM, exact insight creation/navigation, and desktop/narrow settings capture on disposable harness",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "spec.md \u00a7\u00a72.1,2.2,2.3,8"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "4b3c27b0578453cf8ccf40dad228bf56b1691087",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T09:37:09.832128+00:00",
+  "ended": "2026-12-31T09:38:00.313965+00:00",
+  "status": "failed",
+  "command": {
+    "argv": [
+      "/Users/I744932/workstreams/categorization/proj_kanban/.venv/bin/python",
+      "docs/sdlc/20261231-163935-ai-automation-design-restoration/runs/followup-browser-01/scripts/browser.py"
+    ],
+    "exit_code": 1,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "artifacts/insight-editor.png",
+      "sha256": "e25e103d5072d8b24e09c4bae9443f2ed9fb6a6523128fa7da350d71c6bc795d",
+      "bytes": 219168
+    },
+    {
+      "path": "inputs/245989b037f9-app.mjs",
+      "sha256": "245989b037f9376e91c3cd3be9efd348d340b66e8dcc25d21a5f1f8ef80de8bb",
+      "bytes": 61428
+    },
+    {
+      "path": "inputs/40948adf58bf-inbox-browser.mjs",
+      "sha256": "40948adf58bf09ac12c81392db1e2f25b004f431535090bf16669dcda53c4996",
+      "bytes": 17555
+    },
+    {
+      "path": "inputs/4f15da5c8658-automation-settings.mjs",
+      "sha256": "4f15da5c8658a8bef6c5edb2761677f01e636f042a9b5c8fa3f232759fbf78bd",
+      "bytes": 10894
+    },
+    {
+      "path": "inputs/fixture/.kanban-dispatch/ledger.sqlite3",
+      "sha256": "871b8f4cc016629f3ba56c77abff68c6dd071e5a2862220d1fda847e9882c4e6",
+      "bytes": 40960
+    },
+    {
+      "path": "inputs/fixture/.kanban-dispatch/ledger.sqlite3-shm",
+      "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb",
+      "bytes": 32768
+    },
+    {
+      "path": "inputs/fixture/.kanban-dispatch/ledger.sqlite3-wal",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "inputs/fixture/.kanban-inbox/state.json",
+      "sha256": "4e2050138ec2054772aef66bf10d8abc435578a9c7c5e79307bafc4f0d74f01a",
+      "bytes": 3390
+    },
+    {
+      "path": "inputs/fixture/backups/daily-2026-12-31.json",
+      "sha256": "f5cddbafaf9212c8b7a3bdd4dfa8cac20d988adba1bab1943118dabf204261cf",
+      "bytes": 5237
+    },
+    {
+      "path": "inputs/fixture/data.json",
+      "sha256": "70380bc7595831a4126e5a4d2029238dd9d96e4943c1edcae0505c2aaed62578",
+      "bytes": 14199
+    },
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "c1238a470cb290cb5a90b5b443058f64fa1ecfea926e4630eb538c9b5c9029d4",
+      "bytes": 1527
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/browser-commands.json",
+      "sha256": "e8421cb132a987a4aba7b7c383caec6b191f490b013270753e6aa272e950f8d9",
+      "bytes": 47410
+    },
+    {
+      "path": "logs/cleanup.json",
+      "sha256": "485e0e9c683f5601fba88b7f10bc5b342e59fde6bfab03ef2e1eb5c077a6e431",
+      "bytes": 120
+    },
+    {
+      "path": "logs/dom.json",
+      "sha256": "100738c3dc78ff44a1aa3ef32641676df7f6c2748999fa8611d9cd03d7af6a85",
+      "bytes": 17308
+    },
+    {
+      "path": "logs/insight-editor-screenshot.json",
+      "sha256": "d627599331a536c953fd8ffc2dfa3252a6afc0d575a1275f08c84baf3b01aea5",
+      "bytes": 363
+    },
+    {
+      "path": "logs/insight-editor.json",
+      "sha256": "294dcc9eb3826ab660a4b88a7d0c9af090451f0900b2d3fc30725284000b7844",
+      "bytes": 622
+    },
+    {
+      "path": "logs/owned-page.json",
+      "sha256": "f5b24aadedd52fc0b1f2f993efa632b26ff72fa725f424dbc76733cd4a5cdaa8",
+      "bytes": 95
+    },
+    {
+      "path": "logs/server.log",
+      "sha256": "b6ef166c321f6ee4f6ff44744f94be08d8898bce191a0c15b9a3404a1af17a7b",
+      "bytes": 463841
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "ad7f0dc18c4c21431470b0c4ed7c13f5291cbaaaad73c68a7eeba23ecbe51df7",
+      "bytes": 948
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "scripts/23aa9cbc4aea-browser.py",
+      "sha256": "23aa9cbc4aea3843d0ac224c1b5148777ba5f9b45b7f720ede94aad445c4703d",
+      "bytes": 7938
+    },
+    {
+      "path": "scripts/9a88d579f7eb-server.py",
+      "sha256": "9a88d579f7eb4d2b79eaf6a5263f3d7f9bff984a6f72244ef0051bd8fba311f1",
+      "bytes": 2256
+    },
+    {
+      "path": "scripts/browser.py",
+      "sha256": "23aa9cbc4aea3843d0ac224c1b5148777ba5f9b45b7f720ede94aad445c4703d",
+      "bytes": 7938
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    },
+    {
+      "path": "scripts/server.py",
+      "sha256": "9a88d579f7eb4d2b79eaf6a5263f3d7f9bff984a6f72244ef0051bd8fba311f1",
+      "bytes": 2256
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}

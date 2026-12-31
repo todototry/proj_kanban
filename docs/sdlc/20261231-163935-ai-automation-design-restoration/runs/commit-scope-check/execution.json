@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "run_id": "commit-scope-check",
+  "purpose": "Verify exact staged Inbox tree with unrelated Alias edits excluded before authorized commit and main merge",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "Repository regression and user-authorized scoped commit"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "4b3c27b0578453cf8ccf40dad228bf56b1691087",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T10:19:12.971029+00:00",
+  "ended": "2026-12-31T10:19:41.018790+00:00",
+  "status": "succeeded",
+  "command": {
+    "argv": [
+      "python3",
+      "docs/sdlc/20261231-163935-ai-automation-design-restoration/runs/commit-scope-check/scripts/check.py"
+    ],
+    "exit_code": 0,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "347814217a2bc0c990c96e3981d38a3eb9f363c98949e32adbfd98bd42512168",
+      "bytes": 347
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/backend-stderr.log",
+      "sha256": "9adbd8228f6f54b79b49841de303440bcbb80e6d09f49d9b870758e5c6f1a841",
+      "bytes": 113901
+    },
+    {
+      "path": "logs/backend-stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "logs/node-stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "logs/node-stdout.log",
+      "sha256": "863af6f3dd9907a3bc196d23a67b92d639c47dc55a2d9315b1dd070e66a73df3",
+      "bytes": 20001
+    },
+    {
+      "path": "logs/staged-tree.json",
+      "sha256": "6d63ecb4b88d405700d29b476d75521eb6d72a8b60762393ab609c217c02e0a0",
+      "bytes": 1495
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "6d63ecb4b88d405700d29b476d75521eb6d72a8b60762393ab609c217c02e0a0",
+      "bytes": 1495
+    },
+    {
+      "path": "scripts/8b8acc5db361-check.py",
+      "sha256": "8b8acc5db361d32013f8665326d6918f80693614bf9482402cbbe14868f7aedf",
+      "bytes": 1432
+    },
+    {
+      "path": "scripts/check.py",
+      "sha256": "8b8acc5db361d32013f8665326d6918f80693614bf9482402cbbe14868f7aedf",
+      "bytes": 1432
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "run_id": "followup-final-audit",
+  "purpose": "Final run validation, selected-source freshness, ignore policy and diff integrity",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "follow-up-worker-spec.md evidence delivery and repository protection"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "4b3c27b0578453cf8ccf40dad228bf56b1691087",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T09:49:42.941900+00:00",
+  "ended": "2026-12-31T09:49:43.528802+00:00",
+  "status": "succeeded",
+  "command": {
+    "argv": [
+      "python3",
+      "docs/sdlc/20261231-163935-ai-automation-design-restoration/runs/followup-final-audit/scripts/audit.py"
+    ],
+    "exit_code": 0,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "inputs/9991ac01045a-.gitignore",
+      "sha256": "9991ac01045a9a6241eb64100c10b4d769f1afbb39d47547c19be2b0b5132ac5",
+      "bytes": 699
+    },
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "8cf3d3437c5e4b4f2ecffaf3bb9db8adc200e3050881cedc150b929c4bd5ffee",
+      "bytes": 605
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/audit.json",
+      "sha256": "e7d0cda55e151587ed48a1d204a4f208748be62f2c59db52f024de17977c374f",
+      "bytes": 4796
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "08c0c1864bc9780968b2617f0ca174dd85da667e1fbf4e28f3152c7d1f3a2eef",
+      "bytes": 601
+    },
+    {
+      "path": "scripts/audit.py",
+      "sha256": "b771720cb3f71ca104d2af3a908c0d7b5714f3517bb75fbbc361472720a45dc5",
+      "bytes": 3017
+    },
+    {
+      "path": "scripts/b771720cb3f7-audit.py",
+      "sha256": "b771720cb3f71ca104d2af3a908c0d7b5714f3517bb75fbbc361472720a45dc5",
+      "bytes": 3017
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}

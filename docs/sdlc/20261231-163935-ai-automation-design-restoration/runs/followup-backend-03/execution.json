@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "run_id": "followup-backend-03",
+  "purpose": "Final backend regression including collector-outage identity preservation",
+  "kind": "check",
+  "stage": "implementation",
+  "criteria": [
+    "spec.md \u00a78 compatibility and \u00a75.3 result identity"
+  ],
+  "parent": null,
+  "cwd": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+  "environment": {
+    "python": "3.14.3 (main, Jun 13 2026, 18:35:03) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.5-arm64-arm-64bit-Mach-O",
+    "requirements": "Use the recorded local runtime and project dependencies."
+  },
+  "producer": {
+    "head": "4b3c27b0578453cf8ccf40dad228bf56b1691087",
+    "branch": "feature/ai-inbox-auto-plan"
+  },
+  "started": "2026-12-31T09:45:45.910420+00:00",
+  "ended": "2026-12-31T09:46:09.623105+00:00",
+  "status": "succeeded",
+  "command": {
+    "argv": [
+      "/Users/I744932/workstreams/categorization/proj_kanban/.venv/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-v"
+    ],
+    "exit_code": 0,
+    "launched": true
+  },
+  "outputs": [
+    {
+      "path": "inputs/197c3ee4db7d-inbox_generation.py",
+      "sha256": "197c3ee4db7dbc4b4aab832d5fced13949d38c78c276da99e5c352d7621fca32",
+      "bytes": 23576
+    },
+    {
+      "path": "inputs/4b87e406858d-task_enrichment.py",
+      "sha256": "4b87e406858d12e2e0ceeb2d3a0429acea80053aa476f7b43adf0d8cf89219c1",
+      "bytes": 66283
+    },
+    {
+      "path": "inputs/85aca2f659c9-today_planner.py",
+      "sha256": "85aca2f659c9268a8c11b04696afa25ead34ebef34bf530564f0db13417176d3",
+      "bytes": 55071
+    },
+    {
+      "path": "inputs/9072c122b3d1-orca_dispatch.py",
+      "sha256": "9072c122b3d15620a114bf8885a80e83a47b3037c4039ca17033b77fddfd8b07",
+      "bytes": 85121
+    },
+    {
+      "path": "inputs/c43fd5c587d5-inbox_automation.py",
+      "sha256": "c43fd5c587d5b1332abc600ca4802438504b0fd06fb2c2a93a42820294d272b9",
+      "bytes": 8407
+    },
+    {
+      "path": "inputs/c740066746c3-agent_workflow.py",
+      "sha256": "c740066746c38dab80ee60cec7183b31bd4c29c13975f8ee1e086ddaa37a31d8",
+      "bytes": 22680
+    },
+    {
+      "path": "inputs/f9032edf8fe5-test_inbox_followup.py",
+      "sha256": "f9032edf8fe5c0b59c843a48f03ad9b23d5aa75deab9b4b671a084aa8f73e5ed",
+      "bytes": 17834
+    },
+    {
+      "path": "inputs/fa240e017cc2-main.py",
+      "sha256": "fa240e017cc2211bdfaed8b574855ac3d5e9bb276e6c001af3a80af50f8c3fdb",
+      "bytes": 211353
+    },
+    {
+      "path": "inputs/fa796570186f-ai_inbox.py",
+      "sha256": "fa796570186fec721d2c66f37f79050287ab6536f9bfa7e8ed2601137429358c",
+      "bytes": 162806
+    },
+    {
+      "path": "inputs/manifest.json",
+      "sha256": "10a27f2dbf796a120916373fd9aa8a6bad4df185a70e2e147a175464eecb69ce",
+      "bytes": 2423
+    },
+    {
+      "path": "inputs/sdlc.gitignore",
+      "sha256": "d9096af7fa1ac6a8f72b57af577905f5a32ee9fc7516e3357604d8939558d086",
+      "bytes": 485
+    },
+    {
+      "path": "logs/stderr.log",
+      "sha256": "8d54f9005d5acb3167e1f38affaa1d6e371fafe4cce0d96a96cf4fc06cb7d2dd",
+      "bytes": 114325
+    },
+    {
+      "path": "logs/stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "scripts/project_gitignore.py",
+      "sha256": "c8a045df71bc7376eb0a85232f5ac0249ffeb8d8101247a0cb5d3af6c231292b",
+      "bytes": 8613
+    },
+    {
+      "path": "scripts/record_run.py",
+      "sha256": "5a526fd9e1944a0d4aa0ecedb0e9b403e0649b70750bf14d1f638c3da24fd3a5",
+      "bytes": 20610
+    },
+    {
+      "path": "scripts/reproduce.py",
+      "sha256": "601f2e27271f28c33df046c3dfc4365237f5f0589e897b349334b12d36ddfe9f",
+      "bytes": 1298
+    }
+  ],
+  "skip_project_gitignore": false,
+  "project_gitignore": {
+    "project": "/Users/I744932/workstreams/categorization/proj_kanban/.worktrees/feature/ai-inbox-auto-plan",
+    "required_ignored": [],
+    "generated_visible": [],
+    "unexpected_untracked": [],
+    "tracked_extras": [],
+    "effective": true,
+    "status": "already-current"
+  }
+}
