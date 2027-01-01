@@ -8,7 +8,7 @@ A local, calm workspace for projects, stage questions, and today's focus. FastAP
 ./start.sh
 ```
 
-Open http://127.0.0.1:12345. Alternatively, use `just run`. Change the port with `PORT=8080 ./start.sh`; it stops an existing listener on that port before starting. The first launch creates `.venv` and installs the Python requirements.
+Open http://127.0.0.1:12345. Alternatively, use `just run`. Change the port with `PORT=8080 ./start.sh`; it stops an existing listener on that port before starting. Every launch creates `.venv` if needed and installs the Python requirements.
 
 **After upgrading an already-running board, stop and restart the server, then refresh the browser.** Existing data stays supported. To explicitly separate history, choose **Settings → Separate history**; a byte-preserving migration backup is created first. Never let an older server write a migrated store. See [Portable history](docs/portable-history.md).
 

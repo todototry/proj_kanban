@@ -2,7 +2,7 @@
 
 ## Run and verify
 - Run commands from the repository root. This is FastAPI plus native browser `.mjs` modules; there is no npm install, frontend build, database, or external service setup.
-- `./start.sh` (or `just run`) serves `main:app` on `127.0.0.1:12345`; override with `PORT=8080 ./start.sh`. It installs requirements only if `.venv/bin/uvicorn` is missing, so dependency changes require `.venv/bin/pip install -r requirements.txt` explicitly.
+- `./start.sh` (or `just run`) serves `main:app` on `127.0.0.1:12345`; override with `PORT=8080 ./start.sh`. It creates `.venv` when needed and runs `.venv/bin/pip install -r requirements.txt` on every launch so dependency changes are applied automatically.
 - For test-only setup without starting the personal board: `python3 -m venv .venv`, then `.venv/bin/pip install -r requirements.txt`.
 - Backend suite: `.venv/bin/python -m unittest discover -s tests -v`.
 - Focus one backend file: `.venv/bin/python -m unittest discover -s tests -p 'test_statuses.py' -v`; focus one method: `.venv/bin/python -m unittest discover -s tests -p 'test_statuses.py' -k test_api_exposes_only_canonical_stages -v`.
