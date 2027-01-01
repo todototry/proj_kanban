@@ -254,11 +254,16 @@ export function createTaskEnrichPopup({
   };
   const hasAnyResult = () => mode === "field" ? Boolean(singleResult) : [...statusEntries.values()].some((entry) => entry.result);
 
+  function taskPopupTitle() {
+    const title = String(getContext()?.title ?? "").trim();
+    return title || "AI improve task";
+  }
+
   function updateHeader() {
     if (mode === "field") titleNode.textContent = `Improve ${fieldInfo(fieldId).label}`;
-    else if (screen === "fields") titleNode.textContent = `AI improve task · ${STATUS_NAMES[activeStatus] || ""} fields`;
-    else if (screen === "prompt") titleNode.textContent = "AI improve task · View prompt";
-    else titleNode.textContent = "AI improve task";
+    else if (screen === "fields") titleNode.textContent = `${taskPopupTitle()} · ${STATUS_NAMES[activeStatus] || ""} fields`;
+    else if (screen === "prompt") titleNode.textContent = `${taskPopupTitle()} · View prompt`;
+    else titleNode.textContent = taskPopupTitle();
   }
 
   function closeMenu() {
@@ -408,11 +413,6 @@ export function createTaskEnrichPopup({
           renderFooter();
         });
         row.append(el("label", { class: "ai-rail-check", title: `Mark ${item.label} as accepted` }, [check]));
-      } else {
-        row.append(el("span", {
-          class: "ai-rail-nosuggestion",
-          title: entry.result ? "No useful change suggested" : "Not generated yet",
-        }, [entry.result ? "no change" : "·"]));
       }
       railNode.append(row);
     }

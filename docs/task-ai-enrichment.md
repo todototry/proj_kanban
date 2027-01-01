@@ -149,7 +149,9 @@ success; failed saves preserve the draft and error.
 
 ### Whole-task popup
 
-**AI improve task** uses two levels of tabs:
+The popup header uses the current task title (falling back to **AI improve task** when the title
+is empty); secondary screens append the screen context, such as `· Defining fields` or
+`· View prompt`. **AI improve task** uses two levels of tabs:
 
 - **Horizontal status tabs** list the six statuses in workflow order with their field counts; the
   task's current status carries a ★ and is selected on open, generating that status's configured

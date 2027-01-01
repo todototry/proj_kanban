@@ -148,7 +148,7 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       await wait(() => calls.length === 1 && !$("task-enrich-screen-review").hidden && $("task-enrich-summary").textContent.includes("Defining"), "initial defining generation");
       equal(calls[0].targets, STAGE_DEFAULTS.defining, "Opening generates the current status defaults");
       equal(calls[0].task.title, "Another task");
-      equal($("task-enrich-title").textContent, "AI improve task");
+      equal($("task-enrich-title").textContent, "Another task");
       const tabs = [...$("task-enrich-status-tabs").querySelectorAll('[role="tab"]')];
       equal(tabs.map((tab) => tab.dataset.statusTab), ["backlog", "defining", "in_progress", "blocked", "delivering", "archived"]);
       equal(tabs.map((tab) => tab.querySelector(".ai-count").textContent), ["5", "9", "13", "12", "11", "11"]);
@@ -486,7 +486,7 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       await wait(() => calls.length === 1 && $("task-enrich-apply").textContent === "Apply 1 field", "initial result");
       $("task-enrich-fields-button").click();
       await wait(() => !$("task-enrich-screen-fields").hidden, "fields screen");
-      assert($("task-enrich-title").textContent.includes("Defining fields"));
+      equal($("task-enrich-title").textContent, "Another task · Defining fields");
       assert($("task-enrich-status-tabs").hidden, "Status tabs hide on the Fields screen");
       const grid = $("task-enrich-fields-grid");
       equal(grid.querySelectorAll('input[type="checkbox"]').length, FIELDS.length, "All allowlisted fields are editable");
@@ -690,6 +690,7 @@ export function registerTaskEnrichTests(test, assert, equal, { detail, store, in
       $("task-enrich-menu-button").click();
       [...$("task-enrich-menu").querySelectorAll('[role="menuitem"]')].find((item) => item.dataset.enrichAction === "prompt").click();
       await wait(() => !$("task-enrich-screen-prompt").hidden && previewCalls.length === 1, "View prompt screen");
+      equal($("task-enrich-title").textContent, "Another task · View prompt");
       equal(previewCalls[0].kind, "task");
       equal(previewCalls[0].request.targets, STAGE_DEFAULTS.defining, "View prompt uses current status targets");
       assert($("task-enrich-prompt-system").textContent.includes("SYSTEM PROMPT"));
